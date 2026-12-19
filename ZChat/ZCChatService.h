@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "ZCMessage.h"
 #import "ZCContact.h"
+#import "ZCJuboPost.h"
 
 extern NSString * const ZCChatServiceErrorDomain;
 
@@ -37,6 +38,7 @@ typedef void (^ZCRequestsCompletion)(NSArray *friendRequests, NSArray *joinReque
 typedef void (^ZCGroupMembersCompletion)(NSArray *members, NSError *error);
 typedef void (^ZCGroupCompletion)(ZCContact *group, NSError *error);
 typedef void (^ZCGroupsCompletion)(NSArray *groups, NSError *error);
+typedef void (^ZCJuboCompletion)(NSArray *posts, BOOL hasMore, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -79,6 +81,9 @@ typedef void (^ZCGroupsCompletion)(NSArray *groups, NSError *error);
 - (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion;
 - (void)searchWithKeyword:(NSString *)keyword completion:(ZCSearchCompletion)completion;
 - (void)fetchDiscoverGroupsWithCompletion:(ZCGroupsCompletion)completion;
+- (void)fetchJuboListBeforeID:(NSString *)beforeID completion:(ZCJuboCompletion)completion;
+- (void)postJuboContent:(NSString *)content completion:(ZCErrorCompletion)completion;
+- (void)deleteJuboWithID:(NSString *)postID completion:(ZCErrorCompletion)completion;
 - (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion;
 - (void)deleteFriendWithID:(NSString *)userID completion:(ZCErrorCompletion)completion;
 - (void)setRemark:(NSString *)remark forFriendID:(NSString *)userID completion:(ZCErrorCompletion)completion;

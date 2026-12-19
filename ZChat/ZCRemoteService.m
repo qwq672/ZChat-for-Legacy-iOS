@@ -5,6 +5,7 @@
 #import "ZCHTTPClient.h"
 #import "ZCWebSocket.h"
 #import "ZCBootTrace.h"
+#import "ZCJuboPost.h"
 
 static NSString * const kZChatBaseURL = @"https://zchat.appdoge.cn/";
 static NSString * const kZChatOrigin = @"https://zchat.appdoge.cn";
@@ -1381,6 +1382,73 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             if (group) [groups addObject:group];
         }
         if (completion) completion([groups copy], nil);
+    }];
+}
+
+#pragma mark - Jubo
+
+- (void)fetchJuboListBeforeID:(NSString *)beforeID completion:(ZCJuboCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, NO, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    if (beforeID.length > 0) {
+        params[@"before_id"] = beforeID;
+    }
+    [self postAction:@"jubo_list" params:params completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, NO, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *rawItems = [data[@"items"] isKindOfClass:[NSArray class]] ? data[@"items"] : @[];
+        NSMutableArray *posts = [NSMutableArray arrayWithCapacity:rawItems.count];
+        for (id raw in rawItems) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            ZCJuboPost *post = [ZCJuboPost postWithDictionary:raw];
+            if (post.postID.length > 0 || post.content.length > 0) {
+                [posts addObject:post];
+            }
+        }
+        id hasMoreValue = data[@"hasMore"];
+        BOOL hasMore = NO;
+        if ([hasMoreValue isKindOfClass:[NSNumber class]]) {
+            hasMore = [hasMoreValue boolValue];
+        } else if ([hasMoreValue isKindOfClass:[NSString class]]) {
+            hasMore = [hasMoreValue boolValue] || [[hasMoreValue lowercaseString] isEqualToString:@"true"];
+        }
+        if (completion) completion([posts copy], hasMore, nil);
+    }];
+}
+
+- (void)postJuboContent:(NSString *)content completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *text = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (text.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么再发布"));
+        return;
+    }
+    [self postAction:@"jubo_post" params:@{@"content": text} completion:^(NSDictionary *response, NSError *error) {
+        if (completion) completion(error);
+    }];
+}
+
+- (void)deleteJuboWithID:(NSString *)postID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *identifier = ZCStringValue(postID);
+    if (identifier.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"动态不存在"));
+        return;
+    }
+    [self postAction:@"jubo_delete" params:@{@"id": identifier} completion:^(NSDictionary *response, NSError *error) {
+        if (completion) completion(error);
     }];
 }
 

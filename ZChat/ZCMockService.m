@@ -3,6 +3,7 @@
 #import "ZCUtil.h"
 #import "ZCSession.h"
 #import "ZCBootTrace.h"
+#import "ZCJuboPost.h"
 
 @interface ZCMockService ()
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
@@ -22,6 +23,7 @@
 @property (nonatomic, assign) BOOL loggedIn;
 @property (nonatomic, assign) NSInteger seqCounter;
 @property (nonatomic, assign) BOOL queuedServerMessage;
+@property (nonatomic, strong) NSMutableArray *juboPosts;
 @end
 
 @implementation ZCMockService
@@ -33,6 +35,7 @@
         _unreadByPeer = [NSMutableDictionary dictionary];
         _serverOnlyMessages = [NSMutableDictionary dictionary];
         _groupMembersByKey = [NSMutableDictionary dictionary];
+        _juboPosts = [NSMutableArray array];
     }
     return self;
 }
@@ -616,6 +619,97 @@
         }
     }
     if (completion) completion([groups copy], nil);
+}
+
+#pragma mark - Jubo
+
+- (void)seedDemoJuboIfNeeded {
+    if (self.juboPosts.count > 0) {
+        return;
+    }
+    NSString *iconPath = [[NSBundle mainBundle] pathForResource:@"Icon-180" ofType:@"png"];
+    NSArray *samples = @[
+        @{@"name": @"巨信ZChat", @"avatar": iconPath ?: @"", @"content": @"欢迎使用巨博！这里可以发布动态、分享图片，旧设备也能流畅浏览～",
+          @"age": @(120.0), @"mine": @NO, @"images": @[]},
+        @{@"name": @"小助手", @"avatar": @"", @"content": @"离线演示模式：发布、删除都在本地进行，刷新页面后仍可查看。切换到在线模式即可同步服务器数据。",
+          @"age": @(3600.0), @"mine": @NO, @"images": @[]},
+        @{@"name": self.currentUsername ?: @"我", @"avatar": self.currentUserAvatar ?: @"", @"content": @"这是我的第一条巨博动态 ✌️",
+          @"age": @(86400.0), @"mine": @YES, @"images": @[]}
+    ];
+    for (NSDictionary *sample in samples) {
+        ZCJuboPost *post = [[ZCJuboPost alloc] init];
+        post.postID = [NSString stringWithFormat:@"mock-jubo-%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000) + (long long)self.juboPosts.count];
+        post.name = ZCStringValue(sample[@"name"]);
+        post.avatar = ZCStringValue(sample[@"avatar"]);
+        post.content = ZCStringValue(sample[@"content"]);
+        post.images = sample[@"images"];
+        post.mine = [sample[@"mine"] boolValue];
+        post.createdAt = [NSDate dateWithTimeIntervalSince1970:[[NSDate date] timeIntervalSince1970] - [sample[@"age"] doubleValue]];
+        [self.juboPosts addObject:post];
+    }
+    [self.juboPosts sortUsingComparator:^NSComparisonResult(ZCJuboPost *a, ZCJuboPost *b) {
+        return [b.createdAt compare:a.createdAt];
+    }];
+}
+
+- (void)fetchJuboListBeforeID:(NSString *)beforeID completion:(ZCJuboCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, NO, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self seedDemoJuboIfNeeded];
+    NSMutableArray *posts = [NSMutableArray array];
+    for (ZCJuboPost *post in self.juboPosts) {
+        if (beforeID.length > 0 && [post.postID compare:beforeID] != NSOrderedDescending) {
+            continue;
+        }
+        [posts addObject:post];
+    }
+    if (completion) completion([posts copy], NO, nil);
+}
+
+- (void)postJuboContent:(NSString *)content completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *text = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (text.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么再发布"));
+        return;
+    }
+    [self seedDemoJuboIfNeeded];
+    ZCJuboPost *post = [[ZCJuboPost alloc] init];
+    post.postID = [NSString stringWithFormat:@"mock-jubo-%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    post.name = self.currentUsername ?: @"我";
+    post.avatar = self.currentUserAvatar ?: @"";
+    post.content = text;
+    post.images = @[];
+    post.mine = YES;
+    post.createdAt = [NSDate date];
+    [self.juboPosts insertObject:post atIndex:0];
+    if (completion) completion(nil);
+}
+
+- (void)deleteJuboWithID:(NSString *)postID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *identifier = ZCStringValue(postID);
+    ZCJuboPost *target = nil;
+    for (ZCJuboPost *post in self.juboPosts) {
+        if ([post.postID isEqualToString:identifier]) {
+            target = post;
+            break;
+        }
+    }
+    if (!target) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"动态不存在"));
+        return;
+    }
+    [self.juboPosts removeObjectIdenticalTo:target];
+    if (completion) completion(nil);
 }
 
 - (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion {

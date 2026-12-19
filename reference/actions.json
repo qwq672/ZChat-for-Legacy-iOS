@@ -1,0 +1,238 @@
+{
+  "extend_care_pushes": {
+    "action": "extend_care_pushes",
+    "snippet": "ajaxPost(\"extend_care_pushes\",{},function(res){if(!res||!res.success){if(res&&res.data&&res.data.need_points){needPoints(\"care\");return}showToast(res&&res.msg||\"操作失败\");return}if(typeof res.data.carePushes===\"number\")APP.carePushes=res.data.carePushes;if(typeof res.data.balance===\"number\")fillBalances(res.data.balance);showToast(res.msg||\"已增加 10 次，剩余 \"+APP.carePushes+\" 次\");updateShopUI();if(APP.currentChat&&APP.currentChat.type===\"private\")showUserInfo(APP.currentChat.id);if(typeof onDone===\"function\")onDone()})};if"
+  },
+  "consume_care_push": {
+    "action": "consume_care_push",
+    "snippet": "ajaxPost(\"consume_care_push\",{},function(res){if(!res||!res.success){if(typeof next===\"function\")next();return}if(typeof res.data.carePushes===\"number\")APP.carePushes=res.data.carePushes;if(typeof res.data.balance===\"number\")fillBalances(res.data.balance);if(!res.data.needExtend){if(typeof next===\"function\")next();return}var cost=parseInt(res.data.careCost,10);if(!(cost>=0))cost=ACTION_INFO.care&&ACTION_INFO.care.cost||0;var bal=parseInt(res.data.balance,10);if(!(bal>=0))bal=APP.dogeBalance||0;if(bal<cost){showToas"
+  },
+  "get_online_status": {
+    "action": "get_online_status",
+    "snippet": "ajaxPost(\"get_online_status\",{user_ids:unique.join(\",\")},function(res){if(res.success&&res.data&&res.data.statuses){var changed=false;for(var uid in res.data.statuses){if(!res.data.statuses.hasOwnProperty(uid))continue;var st=res.data.statuses[uid];ONLINE_STATUSES[uid]=st;if(st.invisible===true){if(!INVISIBLE_USERS[uid]){INVISIBLE_USERS[uid]=1;changed=true}}else if(st.invisible===false){if(INVISIBLE_USERS[uid]){delete INVISIBLE_USERS[uid];changed=true}}}if(changed)saveInvisibleUsers()}if(cb)cb(ONLINE_STATUSES)})}fu"
+  },
+  "set_searchable": {
+    "action": "set_searchable",
+    "snippet": "ajaxPost(\"set_searchable\",{enabled:nv},function(res){if(res&&res.success){APP.searchable=nv;refreshProfilePanel();showToast(nv?\"已开启「可被搜索」\":\"已关闭「可被搜索」\")}else showToast(res&&res.msg||UI_TEXT.SETTINGS_FAILED)})}function toggleGroupSearchable(gid){var cur=PHP_GROUP_SEARCHABLE[gid];var nv=typeof cur===\"undefined\"||parseInt(cur)?0:1;ajaxPost(\"set_group_searchable\",{group_id:gid,enabled:nv},function(res){if(res&&res.success){PHP_GROUP_SEARCHABLE[gid]=nv;if(APP.currentChat&&APP.currentChat.id===gid)showChatInfo();showToast"
+  },
+  "set_group_searchable": {
+    "action": "set_group_searchable",
+    "snippet": "ajaxPost(\"set_group_searchable\",{group_id:gid,enabled:nv},function(res){if(res&&res.success){PHP_GROUP_SEARCHABLE[gid]=nv;if(APP.currentChat&&APP.currentChat.id===gid)showChatInfo();showToast(nv?\"已开启群聊「可被搜索」\":\"已关闭群聊「可被搜索」\")}else showToast(res&&res.msg||UI_TEXT.SETTINGS_FAILED)})}function toggleInvisible(){var nv=APP.invisible?0:1;if(nv){var cost=ACTION_INFO.invisible&&ACTION_INFO.invisible.cost||0;if((APP.dogeBalance||0)<cost){needPoints(\"invisible\");return}confirmSpend(\"invisible\",\"开启隐身模式\",\"消耗 <b>\"+cost+\"</b> Z积分开"
+  },
+  "set_invisible": {
+    "action": "set_invisible",
+    "snippet": "ajaxPost(\"set_invisible\",{enabled:nv},function(res){if(res&&res.success){APP.invisible=nv?1:0;if(nv){if(res.data&&res.data.invisibleUntil)APP.invisibleUntil=res.data.invisibleUntil;if(res.data&&typeof res.data.balance===\"number\")fillBalances(res.data.balance)}else{APP.invisibleUntil=\"\"}updateInvisibleToggle();refreshProfilePanel();updateShopUI();showToast(nv?\"已开启隐身模式，24 小时后自动失效\":\"已关闭隐身模式\")}else{if(res&&res.data&&res.data.need_points){needPoints(\"invisible\");return}showToast(res&&res.msg||UI_TEXT.SETTINGS_FAILED)}})"
+  },
+  "get_initial_data": {
+    "action": "get_initial_data",
+    "snippet": "ajaxPost(\"get_initial_data\",{},function(res){if(!res||!res.success||!res.data){var d=RETRY_DELAYS[attempts];attempts++;if(typeof d===\"number\"){setTimeout(tryLoad,d);return}try{openChoiceAlert(\"loadfail\",\"加载失败\",\"没能从服务器取到数据，<br>可能是网络不稳定或服务器繁忙。\",\"稍后再说\",\"重新加载\",function(){try{window.location.reload()}catch(e){}})}catch(e){showToast(\"初始数据加载失败，请刷新页面重试\")}try{initWS()}catch(e){}if(cb)cb(false);return}applyInitialData(res.data,cb)})}tryLoad()}function positionBottomPanel(id){var el=$(id);if(!el)return;if(window.innerWidth>=5"
+  },
+  "get_group_members": {
+    "action": "get_group_members",
+    "snippet": "ajaxPost(\"get_group_members\",{group_id:gid},function(res){if(res&&res.success&&res.data&&res.data.members)PHP_GROUP_MEMBERS[gid]=res.data.members;else if(!PHP_GROUP_MEMBERS[gid])PHP_GROUP_MEMBERS[gid]=[];if(cb)cb(PHP_GROUP_MEMBERS[gid]||[])})}function showAtPanel(){if(!APP.currentChat||APP.currentChat.type!==\"group\"){showToast(\"只能在群聊中使用@功能\");return}$(\"atSearchInput\").value=\"\";showPanel(\"atPanel\");var gid=APP.currentChat.id;if(PHP_GROUP_MEMBERS[gid]){renderAtMemberList(\"\")}else{$(\"atMemberList\").innerHTML='<div clas"
+  },
+  "global_search": {
+    "action": "global_search",
+    "snippet": "ajaxPost(\"global_search\",{keyword:kw},function(res){if(seq!==searchSeq)return;if(!res.success){$(\"searchResults\").innerHTML='<div class=\"empty-tip\">'+escHtml(res.msg||\"搜索失败\")+\"</div>\";return}var data=res.data||{};_searchData={users:data.users||[],groups:data.groups||[]};renderSearchResults()})}function showFriendRequests(){$(\"friendReqBody\").innerHTML=loadingBox();openSlidePanel(\"friendRequestPanel\");ajaxPost(\"get_notifications\",{},function(res){if(res.success){renderFriendRequests(res.data.friend_requests||[])}els"
+  },
+  "get_notifications": {
+    "action": "get_notifications",
+    "snippet": "ajaxPost(\"get_notifications\",{},function(res){if(res.success){renderFriendRequests(res.data.friend_requests||[])}else{showToast(res.msg)}})}function renderFriendRequests(list){var html=\"\";if(list.length===0){html='<div style=\"text-align:center;padding:30px;color:#8E8E93;\">暂无好友请求</div>';$(\"friendReqBody\").innerHTML=html;return}html+='<div class=\"section-title\">好友请求</div>';html+='<div class=\"zeroui-group\">';for(var i=0;i<list.length;i++){var r=list[i],sep=i<list.length-1?\" zeroui-cell-sep\":\"\";var safeName=escJs(r.use"
+  },
+  "accept_friend": {
+    "action": "accept_friend",
+    "snippet": "ajaxPost(\"accept_friend\",{request_id:rid},function(res){if(res.success){showToast(\"已同意\");closeRequestDetail();if($(\"friendRequestPanel\").className.indexOf(\"open\")>=0)showFriendRequests();var u=res.data&&res.data.user?res.data.user:null;if(!u&&res.data&&res.data.user_id){for(var ui=0;ui<PHP_ALL_USERS.length;ui++){if(PHP_ALL_USERS[ui].id==res.data.user_id){u=PHP_ALL_USERS[ui];break}}}if(u&&u.id)handleFriendAdded(u);checkNotifications()}else{showToast(res.msg)}})}function rejectFriend(rid){ajaxPost(\"reject_friend\",{re"
+  },
+  "reject_friend": {
+    "action": "reject_friend",
+    "snippet": "ajaxPost(\"reject_friend\",{request_id:rid},function(res){if(res.success){showToast(\"已拒绝\");closeRequestDetail();if($(\"friendRequestPanel\").className.indexOf(\"open\")>=0)showFriendRequests();checkNotifications()}else{showToast(res.msg)}})}function acceptJoin(rid){ajaxPost(\"accept_join\",{request_id:rid},function(res){if(res.success){showToast(\"已同意入群\");closeRequestDetail();if($(\"groupNotifyPanel\").className.indexOf(\"open\")>=0)showGroupNotifications();if(res.data&&res.data.group&&res.data.group.id){handleGroupAdded(res.da"
+  },
+  "accept_join": {
+    "action": "accept_join",
+    "snippet": "ajaxPost(\"accept_join\",{request_id:rid},function(res){if(res.success){showToast(\"已同意入群\");closeRequestDetail();if($(\"groupNotifyPanel\").className.indexOf(\"open\")>=0)showGroupNotifications();if(res.data&&res.data.group&&res.data.group.id){handleGroupAdded(res.data.group,{silent:true})}checkNotifications()}else{showToast(res.msg)}})}function rejectJoin(rid){ajaxPost(\"reject_join\",{request_id:rid},function(res){if(res.success){showToast(\"已拒绝\");closeRequestDetail();if($(\"groupNotifyPanel\").className.indexOf(\"open\")>=0)s"
+  },
+  "reject_join": {
+    "action": "reject_join",
+    "snippet": "ajaxPost(\"reject_join\",{request_id:rid},function(res){if(res.success){showToast(\"已拒绝\");closeRequestDetail();if($(\"groupNotifyPanel\").className.indexOf(\"open\")>=0)showGroupNotifications();checkNotifications()}else{showToast(res.msg)}})}function checkNotifications(){ajaxPost(\"get_notifications\",{},function(res){if(!res.success)return;var fr=res.data.friend_requests?res.data.friend_requests.length:0;var jr=res.data.join_requests?res.data.join_requests.length:0;var fb=$(\"friendReqBadge\"),gb=$(\"groupNotifyBadge\");if(fb)"
+  },
+  "add_friend": {
+    "action": "add_friend",
+    "snippet": "ajaxPost(\"add_friend\",{friend_id:id,message:msg||\"\"},function(res){showToast(res.msg);if(!res.success)return;var btns=document.querySelectorAll('[onclick*=\"addFriend('+id+')\"]');if(res.data&&res.data.friend&&res.data.friend.id){handleFriendAdded(res.data.friend);for(var b=0;b<btns.length;b++){btns[b].textContent=\"已是好友\";btns[b].style.color=\"#8E8E93\";btns[b].onclick=null;btns[b].style.cursor=\"default\"}return}for(var i=0;i<btns.length;i++){btns[i].textContent=\"待同意\";btns[i].style.color=\"#8E8E93\";btns[i].onclick=null;bt"
+  },
+  "push_set_mute": {
+    "action": "push_set_mute",
+    "snippet": "ajaxPost(\"push_set_mute\",{endpoint:sub.endpoint,muted:muted},function(){})})}).catch(function(){})}catch(e){}}function refreshPushUI(){var why=pushBlockReason();if(why){updatePushUI(false);pushSetHint(why);return}pushSetHint(\"\");if(Notification.permission!==\"granted\"){updatePushUI(false);return}try{navigator.serviceWorker.getRegistration(\"/zchat-sw.js\").then(function(reg){if(!reg){_pushOn=false;updatePushUI(false);return null}return reg.pushManager.getSubscription()}).then(function(sub){_pushOn=!!sub;updatePushUI(_"
+  },
+  "push_config": {
+    "action": "push_config",
+    "snippet": "ajaxPost(\"push_config\",{},function(res){if(!res||!res.success||!res.data||!res.data.public_key){pushLockOff();var msg=res&&res.msg||\"服务端没有返回推送公钥，请确认服务器上已有 push_keys.php\";showToast(msg);pushSetHint(msg);return}var key;try{key=urlBase64ToUint8Array(res.data.public_key)}catch(e){pushLockOff();var mk1=\"推送公钥不是合法的 base64url，请联系管理员检查 push_keys.php\";showToast(mk1);pushSetHint(mk1);return}if(key.length!==65||key[0]!==4){pushLockOff();var mk2=\"服务端推送公钥格式不对（\"+key.length+\" 字节，正常应该是 65 字节、0x04 开头），Firefox 会直接拒绝订阅，请联系管理员检查 push_k"
+  },
+  "push_subscribe": {
+    "action": "push_subscribe",
+    "snippet": "ajaxPost(\"push_subscribe\",{endpoint:ep,p256dh:p256dh,auth:auth,muted:lsGet(\"mute_mode\")===\"1\"?1:0},function(r2){pushLockOff();if(r2&&r2.success){_pushOn=true;updatePushUI(true);pushSetHint(\"\");showToast(\"已开启消息推送\")}else{try{s.unsubscribe()}catch(e){}var m2=r2&&r2.msg||\"开启失败，请稍后重试\";showToast(m2);pushSetHint(m2)}})}).catch(function(err){fail(err)})})}).catch(function(err){pushLockOff();var m4=\"推送服务注册失败（\"+(err&&err.name?err.name:\"未知\")+(err&&err.message?\"：\"+err.message:\"\")+\"），请刷新页面重试\";showToast(m4);pushSetHint(m4)})}fun"
+  },
+  "push_unsubscribe": {
+    "action": "push_unsubscribe",
+    "snippet": "ajaxPost(\"push_unsubscribe\",{endpoint:ep},function(){pushLockOff();_pushOn=false;updatePushUI(false);pushSetHint(\"\");showToast(\"已关闭消息推送\")})};if(sub){return sub.unsubscribe().then(finish,finish)}finish();return null})}).catch(function(){pushLockOff()})}function togglePushNotify(){var why=pushBlockReason();if(why){refreshPushUI();showToast(why);return}if(_pushBusy){showToast(\"正在申请通知权限，请在浏览器弹窗里选择「允许」\");return}if(Notification.permission===\"default\"){pushLockOn();_pushAsked=true;pushSetHint(\"已向浏览器申请通知权限，请在弹窗里点「允许」。如果没看到"
+  },
+  "logout": {
+    "action": "logout",
+    "snippet": "ajaxPost(\"logout\",{},function(r){window.location.href=r&&r.data&&r.data.logout_url?r.data.logout_url:\"/\"})}var _notifyAudioCtx=null;function playNewMsgSound(){try{if(lsGet(\"mute_mode\")===\"1\")return;var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;if(!_notifyAudioCtx)_notifyAudioCtx=new AC;var ctx=_notifyAudioCtx;if(ctx.state===\"suspended\"&&ctx.resume)ctx.resume();var t=ctx.currentTime;var osc=ctx.createOscillator();var gain=ctx.createGain();osc.type=\"sine\";osc.frequency.setValueAtTime(880,t);osc."
+  },
+  "refresh_ws_token": {
+    "action": "refresh_ws_token",
+    "snippet": "ajaxPost(\"refresh_ws_token\",{},function(res){clearTimeout(_unlock);self._refreshingToken=false;if(res&&res.success&&res.data&&res.data.ws_token){self.token=res.data.ws_token;window.WS_TOKEN=res.data.ws_token;self._failCount=0;self.reconnectDelay=1e3;self.connect()}else if(res&&!res.success&&(res.msg||\"\").indexOf(\"未登录\")!==-1){showToast(\"登录状态已过期，请重新登录\")}})},startPing:function(){var self=this;this.stopPing();this.pingTimer=setInterval(function(){if(self.connected&&self._lastPongAt&&Date.now()-self._lastPongAt>6e4){sel"
+  },
+  "toggle_mute_chat": {
+    "action": "toggle_mute_chat",
+    "snippet": "ajaxPost(\"toggle_mute_chat\",{chat_type:type,chat_id:id},function(res){showToast(res.msg);if(!res.success)return;if(res.data.muted)PHP_CHAT_MUTES[key]={muted_at:nowLocalStr()};else delete PHP_CHAT_MUTES[key];showChatInfo()})}function zcChatEntries(){var pinned=[],normal=[],seen={};for(var i=0;i<PHP_MY_GROUPS.length;i++){var g=PHP_MY_GROUPS[i],msg=PHP_GROUP_LAST_MSGS[g.id]||\"\",key=chatPinKey(\"group\",g.id);if(seen[key])continue;seen[key]=1;var gtime=PHP_GROUP_LAST_TIMES[g.id]||\"\";var entry={type:\"group\",data:g,lastMsg"
+  },
+  "toggle_pin_chat": {
+    "action": "toggle_pin_chat",
+    "snippet": "ajaxPost(\"toggle_pin_chat\",{chat_type:type,chat_id:id},function(res){if(!res||!res.success){showToast(res&&res.msg||\"操作失败\");return}showToast(res.msg);if(res.data&&res.data.pinned)PHP_CHAT_PINS[key]={pinned_at:nowLocalStr()};else delete PHP_CHAT_PINS[key];buildChatList()})}var _chatLPTimer=null,_chatLPItem=null,_chatLPX=0,_chatLPY=0,_chatLPSuppressUntil=0,_chatLPLongFired=false,_chatLPStartAt=0,_chatLPMoved=false;function closestChatListItem(el){var list=$(\"chatList\");if(!list)return null;while(el&&el!==document){if"
+  },
+  "mark_read": {
+    "action": "mark_read",
+    "snippet": "ajaxPost(\"mark_read\",{chat_type:\"group\",chat_id:gid},function(){})}}function applyGroupBanned(gid,banned){gid=parseInt(gid,10)||0;if(!gid)return;if(typeof window.PHP_GROUP_BANNED===\"undefined\")window.PHP_GROUP_BANNED={};PHP_GROUP_BANNED[gid]=banned?1:0;for(var i=0;i<PHP_MY_GROUPS.length;i++){if(PHP_MY_GROUPS[i].id==gid)PHP_MY_GROUPS[i].banned=banned?1:0}if(APP.currentChat&&APP.currentChat.type===\"group\"&&APP.currentChat.id==gid){updateBannedUI(gid);if(!banned)loadMessages()}}function openGroupChat(id,name,role,anno"
+  },
+  "report_message": {
+    "action": "report_message",
+    "snippet": "ajaxPost(\"report_message\",{chat_type:chatType,msg_id:msgId,reason:reason||\"\"},function(res){showToast(res.msg||(res.success?\"举报已提交\":\"举报失败\"))})},\"可填写举报理由（选填）\",100)}function findMsgById(msgId){var list=typeof APP!==\"undefined\"&&APP.messages?APP.messages:[],i;for(i=0;i<list.length;i++)if(String(list[i].id)===String(msgId))return list[i];return null}function canCopyMsg(msg){if(!msg)return false;if(msg.msg_type===\"emoji\")return String(msg.content==null?\"\":msg.content).replace(/\\s+/g,\"\")!==\"\";if(msg.msg_type!==\"text\")ret"
+  },
+  "cancel_group_recommend": {
+    "action": "cancel_group_recommend",
+    "snippet": "ajaxPost(\"cancel_group_recommend\",{group_id:gid},function(res){showToast(res.msg||\"已关闭推荐\");if(res.success){PHP_GROUP_REC[gid]=0;PHP_GROUP_REC_UNTIL[gid]=\"\";if(APP.currentChat&&APP.currentChat.id===gid)showChatInfo()}})});return}_setGroupRecommend(gid,{title:\"推荐群聊\",desc:function(c){return\"消耗 <b>\"+c+\"</b> Z积分推荐该群，有效期 <b>24</b> 小时，可叠加。\"},ok:\"已推荐该群\",fail:UI_TEXT.SETTINGS_FAILED})}function _setGroupRecommend(gid,opt){var cost=ACTION_INFO.recommend&&ACTION_INFO.recommend.cost||0;if((APP.dogeBalance||0)<cost){needPoints(\""
+  },
+  "set_group_recommend": {
+    "action": "set_group_recommend",
+    "snippet": "ajaxPost(\"set_group_recommend\",{group_id:gid},function(res){if(!res.success){if(res.data&&res.data.need_points){needPoints(\"recommend\");return}showToast(res.msg||opt.fail);return}PHP_GROUP_REC[gid]=1;if(typeof res.data.balance===\"number\")fillBalances(res.data.balance);if(res.data.recommendUntil)PHP_GROUP_REC_UNTIL[gid]=res.data.recommendUntil;showToast(res.msg||opt.ok);updateShopUI();if(APP.currentChat&&APP.currentChat.id===gid)showChatInfo()})})}function extendGroupRecommend(gid){_setGroupRecommend(gid,{title:\"延长推"
+  },
+  "toggle_allow_all_join": {
+    "action": "toggle_allow_all_join",
+    "snippet": "ajaxPost(\"toggle_allow_all_join\",{group_id:gid},function(res){showToast(res.msg);if(res.success){PHP_GROUP_ALLOW_ALL_JOIN[gid]=res.data.allow_all_join?1:0;if(APP.currentChat&&APP.currentChat.id===gid)showChatInfo()}})}function sendMessage(){if(APP.sending)return;var input=$(\"msgInput\"),content=input.value.trim().replace(/\\n{2,}/g,\"\\n\");if(!content||!APP.currentChat)return;var sendKey=chatStateKey(APP.currentChat);APP.sending=true;doSendMsg(content,\"text\",function(){APP.sending=false;if(APP.currentChat&&chatStateKey"
+  },
+  "list_devices": {
+    "action": "list_devices",
+    "snippet": "ajaxPost(\"list_devices\",{},function(res){if(seq!==_devicesSeq)return;if(!res||!res.success){box.innerHTML='<div class=\"zeroui-cell\"><div class=\"zeroui-cell-label\" style=\"color:#8E8E93;\">'+escHtml(res&&res.msg||\"加载失败\")+\"</div></div>\";return}renderDevices(res.data&&res.data.devices||[])})}function renderDevices(items){var box=$(\"devicesList\");if(!box)return;if(!items.length){box.innerHTML='<div class=\"zeroui-cell\"><div class=\"zeroui-cell-label\" style=\"color:#8E8E93;\">暂无已登录设备</div></div>';return}var html=\"\";for(var i="
+  },
+  "kick_device": {
+    "action": "kick_device",
+    "snippet": "ajaxPost(\"kick_device\",{device_id:id,password:pwd},function(res){if(!res||!res.success){showToast(res&&res.msg||\"操作失败\");return}if(res.data&&res.data.kicked_current){showToast(\"已退出当前设备\");setTimeout(function(){location.href=res.data.logout_url||\"/\"},250);return}showToast(\"该设备已下线\");loadDevices()})},\"下线后，该设备需要重新登录。为保护账号，请输入当前账号密码。\",128,\"下线\")}function openUsernameDialog(){if(!window.APP){showToast(\"数据加载中，请稍候\");return}var cost=ACTION_INFO.rename&&ACTION_INFO.rename.cost||0;if((APP.dogeBalance||0)<cost){needPoints(\"rename"
+  },
+  "update_username": {
+    "action": "update_username",
+    "snippet": "ajaxPost(\"update_username\",{username:name},function(res){if(!res.success){if(res.data&&res.data.need_points){needPoints(\"rename\");return}showToast(res.msg||\"修改失败\");return}APP.username=name;if(typeof res.data.balance===\"number\")fillBalances(res.data.balance);var el=$(\"myProfileName\");if(el)el.innerText=name;if(typeof PHP_GROUP_MEMBERS!==\"undefined\"){for(var gid in PHP_GROUP_MEMBERS){var arr=PHP_GROUP_MEMBERS[gid]||[];for(var i=0;i<arr.length;i++){if(arr[i].user_id==APP.userId&&arr[i].user_info)arr[i].user_info.usern"
+  },
+  "get_action_prices": {
+    "action": "get_action_prices",
+    "snippet": "ajaxPost(\"get_action_prices\",{},function(res){_actionPriceLoading=false;if(res&&res.success&&res.data&&res.data.prices){_actionPriceLoaded=true;syncActionPrices(res.data.prices)}})}var b=$(\"shopBalance\");if(b)b.innerText=APP.dogeBalance;var cd=$(\"shopCheckinDays\");if(cd)cd.innerText=(APP.checkinStreak||0)+\"天\";updateGiftClaimRow()}function updateCheckinUI(){var st=$(\"checkinStreak\");if(st)st.innerText=(APP.checkinStreak||0)+\" 天\";var bt=$(\"checkinBtnText\"),bg=$(\"checkinBtnGain\");if(APP.checkinToday){var tomorrow=chec"
+  },
+  "claim_newbie_gift": {
+    "action": "claim_newbie_gift",
+    "snippet": "ajaxPost(\"claim_newbie_gift\",{},function(res){APP.giftPending=0;if(!res.success){showToast(res.msg||\"领取失败\");return}if(typeof res.data.giftPoints===\"number\")APP.giftPoints=res.data.giftPoints;if(typeof res.data.balance===\"number\")fillBalances(res.data.balance);APP.giftClaimed=1;updateShopUI();updateGiftClaimRow();showToast(res.msg||\"礼包已领取\")})},\"忽略后不再弹出\");var cb=$(\"zerouiAlertCancelBtn\");if(cb){if(cb.getAttribute(\"data-gift-hooked\")!==\"1\"){cb.setAttribute(\"data-gift-hooked\",\"1\");cb.addEventListener(\"click\",function()"
+  },
+  "dismiss_newbie_gift": {
+    "action": "dismiss_newbie_gift",
+    "snippet": "ajaxPost(\"dismiss_newbie_gift\",{},function(){})},false)}}}function onGiftClaimClick(){if(APP.giftClaimed){return}showNewbieGiftDialog()}function updateGiftClaimRow(){var txt=$(\"giftClaimText\"),arrow=$(\"giftClaimArrow\"),cell=$(\"giftClaimCell\");var done=!!(window.APP&&APP.giftClaimed);var gp=window.APP&&typeof APP.giftPoints===\"number\"?APP.giftPoints:50;if(txt){txt.innerText=done?\"新人礼包（已领取）\":\"领取新人礼包（\"+gp+\" Z积分，仅一次）\";txt.style.color=done?\"#C7C7CC\":\"\"}if(arrow)arrow.style.display=done?\"none\":\"\";if(cell)cell.style.color"
+  },
+  "get_point_history": {
+    "action": "get_point_history",
+    "snippet": "ajaxPost(\"get_point_history\",{},function(res){var items=res&&res.success&&res.data&&res.data.items?res.data.items:[];if(items.length===0){box.innerHTML='<div class=\"zeroui-cell\"><div class=\"zeroui-cell-label\" style=\"color:#8E8E93;\">暂无记录</div></div>';return}var html=\"\";for(var i=0;i<items.length;i++){var it=items[i];var label=POINT_REASON[it.reason]||it.reason||\"Z积分变动\";var d=parseInt(it.delta)||0;var sign=d>0?\"+\":\"\";html+='<div class=\"zeroui-cell\"><div class=\"zeroui-cell-label\">'+escHtml(label)+\"</div>\"+'<div class="
+  },
+  "redeem_code": {
+    "action": "redeem_code",
+    "snippet": "ajaxPost(\"redeem_code\",{code:code},function(res){if(!res.success){showToast(res.msg||\"兑换失败\");return}APP.dogeBalance=res.data.balance;fillBalances(res.data.balance);updateShopUI();loadPointHistory();showToast(res.msg||\"兑换成功，Z积分 +\"+res.data.credit)})},\"输入范例：Z10-9MPGT-3V66T-373\",40)}function doCheckin(){if(APP.checkinToday){showToast(\"今天已经签到过了，明天再来\");return}ajaxPost(\"checkin\",{},function(res){if(!res.success){showToast(res.msg||\"签到失败\");return}APP.dogeBalance=res.data.balance;APP.checkinStreak=res.data.streak;APP.check"
+  },
+  "checkin": {
+    "action": "checkin",
+    "snippet": "ajaxPost(\"checkin\",{},function(res){if(!res.success){showToast(res.msg||\"签到失败\");return}APP.dogeBalance=res.data.balance;APP.checkinStreak=res.data.streak;APP.checkinToday=true;fillBalances(res.data.balance);updateCheckinUI();updateShopUI();showToast(res.msg||\"签到成功，Z积分 +\"+res.data.gain)})}var _actionPriceLoading=false,_actionPriceLoaded=false;var ACTION_INFO={rename:{cost:100,name:\"修改用户名/群名称\"},group:{cost:100,name:\"创建群聊\"},invisible:{cost:20,name:\"隐身 24 小时\"},recommend:{cost:50,name:\"群推荐 24 小时\"},care:{cost:30,name:\"特别"
+  },
+  "join_group": {
+    "action": "join_group",
+    "snippet": "ajaxPost(\"join_group\",{group_id:gid,message:msg||\"\"},function(res){showToast(res.msg);if(res.success){if(res.data&&res.data.joined){var ginfo=null;for(var i=0;i<nonMyGroups.length;i++){if(nonMyGroups[i].id==gid){ginfo=nonMyGroups[i];break}}if(!ginfo&&res.data&&res.data.group&&res.data.group.group_name){ginfo=res.data.group}if(!ginfo){ginfo=res.data&&res.data.group?res.data.group:{id:gid,group_name:res.data&&res.data.group_name||\"\",avatar:res.data&&res.data.avatar||\"\",member_count:res.data&&res.data.member_count?par"
+  },
+  "request_create_group": {
+    "action": "request_create_group",
+    "snippet": "ajaxPost(\"request_create_group\",{group_name:name},function(res){if(res.success){showToast(res.msg);if(res.data&&typeof res.data.balance===\"number\")fillBalances(res.data.balance);hideAllPanels();resetCreateGroupForm();var g=res.data&&res.data.group?res.data.group:{id:res.data.group_id,group_name:res.data.group_name||name,owner_id:APP.userId,member_count:1,announcement:\"\",avatar:\"\",role:\"owner\"};handleGroupAdded(g,{silent:true,role:\"owner\"});PHP_MY_GROUP_IDS[g.id]=true;PHP_GROUP_LAST_MSGS[g.id]=PHP_GROUP_LAST_MSGS[g."
+  },
+  "rename_group": {
+    "action": "rename_group",
+    "snippet": "ajaxPost(\"rename_group\",{group_id:APP.currentChat.id,group_name:name},function(res){if(!res.success){if(res.data&&res.data.need_points){needPoints(\"rename\");return}showToast(res.msg);return}if(typeof res.data.balance===\"number\")fillBalances(res.data.balance);showToast(res.msg);APP.currentChat.name=name;$(\"chatTitle\").innerText=name;for(var i=0;i<PHP_MY_GROUPS.length;i++)if(PHP_MY_GROUPS[i].id==APP.currentChat.id){PHP_MY_GROUPS[i].group_name=name;break}buildChatList();renderMyGroupList();showChatInfo()})},rnCost>0?\""
+  },
+  "set_announcement": {
+    "action": "set_announcement",
+    "snippet": "ajaxPost(\"set_announcement\",{group_id:APP.currentChat.id,announcement:a},function(res){showToast(res.msg);if(res.success){APP.currentChat.announcement=a;for(var i=0;i<PHP_MY_GROUPS.length;i++)if(PHP_MY_GROUPS[i].id==APP.currentChat.id){PHP_MY_GROUPS[i].announcement=a;break}showChatInfo()}})},undefined,48)}function openRemarkDialog(){if(!APP.currentChat)return;var remark=APP.currentChat.remark||\"\";openZerouiAlert(\"修改备注名\",remark,function(r){r=(r||\"\").trim();ajaxPost(\"set_friend_remark\",{friend_id:APP.currentChat.id,r"
+  },
+  "set_friend_remark": {
+    "action": "set_friend_remark",
+    "snippet": "ajaxPost(\"set_friend_remark\",{friend_id:APP.currentChat.id,remark:r},function(res){showToast(res.msg);if(res.success){var fid=APP.currentChat.id;APP.currentChat.remark=r;for(var i=0;i<PHP_FRIENDS.length;i++)if(PHP_FRIENDS[i].id==fid){PHP_FRIENDS[i].remark=r;break}buildChatList();renderFriendList();if(APP.currentChat&&APP.currentChat.type===\"private\"&&APP.currentChat.id==fid){$(\"chatTitle\").innerHTML=onlineDotHtml(fid)+\" \"+escHtml(r||APP.currentChat.name)}}})})}function deleteFriend(){if(!confirm(\"确认删除好友?\"))return;v"
+  },
+  "delete_friend": {
+    "action": "delete_friend",
+    "snippet": "ajaxPost(\"delete_friend\",{friend_id:fid},function(res){showToast(res.msg);if(res.success){PHP_FRIENDS=PHP_FRIENDS.filter(function(f){return f.id!=fid});delete PHP_PRIVATE_LAST_MSGS[fid];delete PHP_PRIVATE_LAST_TIMES[fid];delete PHP_CHAT_PINS[\"private_\"+fid];delete PHP_CHAT_MUTES[\"private_\"+fid];delete APP.unreadCounts[\"private_\"+fid];hideAllPanels();goBack();buildChatList();renderFriendList()}})}function toggleAdmin(gid,uid,type){ajaxPost(\"set_admin\",{group_id:gid,target_id:uid,type:type},function(res){showToast(re"
+  },
+  "set_admin": {
+    "action": "set_admin",
+    "snippet": "ajaxPost(\"set_admin\",{group_id:gid,target_id:uid,type:type},function(res){showToast(res.msg);if(res.success){var members=PHP_GROUP_MEMBERS[gid]||[];for(var i=0;i<members.length;i++){if(members[i].user_id==uid){members[i].role=type===\"add\"?\"admin\":\"member\";break}}PHP_GROUP_MEMBERS[gid]=members;closeUserInfo();showChatInfo();if($(\"memberListPanel\").className.indexOf(\"open\")>=0){var fv=$(\"memberSearchInput\");renderAllMembers(fv?fv.value:\"\")}}})}function removeMember(gid,uid){if(!confirm(\"确认移除?\"))return;ajaxPost(\"remov"
+  },
+  "remove_member": {
+    "action": "remove_member",
+    "snippet": "ajaxPost(\"remove_member\",{group_id:gid,target_id:uid},function(res){showToast(res.msg);if(res.success){PHP_GROUP_MEMBERS[gid]=(PHP_GROUP_MEMBERS[gid]||[]).filter(function(m){return m.user_id!=uid});closeUserInfo();showChatInfo();if($(\"memberListPanel\").className.indexOf(\"open\")>=0){var fv=$(\"memberSearchInput\");renderAllMembers(fv?fv.value:\"\")}}})}function disbandGroup(){if(!confirm(\"确认解散?不可恢复!\"))return;var gid=APP.currentChat.id;ajaxPost(\"disband_group\",{group_id:gid},function(res){showToast(res.msg);if(res.succes"
+  },
+  "disband_group": {
+    "action": "disband_group",
+    "snippet": "ajaxPost(\"disband_group\",{group_id:gid},function(res){showToast(res.msg);if(res.success){PHP_MY_GROUPS=PHP_MY_GROUPS.filter(function(g){return g.id!=gid});delete PHP_MY_GROUP_IDS[gid];delete PHP_GROUP_LAST_MSGS[gid];delete PHP_GROUP_LAST_TIMES[gid];delete PHP_CHAT_PINS[\"group_\"+gid];delete PHP_CHAT_MUTES[\"group_\"+gid];delete APP.unreadCounts[\"group_\"+gid];hideAllPanels();goBack();buildChatList();renderMyGroupList()}})}function leaveGroup(){if(!confirm(\"确认退出?\"))return;var gid=APP.currentChat.id;ajaxPost(\"leave_group"
+  },
+  "leave_group": {
+    "action": "leave_group",
+    "snippet": "ajaxPost(\"leave_group\",{group_id:gid},function(res){showToast(res.msg);if(res.success){PHP_MY_GROUPS=PHP_MY_GROUPS.filter(function(g){return g.id!=gid});delete PHP_MY_GROUP_IDS[gid];delete PHP_GROUP_LAST_MSGS[gid];delete PHP_GROUP_LAST_TIMES[gid];delete PHP_CHAT_PINS[\"group_\"+gid];delete PHP_CHAT_MUTES[\"group_\"+gid];delete APP.unreadCounts[\"group_\"+gid];hideAllPanels();goBack();buildChatList();renderMyGroupList()}})}var _contactsRendered=false;function ensureContactsRendered(){if(_contactsRendered)return;renderFrie"
+  },
+  "get_discover_groups": {
+    "action": "get_discover_groups",
+    "snippet": "ajaxPost(\"get_discover_groups\",{offset:_off,limit:50},function(res){_discoverLoading=false;if(res&&res.success&&res.data&&res.data.groups){var _dg=res.data.groups,_dgOut=[];for(var _di=0;_di<_dg.length;_di++){var _g=_dg[_di];if(PHP_MY_GROUP_IDS[_g.id]||_g.is_member)continue;_dgOut.push(_g)}if(nextPage){var _seenId={};for(var _si=0;_si<nonMyGroups.length;_si++)_seenId[String(nonMyGroups[_si].id)]=1;for(var _ai=0;_ai<_dgOut.length;_ai++){var _nid=String(_dgOut[_ai].id);if(_seenId[_nid])continue;_seenId[_nid]=1;nonMyG"
+  },
+  "miniapps_list": {
+    "action": "miniapps_list",
+    "snippet": "ajaxPost(\"miniapps_list\",{},function(r){if(!r||!r.success){_maState.pendingRid=\"\";_maRenderError(r&&r.msg||_maT(\"加载失败，请稍后重试\",\"Load failed\"));return}var d=r.data||{};_maState.mine=d.mine||[];_maState.all=d.all||[];_maState.quota=parseInt(d.quota,10)||20;_maState.maxBytes=parseInt(d.max_bytes,10)||2097152;_maState.view=\"list\";_maSetTitle(_maT(\"小程序\",\"Mini Apps\"));_maMoreBtn(false);_maChrome(true);_maSyncTabs();_maRenderList();var pend=_maState.pendingRid;if(pend){_maState.pendingRid=\"\";if(_maState.byRid[pend])miniApps"
+  },
+  "miniapp_touch": {
+    "action": "miniapp_touch",
+    "snippet": "ajaxPost(\"miniapp_touch\",{rid:rid},function(){});var ov=document.createElement(\"div\");ov.id=\"maLegacyOverlay\";ov.style.cssText=\"position:fixed;top:0;left:0;width:100%;z-index:150;background:#FFF;overflow:hidden;-webkit-box-sizing:border-box;box-sizing:border-box;\";var bar=document.createElement(\"div\");bar.style.cssText=\"position:absolute;top:0;left:0;right:0;height:50px;background:#FFF;border-bottom:1px solid #C8C8CC;overflow:hidden;\";var back=document.createElement(\"button\");back.type=\"button\";back.style.cssText=\""
+  },
+  "group_invite_accept": {
+    "action": "group_invite_accept",
+    "snippet": "ajaxPost(\"group_invite_accept\",{group_id:gid},function(res){if(!res||!res.success){showToast(res&&res.msg||_maT(\"加入群聊失败\",\"Failed to join\"));return}if(res.data&&res.data.already){showToast(res.msg||_maT(\"你已经在这个群里了\",\"Already a member\"));return}if(res.data&&res.data.group){handleGroupAdded(res.data.group)}else{showToast(res.msg||_maT(\"已加入群聊\",\"Joined\"))}})}function _inviteShareRow(e){var type=e&&e.type===\"group\"?\"group\":\"private\";var d=e&&e.data||{};var name=type===\"group\"?String(d.group_name||\"\"):String(d.remark||d.us"
+  },
+  "chat_delete_confirm": {
+    "action": "chat_delete_confirm",
+    "snippet": "ajaxPost(\"chat_delete_confirm\",{msg_id:msgId,accept:accept?1:0},function(res){if(!res||!res.success){showToast(res&&res.msg||_maT(\"操作失败\",\"Failed\"));return}showToast(res.msg||_maT(\"操作完成\",\"Done\"));if(res.data)applyChatDeleteState(res.data.card_id,res.data.state,res.data.peer_id);else buildChatList()})}function applyChatDeleteState(cardId,state,peerId){cardId=parseInt(cardId,10)||0;peerId=parseInt(peerId,10)||0;var msgs=APP.messages||[],i,c;if(cardId>0){for(i=0;i<msgs.length;i++){if(parseInt(msgs[i].id,10)===cardId){c"
+  },
+  "chat_delete_request": {
+    "action": "chat_delete_request",
+    "snippet": "ajaxPost(\"chat_delete_request\",{peer_id:id},function(res){if(!res||!res.success){showToast(res&&res.msg||_maT(\"发送删除请求失败\",\"Failed\"));return}showToast(res.msg||_maT(\"已发送删除请求，等待对方同意\",\"Request sent\"));if(res.data&&res.data.message){if(APP.currentChat&&APP.currentChat.type===\"private\"&&APP.currentChat.id===id){appendMsg(res.data.message);scrollBottom()}else{updateChatPreviewFromMsg(res.data.message)}}buildChatList()})})}function openDangerConfirm(title,subtitle,okText,onConfirm){openZerouiAlert(title,\"\",function(){if(ty"
+  },
+  "miniapp_report": {
+    "action": "miniapp_report",
+    "snippet": "ajaxPost(\"miniapp_report\",{rid:rid,reason:String(reason||\"\").substring(0,200)},function(r){showToast(r&&r.msg||(r&&r.success?_maT(\"举报已提交\",\"Reported\"):_maT(\"举报失败\",\"Report failed\")))})},_maT(\"可填写举报理由（选填）\",\"Optional reason\"),200)}function miniAppsShareTo(type,id){type=type===\"group\"?\"group\":\"private\";id=parseInt(id,10)||0;var app=_maState.byRid[String(_maState.shareRid||\"\")];if(!app||!id)return;if(typeof WS===\"undefined\"||!WS||typeof WS.send!==\"function\"||typeof WS.nextSeq!==\"function\"){showToast(_maT(\"连接异常，请稍后重试\",\"Co"
+  },
+  "miniapp_detail": {
+    "action": "miniapp_detail",
+    "snippet": "ajaxPost(\"miniapp_detail\",{rid:rid},function(r){if(!r||!r.success){showToast(r&&r.msg||_maT(\"打开失败，请稍后重试\",\"Failed to open\"));return}var d=r.data||{};var n=$(\"miniAppName\"),it=$(\"miniAppIntro\"),ps=$(\"miniAppPaste\");if(n)n.value=d.name||\"\";if(it)it.value=d.intro||\"\";if(ps){ps.value=d.html||\"\";ps.placeholder=d.files&&d.files.length>1?\"这个程序由多个文件组成，要改代码请重新选择文件上传\":\"在此处粘贴您的HTML小程序代码\"}_maState.files=[];_maState.existingFiles=d.files||[];_maRenderFiles();_maState.kind=String(d.kind||\"\")===\"game\"?\"game\":\"app\";_maSyncKind();_m"
+  },
+  "miniapp_delete": {
+    "action": "miniapp_delete",
+    "snippet": "ajaxPost(\"miniapp_delete\",{id:target.id},function(r){if(!r||!r.success){showToast(r&&r.msg||_maT(\"删除失败，请稍后重试\",\"Delete failed\"));return}closeSlidePanel(\"miniappsPublishPanel\");showToast(_maT(\"已删除\",\"Deleted\"));_maState.editing=\"\";miniAppsLoad()})}function miniAppsSubmit(){var nameEl=$(\"miniAppName\"),introEl=$(\"miniAppIntro\"),pasteEl=$(\"miniAppPaste\");var name=nameEl?String(nameEl.value||\"\").replace(/^\\s+|\\s+$/g,\"\"):\"\";var intro=introEl?String(introEl.value||\"\").replace(/^\\s+|\\s+$/g,\"\"):\"\";var pasted=pasteEl?String(pa"
+  },
+  "jubo_list": {
+    "action": "jubo_list",
+    "snippet": "ajaxPost(\"jubo_list\",data,function(r){JUBO.loading=false;if(more)more.style.display=\"none\";var rb=$(\"juboRefreshBtn\");if(rb)rb.className=\"jubo-refresh-btn\";if(!r||!r.success){showToast(r&&r.msg||\"加载失败\");return}var d=r.data||{};JUBO.loaded=true;JUBO.hasMore=!!d.hasMore;juboRender(d.items||[],!!reset);var body=$(\"juboBody\");if(body&&JUBO.hasMore&&JUBO.autoFill<3&&body.scrollHeight<=body.clientHeight+10){JUBO.autoFill++;juboLoad(false)}})}function juboComposeOpen(){var t=$(\"juboText\");if(t)t.value=\"\";openSlidePanel(\"j"
+  },
+  "jubo_post": {
+    "action": "jubo_post",
+    "snippet": "ajaxPost(\"jubo_post\",data,function(r){JUBO.submitting=false;if(btn){btn.disabled=false;btn.innerHTML=\"发布\"}if(!r||!r.success){showToast(r&&r.msg||\"发布失败\");return}if(t)t.value=\"\";closeSlidePanel(\"juboComposePanel\");var body=$(\"juboBody\");if(body)body.scrollTop=0;juboLoad(true);showToast(\"已发布\")})}function juboDelete(id){id=parseInt(id,10)||0;if(!id)return;if(!window.confirm(\"删除这条动态？\"))return;ajaxPost(\"jubo_delete\",{id:id},function(r){if(!r||!r.success){showToast(r&&r.msg||\"删除失败\");return}var el=$(\"juboItem\"+id);if(el&&e"
+  },
+  "jubo_delete": {
+    "action": "jubo_delete",
+    "snippet": "ajaxPost(\"jubo_delete\",{id:id},function(r){if(!r||!r.success){showToast(r&&r.msg||\"删除失败\");return}var el=$(\"juboItem\"+id);if(el&&el.parentNode)el.parentNode.removeChild(el);showToast(\"已删除\")})}"
+  }
+}
