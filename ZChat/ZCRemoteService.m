@@ -918,6 +918,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)closeSocketQuietly {
+    ZCBootTrace(@"remote_ws_close_quietly");
     if (self.socket) {
         self.intentionalDisconnect = YES;
         self.socket.delegate = nil;
@@ -944,10 +945,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                                                 userInfo:nil
                                                  repeats:NO];
     ZCAddTimerToMainRunLoop(self.reconnectTimer);
+    ZCBootTrace([NSString stringWithFormat:@"remote_ws_reconnect_scheduled delay=%ld", (long)delay]);
 }
 
 - (void)reconnectTimerFired {
     self.reconnectTimer = nil;
+    ZCBootTrace(@"remote_ws_reconnect_fire");
     if (!self.loggedIn) {
         return;
     }
@@ -958,6 +961,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (self.intentionalDisconnect) {
         return;
     }
+    ZCBootTrace(@"remote_ws_down");
     self.socket = nil;
     [self.pingTimer invalidate];
     self.pingTimer = nil;
@@ -977,8 +981,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         return;
     }
     self.refreshingToken = YES;
+    ZCBootTrace(@"remote_refresh_token_begin");
     [self postAction:@"refresh_ws_token" params:@{} completion:^(NSDictionary *response, NSError *error) {
         self.refreshingToken = NO;
+        ZCBootTrace(error ? @"remote_refresh_token_error" : @"remote_refresh_token_done");
         if (error) {
             return;
         }
@@ -1085,11 +1091,15 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)webSocket:(ZCWebSocket *)webSocket didFailWithError:(NSError *)error {
+    ZCWebSocket *keepAlive = webSocket;
+    (void)keepAlive;
     ZCBootTrace([NSString stringWithFormat:@"remote_ws_fail code=%ld", (long)error.code]);
     [self handleSocketDown];
 }
 
 - (void)webSocket:(ZCWebSocket *)webSocket didCloseWithCode:(NSInteger)code reason:(NSString *)reason {
+    ZCWebSocket *keepAlive = webSocket;
+    (void)keepAlive;
     ZCBootTrace([NSString stringWithFormat:@"remote_ws_close code=%ld", (long)code]);
     [self handleSocketDown];
 }

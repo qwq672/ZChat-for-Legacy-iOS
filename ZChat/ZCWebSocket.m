@@ -23,6 +23,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
 @property (nonatomic, assign) BOOL handshakeComplete;
 @property (nonatomic, assign) BOOL finished;
 @property (nonatomic, assign) BOOL closingByUser;
+@property (nonatomic, assign) BOOL trustDeferred;
 @property (nonatomic, assign) uint8_t fragmentOpcode;
 @property (nonatomic, copy) NSString *host;
 @property (nonatomic, assign) NSUInteger port;
@@ -143,13 +144,16 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
     }
     CFTypeRef trustRef = CFReadStreamCopyProperty((__bridge CFReadStreamRef)self.inputStream, kCFStreamPropertySSLPeerTrust);
     BOOL ok = NO;
+    BOOL hadMaterial = NO;
     if (trustRef != NULL) {
+        hadMaterial = YES;
         ok = ZCEvaluateServerTrust((SecTrustRef)trustRef, self.host);
         CFRelease(trustRef);
     }
     if (!ok) {
         CFArrayRef certificates = CFReadStreamCopyProperty((__bridge CFReadStreamRef)self.inputStream, kCFStreamPropertySSLPeerCertificates);
         if (certificates != NULL) {
+            hadMaterial = YES;
             SecPolicyRef policy = SecPolicyCreateSSL(true, (__bridge CFStringRef)self.host);
             SecTrustRef fallbackTrust = NULL;
             if (policy != NULL && SecTrustCreateWithCertificates(certificates, policy, &fallbackTrust) == errSecSuccess && fallbackTrust != NULL) {
@@ -162,12 +166,29 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
             CFRelease(certificates);
         }
     }
+    if (!hadMaterial) {
+        // OpenCompleted can fire before the SSL trust object is populated on
+        // older iOS. Defer the check until the server sends handshake bytes.
+        self.trustDeferred = YES;
+        ZCBootTrace(@"ws_trust_deferred");
+        return;
+    }
     ZCBootTrace(ok ? @"ws_trust_ok" : @"ws_trust_fail");
     if (!ok) {
         [self failWithError:[NSError errorWithDomain:NSURLErrorDomain
                                                 code:NSURLErrorServerCertificateUntrusted
                                             userInfo:@{NSLocalizedDescriptionKey: @"服务器证书校验失败"}]];
         return;
+    }
+}
+
+- (void)handleTransportIfStreamsReady {
+    if (self.transportReady || self.finished) {
+        return;
+    }
+    if (self.inputStream.streamStatus == NSStreamStatusOpen &&
+        self.outputStream.streamStatus == NSStreamStatusOpen) {
+        [self handleTransportReady];
     }
 }
 
@@ -269,6 +290,8 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
 }
 
 - (void)close {
+    ZCWebSocket *keepAlive = self;
+    (void)keepAlive;
     if (self.finished) {
         return;
     }
@@ -300,6 +323,8 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
 }
 
 - (void)finishWithCloseCode:(NSInteger)code reason:(NSString *)reason {
+    ZCWebSocket *keepAlive = self;
+    (void)keepAlive;
     if (self.finished) {
         return;
     }
@@ -313,6 +338,8 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
 }
 
 - (void)failWithError:(NSError *)error {
+    ZCWebSocket *keepAlive = self;
+    (void)keepAlive;
     if (self.finished) {
         return;
     }
@@ -330,6 +357,10 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
 }
 
 - (void)stream:(NSStream *)aStream handleEvent:(NSStreamEvent)eventCode {
+    // The delegate may release this socket from inside the callback below.
+    // Keep `self` alive for the entire callback stack.
+    ZCWebSocket *keepAlive = self;
+    (void)keepAlive;
     if (self.finished && eventCode != NSStreamEventErrorOccurred) {
         return;
     }
@@ -341,9 +372,14 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
         }
         if (self.readStreamOpen && self.writeStreamOpen) {
             [self handleTransportReady];
+        } else {
+            [self handleTransportIfStreamsReady];
         }
     } else if (eventCode == NSStreamEventHasSpaceAvailable) {
         if (aStream == self.outputStream) {
+            if (!self.transportReady) {
+                [self handleTransportIfStreamsReady];
+            }
             [self flushWrite];
         }
     } else if (eventCode == NSStreamEventHasBytesAvailable) {
@@ -362,6 +398,20 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
 }
 
 - (void)handleBytesAvailable {
+    if (self.trustDeferred) {
+        self.trustDeferred = NO;
+        [self verifyPeerTrust];
+        if (self.finished) {
+            return;
+        }
+        if (self.trustDeferred) {
+            ZCBootTrace(@"ws_trust_unavailable");
+            [self failWithError:[NSError errorWithDomain:NSURLErrorDomain
+                                                    code:NSURLErrorServerCertificateUntrusted
+                                                userInfo:@{NSLocalizedDescriptionKey: @"无法校验服务器证书"}]];
+            return;
+        }
+    }
     uint8_t buffer[4096];
     while ([self.inputStream hasBytesAvailable]) {
         NSInteger bytesRead = [self.inputStream read:buffer maxLength:sizeof(buffer)];
