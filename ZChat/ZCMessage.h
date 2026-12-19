@@ -7,6 +7,7 @@
 @property (nonatomic, copy) NSString *fromID;
 @property (nonatomic, copy) NSString *toID;
 @property (nonatomic, copy) NSString *senderName;
+@property (nonatomic, copy) NSString *senderAvatar;
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *msgType;
 @property (nonatomic, strong) NSDate *createdAt;

@@ -167,6 +167,9 @@
         if (incoming.senderName.length > 0) {
             existing.senderName = incoming.senderName;
         }
+        if (incoming.senderAvatar.length > 0) {
+            existing.senderAvatar = incoming.senderAvatar;
+        }
         existing.text = incoming.text ?: existing.text;
         if (incoming.msgType.length > 0) {
             existing.msgType = incoming.msgType;

@@ -5,9 +5,12 @@
 #import "ZCSession.h"
 #import "ZCChatViewController.h"
 #import "ZCBootTrace.h"
+#import "ZCImageLoader.h"
 
 @interface ZCContactCell : UITableViewCell
 @property (nonatomic, strong) UILabel *avatarLabel;
+@property (nonatomic, strong) UIImageView *avatarImageView;
+@property (nonatomic, copy) NSString *currentAvatarPath;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *previewLabel;
 @property (nonatomic, strong) UILabel *timeLabel;
@@ -32,6 +35,14 @@
         _avatarLabel.layer.cornerRadius = 22.0;
         _avatarLabel.layer.masksToBounds = YES;
         [self.contentView addSubview:_avatarLabel];
+
+        _avatarImageView = [[UIImageView alloc] init];
+        _avatarImageView.backgroundColor = [UIColor clearColor];
+        _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _avatarImageView.layer.cornerRadius = 22.0;
+        _avatarImageView.layer.masksToBounds = YES;
+        _avatarImageView.hidden = YES;
+        [self.contentView addSubview:_avatarImageView];
 
         _onlineDot = [[UIView alloc] init];
         _onlineDot.layer.cornerRadius = 4.0;
@@ -78,6 +89,30 @@
     self.avatarLabel.text = isGroup ? @"群" : ZCInitialForName(displayName);
     self.avatarLabel.backgroundColor = ZCAvatarColorForName(displayName);
 
+    NSString *avatarPath = contact.avatarPath ?: @"";
+    self.currentAvatarPath = avatarPath;
+    self.avatarImageView.image = nil;
+    self.avatarImageView.hidden = YES;
+    if (avatarPath.length > 0) {
+        UIImage *cached = [[ZCImageLoader sharedLoader] cachedImageForContent:avatarPath maxPixelSize:88.0];
+        if (cached) {
+            self.avatarImageView.image = cached;
+            self.avatarImageView.hidden = NO;
+        } else {
+            __weak ZCContactCell *weakSelf = self;
+            [[ZCImageLoader sharedLoader] loadImageForContent:avatarPath maxPixelSize:88.0 completion:^(UIImage *image) {
+                ZCContactCell *strongSelf = weakSelf;
+                if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:avatarPath]) {
+                    return;
+                }
+                if (image) {
+                    strongSelf.avatarImageView.image = image;
+                    strongSelf.avatarImageView.hidden = NO;
+                }
+            }];
+        }
+    }
+
     self.nameLabel.text = displayName;
     self.nameLabel.font = contact.unreadCount > 0 ? [UIFont boldSystemFontOfSize:16.0] : [UIFont systemFontOfSize:16.0];
     self.onlineDot.hidden = isGroup;
@@ -106,6 +141,7 @@
         return;
     }
     self.avatarLabel.frame = CGRectMake(12.0, 12.0, 44.0, 44.0);
+    self.avatarImageView.frame = self.avatarLabel.frame;
     self.onlineDot.frame = CGRectMake(66.0, 19.0, 8.0, 8.0);
     self.nameLabel.frame = CGRectMake(80.0, 11.0, width - 80.0 - 76.0, 22.0);
     self.timeLabel.frame = CGRectMake(width - 76.0, 13.0, 64.0, 16.0);

@@ -4,10 +4,14 @@
 #import "ZCImageLoader.h"
 
 static const CGFloat ZCImageBubbleSide = 150.0;
+static const CGFloat ZCAvatarSide = 34.0;
+static const CGFloat ZCMessageMargin = 8.0;
+static const CGFloat ZCAvatarGap = 6.0;
 
 typedef struct {
     CGRect bubbleFrame;
     CGRect contentFrame;
+    CGRect avatarFrame;
     CGRect senderFrame;
     CGRect timeFrame;
     CGFloat cellHeight;
@@ -22,18 +26,24 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     }
     BOOL recalled = message.recalled;
     BOOL image = !recalled && [message.msgType isEqualToString:@"image"];
-    CGFloat margin = 10.0;
+    CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
     CGFloat top = 4.0 + senderHeight;
-    CGFloat maxBubbleWidth = floor(cellWidth * 0.72);
+    CGFloat bubbleLeftInset = margin + ZCAvatarSide + ZCAvatarGap;
+    CGFloat availableBubbleWidth = MAX(80.0, cellWidth - bubbleLeftInset * 2.0);
+    CGFloat maxBubbleWidth = MIN(floor(cellWidth * 0.72), availableBubbleWidth);
+
+    CGFloat avatarX = outgoing ? (cellWidth - margin - ZCAvatarSide) : margin;
+    layout.avatarFrame = CGRectMake(avatarX, top, ZCAvatarSide, ZCAvatarSide);
 
     CGFloat bubbleWidth = 0.0;
     CGFloat bubbleHeight = 0.0;
+    CGFloat bubbleX = 0.0;
     CGRect contentFrame = CGRectZero;
     if (image) {
         bubbleWidth = ZCImageBubbleSide + 8.0;
         bubbleHeight = ZCImageBubbleSide + 8.0;
-        CGFloat bubbleX = outgoing ? (cellWidth - margin - bubbleWidth) : margin;
+        bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
         contentFrame = CGRectMake(bubbleX + 4.0, top + 4.0, ZCImageBubbleSide, ZCImageBubbleSide);
     } else {
         UIFont *font = [UIFont systemFontOfSize:15.0];
@@ -49,15 +59,15 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         CGFloat textHeight = MAX(15.0, ceil(textSize.height));
         bubbleWidth = textWidth + 20.0;
         bubbleHeight = textHeight + 16.0;
-        CGFloat bubbleX = outgoing ? (cellWidth - margin - bubbleWidth) : margin;
+        bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
         contentFrame = CGRectMake(bubbleX + 10.0, top + 8.0, textWidth, textHeight);
     }
-    CGFloat bubbleX = outgoing ? (cellWidth - margin - bubbleWidth) : margin;
     layout.bubbleFrame = CGRectMake(bubbleX, top, bubbleWidth, bubbleHeight);
     layout.contentFrame = contentFrame;
-    layout.senderFrame = CGRectMake(margin, 3.0, cellWidth - 2.0 * margin, 13.0);
-    layout.timeFrame = CGRectMake(margin, top + bubbleHeight + 3.0, cellWidth - 2.0 * margin, 12.0);
-    layout.cellHeight = CGRectGetMaxY(layout.timeFrame) + 6.0;
+    layout.senderFrame = CGRectMake(bubbleLeftInset, 3.0, cellWidth - bubbleLeftInset - margin, 13.0);
+    CGFloat timeY = MAX(top + bubbleHeight + 3.0, top + ZCAvatarSide + 2.0);
+    layout.timeFrame = CGRectMake(margin, timeY, cellWidth - 2.0 * margin, 12.0);
+    layout.cellHeight = MAX(CGRectGetMaxY(layout.timeFrame) + 6.0, top + ZCAvatarSide + 6.0);
     layout.isImage = image;
     return layout;
 }
@@ -102,6 +112,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 
 @interface ZCMessageCell ()
 @property (nonatomic, strong) ZCBubbleView *bubbleView;
+@property (nonatomic, strong) UILabel *avatarLabel;
+@property (nonatomic, strong) UIImageView *avatarImageView;
+@property (nonatomic, copy) NSString *currentAvatarPath;
 @property (nonatomic, strong) UILabel *messageLabel;
 @property (nonatomic, strong) UILabel *senderLabel;
 @property (nonatomic, strong) UILabel *timeLabel;
@@ -122,6 +135,23 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.backgroundColor = [UIColor clearColor];
         self.contentView.backgroundColor = [UIColor clearColor];
         self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+        _avatarLabel = [[UILabel alloc] init];
+        _avatarLabel.backgroundColor = ZCAvatarColorForName(@"?");
+        _avatarLabel.textColor = [UIColor whiteColor];
+        _avatarLabel.font = [UIFont boldSystemFontOfSize:14.0];
+        _avatarLabel.textAlignment = NSTextAlignmentCenter;
+        _avatarLabel.layer.cornerRadius = ZCAvatarSide / 2.0;
+        _avatarLabel.layer.masksToBounds = YES;
+        [self.contentView addSubview:_avatarLabel];
+
+        _avatarImageView = [[UIImageView alloc] init];
+        _avatarImageView.backgroundColor = [UIColor clearColor];
+        _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _avatarImageView.layer.cornerRadius = ZCAvatarSide / 2.0;
+        _avatarImageView.layer.masksToBounds = YES;
+        _avatarImageView.hidden = YES;
+        [self.contentView addSubview:_avatarImageView];
 
         _bubbleView = [[ZCBubbleView alloc] init];
         _bubbleView.backgroundColor = [UIColor clearColor];
@@ -182,6 +212,10 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     [self.imageSpinner stopAnimating];
     self.imageSpinner.hidden = YES;
     self.imageHintLabel.hidden = YES;
+    self.currentAvatarPath = nil;
+    self.avatarImageView.image = nil;
+    self.avatarImageView.hidden = YES;
+    self.avatarLabel.hidden = NO;
 }
 
 + (CGFloat)cellHeightForMessage:(ZCMessage *)message
@@ -192,12 +226,46 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     return layout.cellHeight;
 }
 
-- (void)configureWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing isGroup:(BOOL)isGroup {
+- (void)configureWithMessage:(ZCMessage *)message
+                    outgoing:(BOOL)outgoing
+                     isGroup:(BOOL)isGroup
+                  avatarPath:(NSString *)avatarPath
+                  avatarName:(NSString *)avatarName {
     self.message = message;
     self.outgoing = outgoing;
     self.isGroup = isGroup;
     self.bubbleView.outgoing = outgoing;
     self.bubbleView.recalled = message.recalled;
+
+    NSString *name = avatarName.length > 0 ? avatarName : (message.senderName.length > 0 ? message.senderName : (outgoing ? @"我" : @"?"));
+    NSString *trimmedAvatar = [avatarPath stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    self.currentAvatarPath = trimmedAvatar ?: @"";
+    self.avatarLabel.text = ZCInitialForName(name);
+    self.avatarLabel.backgroundColor = ZCAvatarColorForName(name);
+    self.avatarLabel.hidden = NO;
+    self.avatarImageView.image = nil;
+    self.avatarImageView.hidden = YES;
+    if (trimmedAvatar.length > 0) {
+        UIImage *cached = [[ZCImageLoader sharedLoader] cachedImageForContent:trimmedAvatar maxPixelSize:ZCAvatarSide * 2.0];
+        if (cached) {
+            self.avatarImageView.image = cached;
+            self.avatarImageView.hidden = NO;
+            self.avatarLabel.hidden = YES;
+        } else {
+            __weak ZCMessageCell *weakSelf = self;
+            [[ZCImageLoader sharedLoader] loadImageForContent:trimmedAvatar maxPixelSize:ZCAvatarSide * 2.0 completion:^(UIImage *image) {
+                ZCMessageCell *strongSelf = weakSelf;
+                if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:trimmedAvatar]) {
+                    return;
+                }
+                if (image) {
+                    strongSelf.avatarImageView.image = image;
+                    strongSelf.avatarImageView.hidden = NO;
+                    strongSelf.avatarLabel.hidden = YES;
+                }
+            }];
+        }
+    }
 
     BOOL isImage = !message.recalled && [message.msgType isEqualToString:@"image"];
     if (isGroup && !outgoing) {
@@ -288,6 +356,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         return;
     }
     ZCMessageLayout layout = ZCComputeMessageLayoutForMessage(self.message, self.outgoing, self.isGroup, width);
+    self.avatarLabel.frame = layout.avatarFrame;
+    self.avatarImageView.frame = layout.avatarFrame;
     self.bubbleView.frame = layout.bubbleFrame;
     self.senderLabel.frame = layout.senderFrame;
     self.timeLabel.frame = layout.timeFrame;

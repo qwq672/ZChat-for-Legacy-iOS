@@ -7,6 +7,16 @@
 #import "ZCImageLoader.h"
 #import "ZCImageViewerController.h"
 
+static const NSInteger kZCActionSheetTagImageSource = 1;
+static const NSInteger kZCActionSheetTagMore = 2;
+static const NSInteger kZCActionSheetTagAvatarSource = 3;
+
+typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
+    ZCPickerPurposeSendImage = 0,
+    ZCPickerPurposeUserAvatar,
+    ZCPickerPurposeGroupAvatar
+};
+
 @interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, copy) NSString *peerName;
@@ -20,6 +30,8 @@
 @property (nonatomic, strong) UILabel *bannerLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *loadingView;
 @property (nonatomic, strong) UIBarButtonItem *refreshButton;
+@property (nonatomic, strong) UIBarButtonItem *moreButton;
+@property (nonatomic, assign) NSInteger pickerPurpose;
 @property (nonatomic, strong) NSArray *messages;
 @property (nonatomic, assign) CGFloat keyboardHeight;
 @property (nonatomic, assign) BOOL refreshing;
@@ -50,7 +62,11 @@
                                                          style:UIBarButtonItemStyleBordered
                                                         target:self
                                                         action:@selector(refreshTapped)];
-    self.navigationItem.rightBarButtonItem = self.refreshButton;
+    self.moreButton = [[UIBarButtonItem alloc] initWithTitle:@"更多"
+                                                       style:UIBarButtonItemStyleBordered
+                                                      target:self
+                                                      action:@selector(moreTapped)];
+    self.navigationItem.rightBarButtonItems = @[self.moreButton, self.refreshButton];
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.backgroundColor = [UIColor clearColor];
@@ -357,9 +373,9 @@
 
 - (void)imageButtonTapped {
     [self.view endEditing:YES];
-    BOOL hasCamera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
+    self.pickerPurpose = ZCPickerPurposeSendImage;
     UIActionSheet *sheet = nil;
-    if (hasCamera) {
+    if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
         sheet = [[UIActionSheet alloc] initWithTitle:@"发送图片"
                                             delegate:self
                                    cancelButtonTitle:@"取消"
@@ -372,11 +388,62 @@
                                   destructiveButtonTitle:nil
                                    otherButtonTitles:@"从相册选择", nil];
     }
+    sheet.tag = kZCActionSheetTagImageSource;
+    [sheet showInView:self.view];
+}
+
+- (void)moreTapped {
+    [self.view endEditing:YES];
+    BOOL isGroup = ZCIsGroupChatKey(self.peerID);
+    UIActionSheet *sheet = nil;
+    if (isGroup) {
+        sheet = [[UIActionSheet alloc] initWithTitle:@"更多操作"
+                                            delegate:self
+                                   cancelButtonTitle:@"取消"
+                                  destructiveButtonTitle:nil
+                                   otherButtonTitles:@"修改我的头像", @"修改群头像", nil];
+    } else {
+        sheet = [[UIActionSheet alloc] initWithTitle:@"更多操作"
+                                            delegate:self
+                                   cancelButtonTitle:@"取消"
+                                  destructiveButtonTitle:nil
+                                   otherButtonTitles:@"修改我的头像", nil];
+    }
+    sheet.tag = kZCActionSheetTagMore;
+    [sheet showInView:self.view];
+}
+
+- (void)showAvatarSourceSheetWithTitle:(NSString *)title {
+    UIActionSheet *sheet = nil;
+    if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
+        sheet = [[UIActionSheet alloc] initWithTitle:title
+                                            delegate:self
+                                   cancelButtonTitle:@"取消"
+                                  destructiveButtonTitle:nil
+                                   otherButtonTitles:@"拍照", @"从相册选择", nil];
+    } else {
+        sheet = [[UIActionSheet alloc] initWithTitle:title
+                                            delegate:self
+                                   cancelButtonTitle:@"取消"
+                                  destructiveButtonTitle:nil
+                                   otherButtonTitles:@"从相册选择", nil];
+    }
+    sheet.tag = kZCActionSheetTagAvatarSource;
     [sheet showInView:self.view];
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+    if (actionSheet.tag == kZCActionSheetTagMore) {
+        if ([title isEqualToString:@"修改我的头像"]) {
+            self.pickerPurpose = ZCPickerPurposeUserAvatar;
+            [self showAvatarSourceSheetWithTitle:@"修改我的头像"];
+        } else if ([title isEqualToString:@"修改群头像"]) {
+            self.pickerPurpose = ZCPickerPurposeGroupAvatar;
+            [self showAvatarSourceSheetWithTitle:@"修改群头像"];
+        }
+        return;
+    }
     if ([title isEqualToString:@"拍照"]) {
         [self presentImagePickerWithSourceType:UIImagePickerControllerSourceTypeCamera];
     } else if ([title isEqualToString:@"从相册选择"]) {
@@ -392,15 +459,24 @@
     UIImagePickerController *picker = [[UIImagePickerController alloc] init];
     picker.sourceType = sourceType;
     picker.delegate = self;
-    picker.allowsEditing = NO;
+    picker.allowsEditing = (self.pickerPurpose != ZCPickerPurposeSendImage);
     [self presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
-    UIImage *image = [info objectForKey:UIImagePickerControllerOriginalImage];
+    UIImage *image = [info objectForKey:UIImagePickerControllerEditedImage];
+    if (!image) {
+        image = [info objectForKey:UIImagePickerControllerOriginalImage];
+    }
+    NSInteger purpose = self.pickerPurpose;
     [picker dismissViewControllerAnimated:YES completion:^{
-        if (image) {
+        if (!image) {
+            return;
+        }
+        if (purpose == ZCPickerPurposeSendImage) {
             [self sendPickedImage:image];
+        } else {
+            [self sendPickedAvatar:image group:(purpose == ZCPickerPurposeGroupAvatar)];
         }
     }];
 }
@@ -436,6 +512,43 @@
         [self reloadMessagesFromStore];
         [self scrollToBottomAnimated:YES];
     }];
+}
+
+- (void)sendPickedAvatar:(UIImage *)image group:(BOOL)isGroup {
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        return;
+    }
+    NSData *data = [ZCImageLoader jpegDataForImage:image maxPixelSize:512.0 quality:0.82];
+    if (data.length == 0) {
+        ZCShowAlert(@"上传失败", @"无法读取所选图片");
+        return;
+    }
+    if (data.length > 10 * 1024 * 1024) {
+        ZCShowAlert(@"上传失败", @"图片过大，请换一张较小的图片");
+        return;
+    }
+    NSString *localPath = [ZCImageLoader saveUploadImageData:data];
+    if (localPath.length == 0) {
+        ZCShowAlert(@"上传失败", @"无法保存图片");
+        return;
+    }
+    [ZCHUD showWithText:@"正在上传头像…"];
+    ZCAvatarCompletion completion = ^(NSString *avatarURL, NSError *error) {
+        [ZCHUD hide];
+        if (error) {
+            ZCShowAlert(@"上传失败", error.localizedDescription ?: @"头像未能上传");
+            return;
+        }
+        ZCShowAlert(@"头像已更新", isGroup ? @"群头像修改成功" : @"个人头像修改成功");
+        [self reloadMessagesFromStore];
+    };
+    if (isGroup) {
+        NSString *groupID = ZCChatIDFromKey(self.peerID);
+        [service uploadGroupAvatarData:data groupID:groupID localPath:localPath completion:completion];
+    } else {
+        [service uploadAvatarData:data localPath:localPath completion:completion];
+    }
 }
 
 - (void)tableViewTapped:(UITapGestureRecognizer *)gesture {
@@ -531,10 +644,39 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     ZCMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMessageCell" forIndexPath:indexPath];
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
-    NSString *currentUserID = [self service].currentUserID;
+    id<ZCChatService> service = [self service];
+    NSString *currentUserID = service.currentUserID;
+    BOOL outgoing = [message isOutgoingForUser:currentUserID];
+    BOOL isGroup = ZCIsGroupChatKey(self.peerID);
+    NSString *avatarPath = nil;
+    NSString *avatarName = nil;
+    if (outgoing) {
+        avatarPath = service.currentUserAvatar;
+        if (avatarPath.length == 0) {
+            avatarPath = message.senderAvatar;
+        }
+        avatarName = service.currentUsername.length > 0 ? service.currentUsername : @"我";
+    } else {
+        avatarPath = message.senderAvatar;
+        if (isGroup) {
+            avatarName = message.senderName.length > 0 ? message.senderName : @"群成员";
+        } else {
+            if (avatarPath.length == 0) {
+                for (ZCContact *contact in service.contacts) {
+                    if ([contact.userID isEqualToString:self.peerID]) {
+                        avatarPath = contact.avatarPath;
+                        break;
+                    }
+                }
+            }
+            avatarName = message.senderName.length > 0 ? message.senderName : (self.peerName.length > 0 ? self.peerName : self.peerID);
+        }
+    }
     [cell configureWithMessage:message
-                      outgoing:[message isOutgoingForUser:currentUserID]
-                       isGroup:ZCIsGroupChatKey(self.peerID)];
+                      outgoing:outgoing
+                       isGroup:isGroup
+                    avatarPath:avatarPath
+                    avatarName:avatarName];
     return cell;
 }
 

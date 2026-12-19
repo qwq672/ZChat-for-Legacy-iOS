@@ -70,11 +70,13 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @interface ZCRemoteService () <ZCWebSocketDelegate>
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
 @property (nonatomic, copy, readwrite) NSString *currentUsername;
+@property (nonatomic, copy, readwrite) NSString *currentUserAvatar;
 @property (nonatomic, strong, readwrite) NSArray *contacts;
 
 @property (nonatomic, strong) ZCStore *store;
 @property (nonatomic, copy) NSString *storeAccountKey;
 @property (nonatomic, strong) NSMutableDictionary *contactsByID;
+@property (nonatomic, strong) NSMutableDictionary *avatarsByUserID;
 @property (nonatomic, strong) NSMutableDictionary *unreadByPeer;
 @property (nonatomic, copy) NSString *csrfToken;
 @property (nonatomic, copy) NSString *wsURLString;
@@ -105,6 +107,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self = [super init];
     if (self) {
         _contactsByID = [NSMutableDictionary dictionary];
+        _avatarsByUserID = [NSMutableDictionary dictionary];
         _unreadByPeer = [NSMutableDictionary dictionary];
         _seqPeerMap = [NSMutableDictionary dictionary];
         _ackTimers = [NSMutableDictionary dictionary];
@@ -280,6 +283,24 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
 }
 
+- (NSString *)avatarForUserID:(NSString *)userID {
+    if (userID.length == 0) {
+        return nil;
+    }
+    if (self.currentUserID.length > 0 && [userID isEqualToString:self.currentUserID] && self.currentUserAvatar.length > 0) {
+        return self.currentUserAvatar;
+    }
+    NSString *avatar = self.avatarsByUserID[userID];
+    if (avatar.length > 0) {
+        return avatar;
+    }
+    ZCContact *contact = self.contactsByID[userID];
+    if (contact.avatarPath.length > 0) {
+        return contact.avatarPath;
+    }
+    return nil;
+}
+
 - (ZCMessage *)messageFromOfficialDictionary:(NSDictionary *)dict {
     ZCMessage *message = [[ZCMessage alloc] init];
     if (![dict isKindOfClass:[NSDictionary class]]) {
@@ -289,6 +310,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     message.fromID = ZCStringValue(dict[@"sender_id"]);
     message.toID = ZCStringValue(dict[@"receiver_id"]);
     message.senderName = ZCStringValue(dict[@"sender_name"]);
+    NSString *senderAvatar = ZCStringValue(dict[@"sender_avatar"]);
+    if (senderAvatar.length == 0) {
+        senderAvatar = [self avatarForUserID:message.fromID];
+    }
+    message.senderAvatar = senderAvatar;
     NSString *content = ZCStringValue(dict[@"content"]);
     if (content.length == 0) {
         content = ZCStringValue(dict[@"image_url"]);
@@ -456,6 +482,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.failCount = 0;
     self.refreshingToken = NO;
     [self.contactsByID removeAllObjects];
+    [self.avatarsByUserID removeAllObjects];
+    self.currentUserAvatar = nil;
     [self.unreadByPeer removeAllObjects];
     for (NSNumber *key in [self.ackTimers allKeys]) {
         [self.ackTimers[key] invalidate];
@@ -484,6 +512,13 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     if (username.length > 0) {
         self.currentUsername = username;
+    }
+    if (data[@"userAvatar"] != nil) {
+        self.currentUserAvatar = ZCStringValue(data[@"userAvatar"]);
+    }
+    [self.avatarsByUserID removeAllObjects];
+    if (self.currentUserID.length > 0 && self.currentUserAvatar.length > 0) {
+        self.avatarsByUserID[self.currentUserID] = self.currentUserAvatar;
     }
     if (!self.store || ![self.storeAccountKey isEqualToString:self.currentUserID ?: @""]) {
         self.store = [[ZCStore alloc] initWithAccountKey:self.currentUserID.length > 0 ? self.currentUserID : @"online"];
@@ -536,6 +571,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         NSString *remark = ZCStringValue(friendDict[@"remark"]);
         contact.displayName = remark.length > 0 ? remark : contact.username;
         contact.avatarPath = ZCStringValue(friendDict[@"avatar"]);
+        if (contact.avatarPath.length > 0) {
+            self.avatarsByUserID[friendID] = contact.avatarPath;
+        }
 
         NSString *serverPreview = [lastMsgs[friendID] isKindOfClass:[NSString class]] ? lastMsgs[friendID] : nil;
         if (serverPreview.length > 0) {
@@ -583,6 +621,31 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             contact.lastTime = serverTime;
         }
         newContacts[key] = contact;
+    }
+
+    NSDictionary *membersMap = [data[@"groupMembersMap"] isKindOfClass:[NSDictionary class]] ? data[@"groupMembersMap"] : nil;
+    if (membersMap) {
+        for (id gid in membersMap) {
+            id rawMembers = membersMap[gid];
+            if (![rawMembers isKindOfClass:[NSArray class]]) {
+                continue;
+            }
+            for (id rawMember in rawMembers) {
+                if (![rawMember isKindOfClass:[NSDictionary class]]) {
+                    continue;
+                }
+                NSDictionary *member = (NSDictionary *)rawMember;
+                NSString *memberID = ZCStringValue(member[@"user_id"]);
+                if (memberID.length == 0) {
+                    memberID = ZCStringValue(member[@"id"]);
+                }
+                NSDictionary *userInfo = [member[@"user_info"] isKindOfClass:[NSDictionary class]] ? member[@"user_info"] : nil;
+                NSString *avatar = userInfo ? ZCStringValue(userInfo[@"avatar"]) : ZCStringValue(member[@"avatar"]);
+                if (memberID.length > 0 && avatar.length > 0) {
+                    self.avatarsByUserID[memberID] = avatar;
+                }
+            }
+        }
     }
 
     [self.unreadByPeer removeAllObjects];
@@ -830,6 +893,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     optimistic.fromID = self.currentUserID;
     optimistic.toID = peerID;
     optimistic.senderName = self.currentUsername;
+    optimistic.senderAvatar = self.currentUserAvatar;
     optimistic.text = text;
     optimistic.msgType = @"text";
     optimistic.createdAt = [NSDate date];
@@ -928,6 +992,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     optimistic.fromID = self.currentUserID;
     optimistic.toID = peerID;
     optimistic.senderName = self.currentUsername;
+    optimistic.senderAvatar = self.currentUserAvatar;
     optimistic.text = localPath;
     optimistic.msgType = @"image";
     optimistic.createdAt = [NSDate date];
@@ -1029,6 +1094,136 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         [strongSelf sendWebSocketFrameOrQueue:frame];
         if (completion) {
             completion(stored, nil);
+        }
+    }];
+}
+
+- (void)uploadAvatarData:(NSData *)jpegData
+               localPath:(NSString *)localPath
+              completion:(ZCAvatarCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    if (jpegData.length == 0 || localPath.length == 0) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"头像数据无效"));
+        }
+        return;
+    }
+    [self uploadAvatarAction:@"upload_avatar" groupID:nil jpegData:jpegData localPath:localPath completion:completion];
+}
+
+- (void)uploadGroupAvatarData:(NSData *)jpegData
+                      groupID:(NSString *)groupID
+                    localPath:(NSString *)localPath
+                   completion:(ZCAvatarCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    if (jpegData.length == 0 || localPath.length == 0 || groupID.length == 0) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"头像数据无效"));
+        }
+        return;
+    }
+    if (!self.contactsByID[ZCGroupChatKey(groupID)]) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"群聊不存在"));
+        }
+        return;
+    }
+    [self uploadAvatarAction:@"upload_group_avatar" groupID:groupID jpegData:jpegData localPath:localPath completion:completion];
+}
+
+- (void)uploadAvatarAction:(NSString *)action
+                   groupID:(NSString *)groupID
+                  jpegData:(NSData *)jpegData
+                 localPath:(NSString *)localPath
+                completion:(ZCAvatarCompletion)completion {
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    params[@"action"] = action ?: @"";
+    if (self.csrfToken.length > 0) {
+        params[@"csrf_token"] = self.csrfToken;
+    }
+    if (groupID.length > 0) {
+        params[@"group_id"] = groupID;
+    }
+    __weak ZCRemoteService *weakSelf = self;
+    [[ZCHTTPClient sharedClient] POSTMultipart:kZChatBaseURL
+                                    parameters:params
+                                     fileField:@"avatar"
+                                      fileName:@"avatar.jpg"
+                                      mimeType:@"image/jpeg"
+                                      fileData:jpegData
+                                       headers:[self actionHeaders]
+                                    completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        ZCRemoteService *strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        if (response.statusCode >= 500) {
+            if (completion) {
+                completion(nil, ZCMakeError(ZCChatServiceErrorServer, [NSString stringWithFormat:@"服务器错误（%ld）", (long)response.statusCode]));
+            }
+            return;
+        }
+        NSDictionary *json = ZCJSONDictionaryFromData(data);
+        if (!json) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+            return;
+        }
+        id successValue = json[@"success"];
+        BOOL ok = NO;
+        if ([successValue isKindOfClass:[NSNumber class]]) {
+            ok = [successValue boolValue];
+        } else if ([successValue isKindOfClass:[NSString class]]) {
+            ok = [successValue boolValue] || [[successValue lowercaseString] isEqualToString:@"true"];
+        }
+        if (!ok) {
+            NSString *message = ZCStringValue(json[@"msg"]);
+            if (ZCIsAuthErrorMessage(message)) {
+                if (strongSelf.loggedIn) {
+                    [strongSelf notifySessionExpiredWithMessage:(message.length > 0 ? message : @"登录已过期，请重新登录")];
+                }
+                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
+                return;
+            }
+            if (completion) {
+                completion(nil, ZCMakeError(ZCChatServiceErrorServer, message.length > 0 ? message : @"头像上传失败"));
+            }
+            return;
+        }
+        NSDictionary *responseData = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+        NSString *avatarURL = responseData ? ZCStringValue(responseData[@"avatar_url"]) : @"";
+        NSString *resultPath = avatarURL.length > 0 ? avatarURL : localPath;
+        if (groupID.length > 0) {
+            NSString *key = ZCGroupChatKey(groupID);
+            ZCContact *contact = strongSelf.contactsByID[key];
+            if (contact) {
+                contact.avatarPath = resultPath;
+            }
+            [strongSelf notifyContactsChanged];
+            [strongSelf notifyMessagesChangedForPeer:key];
+        } else {
+            strongSelf.currentUserAvatar = resultPath;
+            if (strongSelf.currentUserID.length > 0) {
+                strongSelf.avatarsByUserID[strongSelf.currentUserID] = resultPath;
+            }
+            [strongSelf notifyContactsChanged];
+            [strongSelf notifyMessagesChangedForPeer:nil];
+        }
+        if (completion) {
+            completion(resultPath, nil);
         }
     }];
 }
@@ -1365,8 +1560,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         contact.userID = peerID;
         contact.username = outgoing ? peerID : (message.senderName.length > 0 ? message.senderName : peerID);
         contact.displayName = contact.username;
+        contact.avatarPath = outgoing ? nil : message.senderAvatar;
         contact.online = NO;
         self.contactsByID[peerID] = contact;
+    }
+    if (!outgoing && message.senderAvatar.length > 0 && message.fromID.length > 0) {
+        self.avatarsByUserID[message.fromID] = message.senderAvatar;
     }
     [self.store upsertMessage:message forPeer:peerID];
     [self updateContact:contact withMessage:message];

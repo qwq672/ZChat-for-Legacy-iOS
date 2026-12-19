@@ -178,6 +178,48 @@
     [self enqueueRequest:request completion:completion];
 }
 
+- (void)POSTMultipart:(NSString *)urlString
+           parameters:(NSDictionary *)parameters
+            fileField:(NSString *)fileField
+             fileName:(NSString *)fileName
+             mimeType:(NSString *)mimeType
+             fileData:(NSData *)fileData
+              headers:(NSDictionary *)headers
+           completion:(ZCHTTPCompletion)completion {
+    NSString *boundary = [NSString stringWithFormat:@"----ZChatBoundary%u%u", (unsigned int)arc4random(), (unsigned int)arc4random()];
+    NSMutableData *body = [NSMutableData data];
+    NSArray *keys = [[parameters allKeys] sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        return [a compare:b];
+    }];
+    for (id key in keys) {
+        id value = parameters[key];
+        if (value == nil) {
+            continue;
+        }
+        NSString *partHeader = [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"%@\"\r\n\r\n%@\r\n",
+                                boundary, ZCStringValue(key), ZCStringValue(value)];
+        [body appendData:[partHeader dataUsingEncoding:NSUTF8StringEncoding]];
+    }
+    NSString *filePartHeader = [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"%@\"; filename=\"%@\"\r\nContent-Type: %@\r\n\r\n",
+                                boundary,
+                                fileField.length > 0 ? fileField : @"file",
+                                fileName.length > 0 ? fileName : @"upload.jpg",
+                                mimeType.length > 0 ? mimeType : @"application/octet-stream"];
+    [body appendData:[filePartHeader dataUsingEncoding:NSUTF8StringEncoding]];
+    if (fileData.length > 0) {
+        [body appendData:fileData];
+    }
+    [body appendData:[@"\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    [body appendData:[[NSString stringWithFormat:@"--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
+
+    NSMutableURLRequest *request = [self baseRequestWithURL:urlString headers:headers];
+    [request setHTTPMethod:@"POST"];
+    [request setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
+    [request setValue:[NSString stringWithFormat:@"%lu", (unsigned long)body.length] forHTTPHeaderField:@"Content-Length"];
+    [request setHTTPBody:body];
+    [self enqueueRequest:request completion:completion];
+}
+
 + (NSError *)networkErrorFromError:(NSError *)error {
     if (!error) {
         return ZCMakeError(ZCChatServiceErrorNetwork, @"网络请求失败");

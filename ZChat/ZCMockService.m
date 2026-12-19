@@ -7,6 +7,7 @@
 @interface ZCMockService ()
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
 @property (nonatomic, copy, readwrite) NSString *currentUsername;
+@property (nonatomic, copy, readwrite) NSString *currentUserAvatar;
 @property (nonatomic, strong, readwrite) NSArray *contacts;
 
 @property (nonatomic, strong) ZCStore *store;
@@ -80,6 +81,7 @@
             message.fromID = @"1001";
             message.toID = self.currentUserID;
             message.senderName = @"小助手";
+            message.senderAvatar = [self.contactsByID[@"1001"] avatarPath];
             message.text = path;
             message.msgType = @"image";
             message.createdAt = [[NSDate date] dateByAddingTimeInterval:-120.0];
@@ -92,6 +94,7 @@
         welcome.fromID = @"1002";
         welcome.toID = @"group_2001";
         welcome.senderName = @"测试好友";
+        welcome.senderAvatar = [self.contactsByID[@"1002"] avatarPath];
         welcome.text = @"欢迎来到旧设备交流群，这里可以测试群聊和图片发送～";
         welcome.msgType = @"text";
         welcome.createdAt = [[NSDate date] dateByAddingTimeInterval:-60.0];
@@ -99,9 +102,32 @@
     }
 }
 
+- (NSString *)mockUserAvatarDefaultsKey {
+    return [NSString stringWithFormat:@"ZChatMockAvatar_%@", self.currentUserID ?: @""];
+}
+
+- (NSString *)mockGroupAvatarDefaultsKeyForGroupID:(NSString *)groupID {
+    return [NSString stringWithFormat:@"ZChatMockGroupAvatar_%@_%@", self.currentUserID ?: @"", groupID ?: @""];
+}
+
+- (void)loadSavedAvatars {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    self.currentUserAvatar = [defaults stringForKey:[self mockUserAvatarDefaultsKey]];
+    for (ZCContact *contact in [self.contactsByID allValues]) {
+        if ([contact.chatType isEqualToString:@"group"]) {
+            NSString *groupID = ZCChatIDFromKey(contact.userID);
+            NSString *saved = [defaults stringForKey:[self mockGroupAvatarDefaultsKeyForGroupID:groupID]];
+            if (saved.length > 0) {
+                contact.avatarPath = saved;
+            }
+        }
+    }
+}
+
 - (void)prepareAccount {
     self.store = [[ZCStore alloc] initWithAccountKey:self.currentUserID];
     [self setupDemoContacts];
+    [self loadSavedAvatars];
     [self seedDemoImageIfNeeded];
     [self refreshDerivedState];
     [self scheduleServerOnlyMessage];
@@ -337,6 +363,7 @@
         reply.fromID = replyFromID;
         reply.toID = isGroup ? peerID : strongSelf.currentUserID;
         reply.senderName = replyName ?: [strongSelf.contactsByID[peerID] displayName];
+        reply.senderAvatar = [strongSelf.contactsByID[replyFromID] avatarPath];
         reply.text = replyText;
         reply.msgType = @"text";
         reply.createdAt = [NSDate date];
@@ -379,6 +406,7 @@
     message.fromID = self.currentUserID;
     message.toID = peerID;
     message.senderName = self.currentUsername;
+    message.senderAvatar = self.currentUserAvatar;
     message.text = text;
     message.msgType = @"text";
     message.createdAt = [NSDate date];
@@ -422,6 +450,7 @@
     message.fromID = self.currentUserID;
     message.toID = peerID;
     message.senderName = self.currentUsername;
+    message.senderAvatar = self.currentUserAvatar;
     message.text = localPath;
     message.msgType = @"image";
     message.createdAt = [NSDate date];
@@ -432,6 +461,67 @@
     [self scheduleAutoReplyToPeer:peerID text:@"[图片]"];
     if (completion) {
         completion(message, nil);
+    }
+}
+
+- (void)uploadAvatarData:(NSData *)jpegData
+               localPath:(NSString *)localPath
+              completion:(ZCAvatarCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    if (jpegData.length == 0 || localPath.length == 0) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"头像数据无效"));
+        }
+        return;
+    }
+    self.currentUserAvatar = localPath;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:localPath forKey:[self mockUserAvatarDefaultsKey]];
+    [defaults synchronize];
+    [self notifyContactsChanged];
+    [self notifyMessagesChangedForPeer:nil];
+    if (completion) {
+        completion(localPath, nil);
+    }
+}
+
+- (void)uploadGroupAvatarData:(NSData *)jpegData
+                      groupID:(NSString *)groupID
+                    localPath:(NSString *)localPath
+                   completion:(ZCAvatarCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    if (jpegData.length == 0 || localPath.length == 0 || groupID.length == 0) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"头像数据无效"));
+        }
+        return;
+    }
+    NSString *key = ZCGroupChatKey(groupID);
+    ZCContact *contact = self.contactsByID[key];
+    if (!contact) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"群聊不存在"));
+        }
+        return;
+    }
+    contact.avatarPath = localPath;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:localPath forKey:[self mockGroupAvatarDefaultsKeyForGroupID:groupID]];
+    [defaults synchronize];
+    [self notifyContactsChanged];
+    [self notifyMessagesChangedForPeer:key];
+    if (completion) {
+        completion(localPath, nil);
     }
 }
 

@@ -7,6 +7,10 @@
                           width:(CGFloat)width
                        outgoing:(BOOL)outgoing
                         isGroup:(BOOL)isGroup;
-- (void)configureWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing isGroup:(BOOL)isGroup;
+- (void)configureWithMessage:(ZCMessage *)message
+                    outgoing:(BOOL)outgoing
+                     isGroup:(BOOL)isGroup
+                  avatarPath:(NSString *)avatarPath
+                  avatarName:(NSString *)avatarName;
 
 @end

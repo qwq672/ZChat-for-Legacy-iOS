@@ -15,6 +15,15 @@ typedef void (^ZCHTTPCompletion)(NSData *data, NSHTTPURLResponse *response, NSEr
          headers:(NSDictionary *)headers
       completion:(ZCHTTPCompletion)completion;
 
+- (void)POSTMultipart:(NSString *)urlString
+           parameters:(NSDictionary *)parameters
+            fileField:(NSString *)fileField
+             fileName:(NSString *)fileName
+             mimeType:(NSString *)mimeType
+             fileData:(NSData *)fileData
+              headers:(NSDictionary *)headers
+           completion:(ZCHTTPCompletion)completion;
+
 + (NSError *)networkErrorFromError:(NSError *)error;
 
 @end

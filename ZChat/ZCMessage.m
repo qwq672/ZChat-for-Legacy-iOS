@@ -13,6 +13,7 @@
     message.fromID = ZCStringValue(dictionary[@"fromID"]);
     message.toID = ZCStringValue(dictionary[@"toID"]);
     message.senderName = ZCStringValue(dictionary[@"senderName"]);
+    message.senderAvatar = ZCStringValue(dictionary[@"senderAvatar"]);
     message.text = ZCStringValue(dictionary[@"text"]);
     message.msgType = ZCStringValue(dictionary[@"msgType"]);
     if (message.msgType.length == 0) {
@@ -37,6 +38,7 @@
         @"fromID": self.fromID ?: @"",
         @"toID": self.toID ?: @"",
         @"senderName": self.senderName ?: @"",
+        @"senderAvatar": self.senderAvatar ?: @"",
         @"text": self.text ?: @"",
         @"msgType": self.msgType ?: @"text",
         @"createdAt": @(self.createdAt ? [self.createdAt timeIntervalSince1970] : 0),

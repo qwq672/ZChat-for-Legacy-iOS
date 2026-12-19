@@ -30,11 +30,13 @@ typedef void (^ZCContactsCompletion)(NSArray *contacts, NSError *error);
 typedef void (^ZCMessagesCompletion)(NSArray *messages, NSError *error);
 typedef void (^ZCErrorCompletion)(NSError *error);
 typedef void (^ZCSendCompletion)(ZCMessage *message, NSError *error);
+typedef void (^ZCAvatarCompletion)(NSString *avatarURL, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
 @property (nonatomic, copy, readonly) NSString *currentUserID;
 @property (nonatomic, copy, readonly) NSString *currentUsername;
+@property (nonatomic, copy, readonly) NSString *currentUserAvatar;
 @property (nonatomic, assign, readonly) BOOL connected;
 @property (nonatomic, strong, readonly) NSArray *contacts;
 
@@ -58,6 +60,13 @@ typedef void (^ZCSendCompletion)(ZCMessage *message, NSError *error);
             localPath:(NSString *)localPath
                toPeer:(NSString *)peerID
            completion:(ZCSendCompletion)completion;
+- (void)uploadAvatarData:(NSData *)jpegData
+               localPath:(NSString *)localPath
+              completion:(ZCAvatarCompletion)completion;
+- (void)uploadGroupAvatarData:(NSData *)jpegData
+                      groupID:(NSString *)groupID
+                    localPath:(NSString *)localPath
+                   completion:(ZCAvatarCompletion)completion;
 - (void)markReadWithPeer:(NSString *)peerID;
 - (NSInteger)unreadCountForPeer:(NSString *)peerID;
 - (void)setActivePeerID:(NSString *)peerID;

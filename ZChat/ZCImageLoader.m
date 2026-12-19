@@ -226,7 +226,10 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 - (void)loadRemoteContent:(NSString *)content key:(NSString *)key maxPixelSize:(CGFloat)maxPixelSize {
     NSString *fullString = [ZCImageLoader absoluteImageURLStringForContent:content];
     NSString *thumbString = [ZCImageLoader thumbnailURLStringForContent:content];
-    BOOL hasSeparateThumb = thumbString.length > 0 && ![thumbString isEqualToString:fullString];
+    // Server-side thumbnails are low resolution: only use them for chat
+    // thumbnails, never for avatars or the full-screen viewer.
+    BOOL allowThumb = maxPixelSize > 100.0 && maxPixelSize <= 300.0;
+    BOOL hasSeparateThumb = allowThumb && thumbString.length > 0 && ![thumbString isEqualToString:fullString];
     NSString *firstString = hasSeparateThumb ? thumbString : fullString;
     NSURL *firstURL = firstString ? [NSURL URLWithString:firstString] : nil;
     if (!firstURL) {
