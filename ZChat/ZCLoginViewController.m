@@ -5,18 +5,29 @@
 #import "ZCSession.h"
 #import "ZCBootTrace.h"
 
+static NSString * const kZCLoginRegisterURLString = @"https://zeroid.appdoge.cn/?app=zchat&view=register";
+static NSString * const kZCLoginForgotURLString = @"https://zeroid.appdoge.cn/?app=zchat&view=forgot";
+static const CGFloat kZCLoginTopBarHeight = 44.0;
+static const CGFloat kZCLoginRowHeight = 46.0;
+
 @interface ZCLoginViewController () <UITextFieldDelegate, UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UINavigationBar *topBar;
+@property (nonatomic, strong) UIBarButtonItem *loginButton;
 @property (nonatomic, strong) UIScrollView *scrollView;
-@property (nonatomic, strong) UIImageView *logoView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *subtitleLabel;
-@property (nonatomic, strong) UISegmentedControl *modeControl;
 @property (nonatomic, strong) UIView *formCard;
+@property (nonatomic, strong) UIView *accountRow;
+@property (nonatomic, strong) UIView *passwordRow;
+@property (nonatomic, strong) UIView *passwordDivider;
+@property (nonatomic, strong) UILabel *accountLabel;
+@property (nonatomic, strong) UILabel *passwordLabel;
 @property (nonatomic, strong) UITextField *usernameField;
 @property (nonatomic, strong) UITextField *passwordField;
-@property (nonatomic, strong) UIView *rememberRow;
+@property (nonatomic, strong) UIView *rememberCard;
+@property (nonatomic, strong) UILabel *rememberLabel;
 @property (nonatomic, strong) UISwitch *rememberSwitch;
-@property (nonatomic, strong) UIButton *loginButton;
+@property (nonatomic, strong) UIButton *registerButton;
+@property (nonatomic, strong) UIButton *forgotButton;
+@property (nonatomic, strong) UIButton *offlineButton;
 @property (nonatomic, strong) UILabel *hintLabel;
 @property (nonatomic, assign) BOOL onlineMode;
 @property (nonatomic, assign) NSInteger keyboardHeight;
@@ -34,55 +45,88 @@
     return self;
 }
 
+- (UIColor *)loginBackgroundColor {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(8.0, 8.0), YES, 1.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    [ZCColorFromHex(0xECEDEF) setFill];
+    CGContextFillRect(context, CGRectMake(0, 0, 8.0, 8.0));
+    [ZCColorFromHex(0xE4E6E9) setFill];
+    CGContextFillRect(context, CGRectMake(0, 0, 1.0, 8.0));
+    UIImage *pattern = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [UIColor colorWithPatternImage:pattern];
+}
+
+- (UILabel *)makeRowLabelWithText:(NSString *)text {
+    UILabel *label = [[UILabel alloc] init];
+    label.backgroundColor = [UIColor clearColor];
+    label.textColor = ZCColorFromHex(0x2B2B2B);
+    label.font = [UIFont systemFontOfSize:16.0];
+    label.text = text;
+    return label;
+}
+
 - (void)viewDidLoad {
     ZCBootTrace(@"login_viewDidLoad_begin");
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
-    self.view.backgroundColor = ZCColorFromHex(0xF4F6FA);
+    self.view.backgroundColor = [self loginBackgroundColor];
 
-    self.scrollView = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+    self.topBar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, kZCLoginTopBarHeight)];
+    self.topBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.topBar.barStyle = UIBarStyleBlack;
+    self.topBar.tintColor = ZCPrimaryBlueColor();
+
+    UINavigationItem *item = [[UINavigationItem alloc] initWithTitle:@"ZChat"];
+    UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 92.0, 32.0)];
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon-180.png"]];
+    iconView.frame = CGRectMake(0, 4.0, 24.0, 24.0);
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.layer.cornerRadius = 5.0;
+    iconView.layer.masksToBounds = YES;
+    [titleView addSubview:iconView];
+
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(30.0, 0, 62.0, 32.0)];
+    titleLabel.backgroundColor = [UIColor clearColor];
+    titleLabel.textColor = [UIColor whiteColor];
+    titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    titleLabel.text = @"ZChat";
+    [titleView addSubview:titleLabel];
+    item.titleView = titleView;
+
+    self.loginButton = [[UIBarButtonItem alloc] initWithTitle:@"登录"
+                                                       style:UIBarButtonItemStyleBordered
+                                                      target:self
+                                                      action:@selector(loginTapped)];
+    item.rightBarButtonItem = self.loginButton;
+    self.topBar.items = @[item];
+    [self.view addSubview:self.topBar];
+
+    self.scrollView = [[UIScrollView alloc] initWithFrame:CGRectMake(0, kZCLoginTopBarHeight, self.view.bounds.size.width,
+                                                                     MAX(0.0, self.view.bounds.size.height - kZCLoginTopBarHeight))];
     self.scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.scrollView.backgroundColor = [UIColor clearColor];
     self.scrollView.alwaysBounceVertical = YES;
     [self.view addSubview:self.scrollView];
 
-    self.logoView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon-180.png"]];
-    self.logoView.contentMode = UIViewContentModeScaleAspectFit;
-    self.logoView.layer.cornerRadius = 18.0;
-    self.logoView.layer.masksToBounds = YES;
-    [self.scrollView addSubview:self.logoView];
-
-    self.titleLabel = [[UILabel alloc] init];
-    self.titleLabel.backgroundColor = [UIColor clearColor];
-    self.titleLabel.textColor = ZCTextColor();
-    self.titleLabel.font = [UIFont boldSystemFontOfSize:28.0];
-    self.titleLabel.textAlignment = NSTextAlignmentCenter;
-    self.titleLabel.text = @"ZChat";
-    [self.scrollView addSubview:self.titleLabel];
-
-    self.subtitleLabel = [[UILabel alloc] init];
-    self.subtitleLabel.backgroundColor = [UIColor clearColor];
-    self.subtitleLabel.textColor = ZCMutedTextColor();
-    self.subtitleLabel.font = [UIFont systemFontOfSize:13.0];
-    self.subtitleLabel.textAlignment = NSTextAlignmentCenter;
-    self.subtitleLabel.text = @"经典 iOS 聊天客户端";
-    [self.scrollView addSubview:self.subtitleLabel];
-
-    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"在线登录", @"离线演示"]];
-    self.modeControl.segmentedControlStyle = UISegmentedControlStyleBar;
-    self.modeControl.selectedSegmentIndex = 0;
-    [self.modeControl addTarget:self action:@selector(modeChanged:) forControlEvents:UIControlEventValueChanged];
-    [self.scrollView addSubview:self.modeControl];
-
     self.formCard = [[UIView alloc] init];
     self.formCard.backgroundColor = [UIColor whiteColor];
     self.formCard.layer.cornerRadius = 10.0;
-    self.formCard.layer.borderColor = ZCColorFromHex(0xDDE2EA).CGColor;
+    self.formCard.layer.borderColor = ZCColorFromHex(0xC6C9CE).CGColor;
     self.formCard.layer.borderWidth = 0.5;
+    self.formCard.layer.masksToBounds = YES;
     [self.scrollView addSubview:self.formCard];
 
+    self.accountRow = [[UIView alloc] init];
+    self.accountRow.backgroundColor = [UIColor clearColor];
+    [self.formCard addSubview:self.accountRow];
+
+    self.accountLabel = [self makeRowLabelWithText:@"帐号"];
+    [self.accountRow addSubview:self.accountLabel];
+
     self.usernameField = [[UITextField alloc] init];
-    self.usernameField.borderStyle = UITextBorderStyleRoundedRect;
+    self.usernameField.borderStyle = UITextBorderStyleNone;
+    self.usernameField.backgroundColor = [UIColor clearColor];
     self.usernameField.font = [UIFont systemFontOfSize:16.0];
     self.usernameField.textColor = ZCTextColor();
     self.usernameField.placeholder = @"ZeroID 用户名或邮箱";
@@ -91,10 +135,18 @@
     self.usernameField.returnKeyType = UIReturnKeyNext;
     self.usernameField.clearButtonMode = UITextFieldViewModeWhileEditing;
     self.usernameField.delegate = self;
-    [self.formCard addSubview:self.usernameField];
+    [self.accountRow addSubview:self.usernameField];
+
+    self.passwordRow = [[UIView alloc] init];
+    self.passwordRow.backgroundColor = [UIColor clearColor];
+    [self.formCard addSubview:self.passwordRow];
+
+    self.passwordLabel = [self makeRowLabelWithText:@"密码"];
+    [self.passwordRow addSubview:self.passwordLabel];
 
     self.passwordField = [[UITextField alloc] init];
-    self.passwordField.borderStyle = UITextBorderStyleRoundedRect;
+    self.passwordField.borderStyle = UITextBorderStyleNone;
+    self.passwordField.backgroundColor = [UIColor clearColor];
     self.passwordField.font = [UIFont systemFontOfSize:16.0];
     self.passwordField.textColor = ZCTextColor();
     self.passwordField.placeholder = @"密码";
@@ -103,36 +155,65 @@
     self.passwordField.autocorrectionType = UITextAutocorrectionTypeNo;
     self.passwordField.returnKeyType = UIReturnKeyGo;
     self.passwordField.delegate = self;
-    [self.formCard addSubview:self.passwordField];
+    [self.passwordRow addSubview:self.passwordField];
 
-    self.rememberRow = [[UIView alloc] init];
-    UILabel *rememberLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 200, 30)];
-    rememberLabel.backgroundColor = [UIColor clearColor];
-    rememberLabel.font = [UIFont systemFontOfSize:14.0];
-    rememberLabel.textColor = ZCMutedTextColor();
-    rememberLabel.text = @"记住登录状态（21 天）";
-    [self.rememberRow addSubview:rememberLabel];
-    self.rememberSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(0, 0, 51, 31)];
+    self.passwordDivider = [[UIView alloc] init];
+    self.passwordDivider.backgroundColor = ZCColorFromHex(0xD7D9DD);
+    [self.formCard addSubview:self.passwordDivider];
+
+    self.rememberCard = [[UIView alloc] init];
+    self.rememberCard.backgroundColor = [UIColor whiteColor];
+    self.rememberCard.layer.cornerRadius = 10.0;
+    self.rememberCard.layer.borderColor = ZCColorFromHex(0xC6C9CE).CGColor;
+    self.rememberCard.layer.borderWidth = 0.5;
+    self.rememberCard.layer.masksToBounds = YES;
+    [self.scrollView addSubview:self.rememberCard];
+
+    self.rememberLabel = [[UILabel alloc] init];
+    self.rememberLabel.backgroundColor = [UIColor clearColor];
+    self.rememberLabel.textColor = ZCColorFromHex(0x2B2B2B);
+    self.rememberLabel.font = [UIFont systemFontOfSize:15.0];
+    self.rememberLabel.text = @"记住登录状态（21 天）";
+    [self.rememberCard addSubview:self.rememberLabel];
+
+    self.rememberSwitch = [[UISwitch alloc] init];
     self.rememberSwitch.on = [[ZCSession sharedSession] onlineRemember];
-    [self.rememberRow addSubview:self.rememberSwitch];
-    [self.formCard addSubview:self.rememberRow];
+    [self.rememberSwitch sizeToFit];
+    [self.rememberCard addSubview:self.rememberSwitch];
 
-    self.loginButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.loginButton.backgroundColor = ZCPrimaryBlueColor();
-    self.loginButton.layer.cornerRadius = 8.0;
-    self.loginButton.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
-    [self.loginButton setTitle:@"登录" forState:UIControlStateNormal];
-    [self.loginButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [self.loginButton setTitleColor:[UIColor colorWithWhite:0.85 alpha:1.0] forState:UIControlStateHighlighted];
-    [self.loginButton addTarget:self action:@selector(loginTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.scrollView addSubview:self.loginButton];
+    self.registerButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.registerButton.backgroundColor = [UIColor clearColor];
+    self.registerButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    self.registerButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+    [self.registerButton setTitle:@"没有 ZeroID 账号？注册" forState:UIControlStateNormal];
+    [self.registerButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
+    [self.registerButton addTarget:self action:@selector(registerTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.scrollView addSubview:self.registerButton];
+
+    self.forgotButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.forgotButton.backgroundColor = [UIColor clearColor];
+    self.forgotButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    self.forgotButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+    [self.forgotButton setTitle:@"忘记密码？" forState:UIControlStateNormal];
+    [self.forgotButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
+    [self.forgotButton addTarget:self action:@selector(forgotPasswordTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.scrollView addSubview:self.forgotButton];
 
     self.hintLabel = [[UILabel alloc] init];
     self.hintLabel.backgroundColor = [UIColor clearColor];
     self.hintLabel.textColor = ZCMutedTextColor();
-    self.hintLabel.font = [UIFont systemFontOfSize:12.0];
-    self.hintLabel.numberOfLines = 0;
+    self.hintLabel.font = [UIFont systemFontOfSize:11.0];
+    self.hintLabel.textAlignment = NSTextAlignmentCenter;
+    self.hintLabel.text = @"离线演示：仅在本机模拟，不会联网";
     [self.scrollView addSubview:self.hintLabel];
+
+    self.offlineButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.offlineButton.backgroundColor = [UIColor clearColor];
+    self.offlineButton.titleLabel.font = [UIFont systemFontOfSize:11.0];
+    [self.offlineButton setTitle:@"离线演示模式" forState:UIControlStateNormal];
+    [self.offlineButton setTitleColor:ZCColorFromHex(0x9A9EA5) forState:UIControlStateNormal];
+    [self.offlineButton addTarget:self action:@selector(offlineToggleTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.scrollView addSubview:self.offlineButton];
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)];
     tap.cancelsTouchesInView = NO;
@@ -182,83 +263,81 @@
 
 - (void)layoutContent {
     CGFloat width = self.view.bounds.size.width;
-    if (width <= 0) {
+    CGFloat height = self.view.bounds.size.height;
+    if (width <= 0 || height <= 0) {
         return;
     }
-    self.scrollView.frame = self.view.bounds;
+    self.topBar.frame = CGRectMake(0, 0, width, kZCLoginTopBarHeight);
+    self.scrollView.frame = CGRectMake(0, kZCLoginTopBarHeight, width, MAX(0.0, height - kZCLoginTopBarHeight));
 
-    CGFloat y = 34.0;
-    CGFloat logoSize = 74.0;
-    self.logoView.frame = CGRectMake((width - logoSize) / 2.0, y, logoSize, logoSize);
-    y += logoSize + 8.0;
+    CGFloat cardX = 14.0;
+    CGFloat cardW = width - cardX * 2.0;
+    CGFloat y = 24.0;
+    CGFloat cardH = self.onlineMode ? (kZCLoginRowHeight * 2.0) : kZCLoginRowHeight;
+    self.formCard.frame = CGRectMake(cardX, y, cardW, cardH);
 
-    self.titleLabel.frame = CGRectMake(0, y, width, 34.0);
-    y += 34.0;
-    self.subtitleLabel.frame = CGRectMake(0, y, width, 18.0);
-    y += 18.0 + 20.0;
+    self.accountRow.frame = CGRectMake(0, 0, cardW, kZCLoginRowHeight);
+    self.accountLabel.frame = CGRectMake(16.0, 0, 52.0, kZCLoginRowHeight);
+    self.usernameField.frame = CGRectMake(72.0, 0, cardW - 72.0 - 14.0, kZCLoginRowHeight);
 
-    self.modeControl.frame = CGRectMake(20.0, y, width - 40.0, 30.0);
-    y += 30.0 + 14.0;
+    self.passwordRow.frame = CGRectMake(0, kZCLoginRowHeight, cardW, kZCLoginRowHeight);
+    self.passwordLabel.frame = CGRectMake(16.0, 0, 52.0, kZCLoginRowHeight);
+    self.passwordField.frame = CGRectMake(72.0, 0, cardW - 72.0 - 14.0, kZCLoginRowHeight);
+    self.passwordDivider.frame = CGRectMake(0, kZCLoginRowHeight, cardW, 0.5);
+    y += cardH + 14.0;
 
-    CGFloat cardX = 16.0;
-    CGFloat cardW = width - 32.0;
-    CGFloat innerX = 14.0;
-    CGFloat innerW = cardW - 28.0;
-    CGFloat innerY = 14.0;
-
-    self.formCard.frame = CGRectMake(cardX, y, cardW, 0); // height set below
-    self.usernameField.frame = CGRectMake(innerX, innerY, innerW, 40.0);
-    innerY += 40.0 + 10.0;
+    CGSize switchSize = self.rememberSwitch.bounds.size;
+    self.rememberCard.frame = CGRectMake(cardX, y, cardW, 48.0);
+    self.rememberLabel.frame = CGRectMake(16.0, 0, cardW - 16.0 - switchSize.width - 24.0, 48.0);
+    self.rememberSwitch.frame = CGRectMake(cardW - switchSize.width - 12.0,
+                                           (48.0 - switchSize.height) / 2.0,
+                                           switchSize.width,
+                                           switchSize.height);
     if (self.onlineMode) {
-        self.passwordField.hidden = NO;
-        self.rememberRow.hidden = NO;
-        self.passwordField.frame = CGRectMake(innerX, innerY, innerW, 40.0);
-        innerY += 40.0 + 8.0;
-        self.rememberRow.frame = CGRectMake(innerX, innerY, innerW, 32.0);
-        UILabel *rememberLabel = nil;
-        for (UIView *sub in self.rememberRow.subviews) {
-            if ([sub isKindOfClass:[UILabel class]]) {
-                rememberLabel = (UILabel *)sub;
-                break;
-            }
-        }
-        rememberLabel.frame = CGRectMake(0, 0, innerW - 60.0, 32.0);
-        self.rememberSwitch.frame = CGRectMake(innerW - 51.0, 1.0, 51.0, 31.0);
-        innerY += 32.0 + 6.0;
-    } else {
-        self.passwordField.hidden = YES;
-        self.rememberRow.hidden = YES;
-        innerY += 4.0;
+        y += 48.0 + 10.0;
     }
-    self.formCard.frame = CGRectMake(cardX, y, cardW, innerY);
-    y += innerY + 16.0;
 
-    self.loginButton.frame = CGRectMake(16.0, y, width - 32.0, 44.0);
-    y += 44.0 + 12.0;
+    CGFloat linkW = MIN(240.0, cardW);
+    CGFloat linkX = cardX + cardW - linkW;
+    self.registerButton.frame = CGRectMake(linkX, y + 2.0, linkW, 26.0);
+    self.forgotButton.frame = CGRectMake(linkX, y + 30.0, linkW, 26.0);
+    if (self.onlineMode) {
+        y += 62.0;
+    }
 
-    NSString *hint = self.onlineMode
-        ? @"使用 ZChat 官方账号登录（ZeroID）。密码只用于本次登录，不会保存在本机；没有账号请先到 zchat.appdoge.cn 注册。"
-        : @"离线演示不需要密码，输入昵称即可进入。联系人、消息和刷新都在本机模拟，不会联网。";
-    self.hintLabel.text = hint;
-    CGSize hintSize = [hint sizeWithFont:self.hintLabel.font
-                       constrainedToSize:CGSizeMake(width - 48.0, CGFLOAT_MAX)
-                           lineBreakMode:NSLineBreakByWordWrapping];
-    CGFloat hintHeight = ceil(hintSize.height);
-    self.hintLabel.frame = CGRectMake(24.0, y, width - 48.0, hintHeight);
-    y += hintHeight + 30.0;
+    if (!self.onlineMode) {
+        self.hintLabel.frame = CGRectMake(cardX, y + 16.0, cardW, 18.0);
+        y += 16.0 + 18.0;
+    }
 
-    self.scrollView.contentSize = CGSizeMake(width, y);
+    self.offlineButton.frame = CGRectMake(0, y + 30.0, width, 24.0);
+    y += 30.0 + 24.0 + 24.0;
+
+    self.scrollView.contentSize = CGSizeMake(width, MAX(y, self.scrollView.bounds.size.height));
 }
 
 - (void)applyModeUI {
-    self.usernameField.placeholder = self.onlineMode ? @"ZeroID 用户名或邮箱" : @"昵称（1-20 个字符）";
-    [self.loginButton setTitle:(self.onlineMode ? @"登录" : @"进入离线演示") forState:UIControlStateNormal];
+    BOOL online = self.onlineMode;
+    self.accountLabel.text = online ? @"帐号" : @"昵称";
+    self.usernameField.placeholder = online ? @"ZeroID 用户名或邮箱" : @"输入昵称（1-20 个字符）";
+    self.usernameField.returnKeyType = online ? UIReturnKeyNext : UIReturnKeyGo;
+    self.passwordRow.hidden = !online;
+    self.passwordDivider.hidden = !online;
+    self.rememberCard.hidden = !online;
+    self.registerButton.hidden = !online;
+    self.forgotButton.hidden = !online;
+    self.hintLabel.hidden = online;
+    [self.loginButton setTitle:(online ? @"登录" : @"进入")];
+    [self.offlineButton setTitle:(online ? @"离线演示模式" : @"返回在线登录") forState:UIControlStateNormal];
     self.scrollView.contentOffset = CGPointZero;
     [self layoutContent];
 }
 
-- (void)modeChanged:(UISegmentedControl *)sender {
-    self.onlineMode = (sender.selectedSegmentIndex == 0);
+- (void)offlineToggleTapped {
+    if (self.loggingIn) {
+        return;
+    }
+    self.onlineMode = !self.onlineMode;
     [self applyModeUI];
 }
 
@@ -277,13 +356,32 @@
     return YES;
 }
 
+- (void)registerTapped {
+    [self openExternalURLString:kZCLoginRegisterURLString];
+}
+
+- (void)forgotPasswordTapped {
+    [self openExternalURLString:kZCLoginForgotURLString];
+}
+
+- (void)openExternalURLString:(NSString *)urlString {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        return;
+    }
+    if (![[UIApplication sharedApplication] openURL:url]) {
+        ZCShowAlert(@"无法打开", @"请检查设备是否支持打开网页");
+    }
+}
+
 - (void)setControlsEnabled:(BOOL)enabled {
-    self.modeControl.enabled = enabled;
     self.usernameField.enabled = enabled;
     self.passwordField.enabled = enabled;
     self.rememberSwitch.enabled = enabled;
     self.loginButton.enabled = enabled;
-    self.loginButton.alpha = enabled ? 1.0 : 0.6;
+    self.registerButton.enabled = enabled;
+    self.forgotButton.enabled = enabled;
+    self.offlineButton.enabled = enabled;
 }
 
 - (void)loginTapped {
@@ -376,7 +474,7 @@
         self.scrollView.contentInset = insets;
         self.scrollView.scrollIndicatorInsets = insets;
     }];
-    UIView *target = self.activeField ?: self.loginButton;
+    UIView *target = self.activeField ?: self.formCard;
     CGRect rect = [target convertRect:target.bounds toView:self.scrollView];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self.scrollView scrollRectToVisible:CGRectInset(rect, 0, -40.0) animated:YES];
