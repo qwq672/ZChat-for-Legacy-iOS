@@ -7,6 +7,8 @@
 #import "ZCBootTrace.h"
 #import "ZCImageLoader.h"
 #import "ZCSettingsViewController.h"
+#import "ZCContactSearchViewController.h"
+#import "ZCNewFriendsViewController.h"
 
 @interface ZCContactCell : UITableViewCell
 @property (nonatomic, strong) UILabel *avatarLabel;
@@ -162,7 +164,10 @@
 
 @interface ZCContactsViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIView *headerView;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIButton *searchButton;
+@property (nonatomic, strong) UIButton *friendRequestsButton;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) UIBarButtonItem *refreshButton;
 @property (nonatomic, strong) NSArray *contacts;
@@ -188,15 +193,33 @@
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 34.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 70.0)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     header.backgroundColor = [UIColor clearColor];
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(13.0, 8.0, 294.0, 18.0)];
+    self.headerView = header;
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(13.0, 4.0, 294.0, 16.0)];
     self.statusLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.statusLabel.backgroundColor = [UIColor clearColor];
     self.statusLabel.font = [UIFont systemFontOfSize:12.0];
     self.statusLabel.textColor = ZCMutedTextColor();
     [header addSubview:self.statusLabel];
+
+    self.searchButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.searchButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    self.searchButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+    self.searchButton.layer.cornerRadius = 6.0;
+    self.searchButton.layer.borderWidth = 0.5;
+    [self.searchButton setTitle:@"  搜索用户 / 群聊" forState:UIControlStateNormal];
+    [self.searchButton addTarget:self action:@selector(searchTapped) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:self.searchButton];
+
+    self.friendRequestsButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.friendRequestsButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    self.friendRequestsButton.layer.cornerRadius = 6.0;
+    self.friendRequestsButton.layer.borderWidth = 0.5;
+    [self.friendRequestsButton setTitle:@"新的朋友" forState:UIControlStateNormal];
+    [self.friendRequestsButton addTarget:self action:@selector(newFriendsTapped) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:self.friendRequestsButton];
     self.tableView.tableHeaderView = header;
 
     self.emptyLabel = [[UILabel alloc] init];
@@ -245,9 +268,25 @@
     self.tableView.separatorColor = ZCSeparatorColor();
     self.statusLabel.textColor = ZCMutedTextColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
+    self.searchButton.backgroundColor = ZCSurfaceColor();
+    self.searchButton.layer.borderColor = ZCSeparatorColor().CGColor;
+    [self.searchButton setTitleColor:ZCMutedTextColor() forState:UIControlStateNormal];
+    self.friendRequestsButton.backgroundColor = ZCSurfaceColor();
+    self.friendRequestsButton.layer.borderColor = ZCSeparatorColor().CGColor;
+    [self.friendRequestsButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     [self updateStatusLabel];
     [self.tableView reloadData];
+}
+
+- (void)searchTapped {
+    ZCContactSearchViewController *search = [[ZCContactSearchViewController alloc] init];
+    [self.navigationController pushViewController:search animated:YES];
+}
+
+- (void)newFriendsTapped {
+    ZCNewFriendsViewController *friends = [[ZCNewFriendsViewController alloc] init];
+    [self.navigationController pushViewController:friends animated:YES];
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
@@ -279,7 +318,21 @@
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    self.emptyLabel.frame = CGRectMake(24.0, self.view.bounds.size.height / 2.0 - 40.0, self.view.bounds.size.width - 48.0, 50.0);
+    CGFloat width = self.view.bounds.size.width;
+    self.emptyLabel.frame = CGRectMake(24.0, self.view.bounds.size.height / 2.0 - 40.0, width - 48.0, 50.0);
+    if (self.headerView) {
+        CGRect headerFrame = self.headerView.frame;
+        headerFrame.size.width = width;
+        self.headerView.frame = headerFrame;
+        CGFloat margin = 12.0;
+        CGFloat buttonY = 24.0;
+        CGFloat buttonH = 34.0;
+        CGFloat newW = 84.0;
+        CGFloat gap = 8.0;
+        self.friendRequestsButton.frame = CGRectMake(width - margin - newW, buttonY, newW, buttonH);
+        self.searchButton.frame = CGRectMake(margin, buttonY, MAX(80.0, width - margin * 2.0 - newW - gap), buttonH);
+        self.statusLabel.frame = CGRectMake(13.0, 4.0, MAX(80.0, width - 26.0), 16.0);
+    }
 }
 
 - (id<ZCChatService>)service {

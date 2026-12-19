@@ -6,6 +6,8 @@
 #import "ZCMessageCell.h"
 #import "ZCImageLoader.h"
 #import "ZCImageViewerController.h"
+#import "ZCFriendInfoViewController.h"
+#import "ZCGroupInfoViewController.h"
 
 static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
@@ -31,6 +33,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, strong) UIActivityIndicatorView *loadingView;
 @property (nonatomic, strong) UIBarButtonItem *refreshButton;
 @property (nonatomic, strong) UIBarButtonItem *moreButton;
+@property (nonatomic, strong) UIBarButtonItem *infoButton;
 @property (nonatomic, assign) NSInteger pickerPurpose;
 @property (nonatomic, strong) NSArray *messages;
 @property (nonatomic, assign) CGFloat keyboardHeight;
@@ -58,15 +61,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.title = self.peerName.length > 0 ? self.peerName : self.peerID;
     self.view.backgroundColor = ZCLightBackgroundColor();
 
-    self.refreshButton = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
-                                                         style:UIBarButtonItemStyleBordered
-                                                        target:self
-                                                        action:@selector(refreshTapped)];
-    self.moreButton = [[UIBarButtonItem alloc] initWithTitle:@"更多"
+    self.infoButton = [[UIBarButtonItem alloc] initWithTitle:@"信息"
                                                        style:UIBarButtonItemStyleBordered
                                                       target:self
-                                                      action:@selector(moreTapped)];
-    self.navigationItem.rightBarButtonItems = @[self.moreButton, self.refreshButton];
+                                                      action:@selector(infoTapped)];
+    self.navigationItem.rightBarButtonItem = self.infoButton;
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.backgroundColor = [UIColor clearColor];
@@ -208,11 +207,30 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+    for (ZCContact *contact in [self service].contacts) {
+        if ([contact.userID isEqualToString:self.peerID] && contact.displayName.length > 0) {
+            self.title = contact.displayName;
+            break;
+        }
+    }
     [[self service] setActivePeerID:self.peerID];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];
     if (self.messages.count > 0) {
         [self scrollToBottomAnimated:NO];
+    }
+}
+
+- (void)infoTapped {
+    if (ZCIsGroupChatKey(self.peerID)) {
+        ZCGroupInfoViewController *info = [[ZCGroupInfoViewController alloc] initWithGroupKey:self.peerID groupName:self.peerName];
+        [self.navigationController pushViewController:info animated:YES];
+    } else {
+        ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:self.peerID
+                                                                                        name:self.peerName
+                                                                                      avatar:nil
+                                                                                    isFriend:YES];
+        [self.navigationController pushViewController:info animated:YES];
     }
 }
 

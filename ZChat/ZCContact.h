@@ -7,6 +7,12 @@
 @property (nonatomic, copy) NSString *username;
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, copy) NSString *avatarPath;
+@property (nonatomic, copy) NSString *remark;
+@property (nonatomic, assign) BOOL isFriend;
+@property (nonatomic, assign) BOOL isMember;
+@property (nonatomic, copy) NSString *role;
+@property (nonatomic, assign) NSInteger memberCount;
+@property (nonatomic, copy) NSString *announcement;
 @property (nonatomic, assign) BOOL online;
 @property (nonatomic, strong) NSDate *lastActive;
 @property (nonatomic, copy) NSString *lastMessage;

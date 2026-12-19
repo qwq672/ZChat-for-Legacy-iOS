@@ -4,11 +4,15 @@
 #import "ZCChatClient.h"
 #import "ZCSession.h"
 #import "ZCImageLoader.h"
+#import "ZCListCell.h"
+#import "ZCChatViewController.h"
+#import "ZCFriendInfoViewController.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
 static const NSInteger kZCSettingsAlertUsername = 103;
 static const NSInteger kZCSettingsActionSheetAvatar = 201;
+static const NSInteger kZCSettingsActionSheetFeedback = 202;
 
 static NSString *ZCFormatByteSize(unsigned long long bytes) {
     if (bytes < 1024ULL) {
@@ -223,7 +227,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 #pragma mark - About
 
-@interface ZCAboutViewController : UIViewController
+@interface ZCAboutViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) NSArray *rows;
 @end
 
 @implementation ZCAboutViewController
@@ -235,39 +241,86 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     self.view.backgroundColor = ZCLightBackgroundColor();
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
 
+    NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"1.0";
+    self.rows = @[
+        @{@"title": @"官方网站", @"right": @"打开", @"url": @"https://zchat.appdoge.cn/", @"chevron": @YES},
+        @{@"title": @"GitHub 仓库", @"subtitle": @"qwq672/ZChat-for-Legacy-iOS", @"right": @"打开", @"url": @"https://github.com/qwq672/ZChat-for-Legacy-iOS", @"chevron": @YES},
+        @{@"title": @"客户端作者", @"right": @"qwq672", @"chevron": @NO},
+        @{@"title": @"ZChat 作者", @"right": @"根浩君", @"chevron": @NO},
+        @{@"title": @"兼容系统", @"right": @"iOS 5+", @"chevron": @NO},
+        @{@"title": @"客户端版本", @"right": version, @"chevron": @NO}
+    ];
+
+    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.separatorColor = ZCSeparatorColor();
+    self.tableView.rowHeight = 58.0;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    [self.view addSubview:self.tableView];
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 156.0)];
+    header.backgroundColor = [UIColor clearColor];
     CGFloat width = self.view.bounds.size.width;
     UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon-180.png"]];
-    iconView.frame = CGRectMake((width - 84.0) / 2.0, 48.0, 84.0, 84.0);
+    iconView.frame = CGRectMake((width - 78.0) / 2.0, 24.0, 78.0, 78.0);
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.layer.cornerRadius = 18.0;
+    iconView.layer.cornerRadius = 17.0;
     iconView.layer.masksToBounds = YES;
-    [self.view addSubview:iconView];
+    [header addSubview:iconView];
 
-    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 146.0, width - 32.0, 30.0)];
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 108.0, width - 32.0, 28.0)];
     titleLabel.backgroundColor = [UIColor clearColor];
     titleLabel.textColor = ZCTextColor();
     titleLabel.font = [UIFont boldSystemFontOfSize:22.0];
     titleLabel.textAlignment = NSTextAlignmentCenter;
     titleLabel.text = @"ZChat";
-    [self.view addSubview:titleLabel];
+    [header addSubview:titleLabel];
 
-    UILabel *versionLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 178.0, width - 32.0, 18.0)];
+    UILabel *versionLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 136.0, width - 32.0, 18.0)];
     versionLabel.backgroundColor = [UIColor clearColor];
     versionLabel.textColor = ZCMutedTextColor();
     versionLabel.font = [UIFont systemFontOfSize:13.0];
     versionLabel.textAlignment = NSTextAlignmentCenter;
-    NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"1.0";
-    versionLabel.text = [NSString stringWithFormat:@"版本 %@ · 支持 iOS 5 及以上", version];
-    [self.view addSubview:versionLabel];
+    versionLabel.text = [NSString stringWithFormat:@"版本 %@ · 经典 iOS 聊天客户端", version];
+    [header addSubview:versionLabel];
+    self.tableView.tableHeaderView = header;
+}
 
-    UILabel *descLabel = [[UILabel alloc] initWithFrame:CGRectMake(24.0, 216.0, width - 48.0, 70.0)];
-    descLabel.backgroundColor = [UIColor clearColor];
-    descLabel.textColor = ZCMutedTextColor();
-    descLabel.font = [UIFont systemFontOfSize:13.0];
-    descLabel.textAlignment = NSTextAlignmentCenter;
-    descLabel.numberOfLines = 0;
-    descLabel.text = @"旧版 iOS 兼容客户端\n官方网站：https://zchat.appdoge.cn/";
-    [self.view addSubview:descLabel];
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.rows.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    ZCListCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCListCell"];
+    if (!cell) {
+        cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
+    }
+    NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
+    BOOL chevron = [row[@"chevron"] boolValue];
+    [cell configureWithTitle:row[@"title"]
+                    subtitle:row[@"subtitle"]
+                  avatarPath:nil
+                  avatarName:nil
+                   rightText:row[@"right"]
+                  rightColor:ZCMutedTextColor()
+                 showChevron:chevron
+                 destructive:NO];
+    cell.selectionStyle = row[@"url"] ? UITableViewCellSelectionStyleGray : UITableViewCellSelectionStyleNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
+    NSString *urlString = row[@"url"];
+    if (urlString.length > 0) {
+        NSURL *url = [NSURL URLWithString:urlString];
+        if (url) {
+            [[UIApplication sharedApplication] openURL:url];
+        }
+    }
 }
 
 @end
@@ -345,13 +398,14 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 #pragma mark - Table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
+    return 5;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
     if (section == 1) return 1;
     if (section == 2) return 2;
+    if (section == 3) return 2;
     return 1;
 }
 
@@ -359,6 +413,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     if (section == 0) return @"账号";
     if (section == 1) return @"外观";
     if (section == 2) return @"通用";
+    if (section == 3) return @"反馈";
     return @"";
 }
 
@@ -410,6 +465,12 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"1.0";
             [cell configureWithTitle:@"关于 ZChat" value:version showChevron:YES];
         }
+    } else if (indexPath.section == 3) {
+        if (indexPath.row == 0) {
+            [cell configureWithTitle:@"反馈此客户端" value:@"" showChevron:YES];
+        } else {
+            [cell configureWithTitle:@"ZChat 反馈" value:(service.officialUsername.length > 0 ? service.officialUsername : @"巨信ZChat") showChevron:YES];
+        }
     } else {
         [cell configureDestructiveWithTitle:@"退出登录"];
     }
@@ -432,6 +493,12 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         } else {
             ZCAboutViewController *about = [[ZCAboutViewController alloc] init];
             [self.navigationController pushViewController:about animated:YES];
+        }
+    } else if (indexPath.section == 3) {
+        if (indexPath.row == 0) {
+            [self feedbackClientTapped];
+        } else {
+            [self zchatFeedbackTapped];
         }
     } else {
         [self logoutTapped];
@@ -465,11 +532,127 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+    if (actionSheet.tag == kZCSettingsActionSheetFeedback) {
+        if ([title isEqualToString:@"通过邮箱反馈"]) {
+            [self emailFeedback];
+        } else if ([title rangeOfString:@"zzz"].location != NSNotFound) {
+            [self zchatClientFeedback];
+        }
+        return;
+    }
     if ([title isEqualToString:@"拍照"]) {
         [self presentImagePickerWithSourceType:UIImagePickerControllerSourceTypeCamera];
     } else if ([title isEqualToString:@"从相册选择"]) {
         [self presentImagePickerWithSourceType:UIImagePickerControllerSourceTypePhotoLibrary];
     }
+}
+
+- (void)feedbackClientTapped {
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"反馈此客户端"
+                                                        delegate:self
+                                               cancelButtonTitle:@"取消"
+                                              destructiveButtonTitle:nil
+                                               otherButtonTitles:@"通过邮箱反馈", @"通过 ZChat 反馈（zzz）", nil];
+    sheet.tag = kZCSettingsActionSheetFeedback;
+    [sheet showInView:self.view];
+}
+
+- (void)emailFeedback {
+    NSURL *url = [NSURL URLWithString:@"mailto:b167963232@163.com"];
+    if (!url || ![[UIApplication sharedApplication] openURL:url]) {
+        ZCShowAlert(@"通过邮箱反馈", @"请发送邮件至 b167963232@163.com");
+    }
+}
+
+- (void)zchatClientFeedback {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    ZCContact *contact = nil;
+    for (ZCContact *item in service.contacts) {
+        if ([item.chatType isEqualToString:@"private"] && [item.username caseInsensitiveCompare:@"zzz"] == NSOrderedSame) {
+            contact = item;
+            break;
+        }
+    }
+    if (contact) {
+        [self openFeedbackUser:contact];
+        return;
+    }
+    [ZCHUD showWithText:@"正在查找 zzz…"];
+    [service searchWithKeyword:@"zzz" completion:^(NSArray *users, NSArray *groups, NSError *error) {
+        [ZCHUD hide];
+        if (error) {
+            ZCShowAlert(@"查找失败", error.localizedDescription ?: @"无法查找反馈账号");
+            return;
+        }
+        ZCContact *found = nil;
+        for (ZCContact *user in users) {
+            if ([user.username caseInsensitiveCompare:@"zzz"] == NSOrderedSame) {
+                found = user;
+                break;
+            }
+        }
+        if (!found && users.count > 0) {
+            found = users[0];
+        }
+        if (!found) {
+            ZCShowAlert(@"未找到账号", @"未找到 ZChat 账号 zzz");
+            return;
+        }
+        [self openFeedbackUser:found];
+    }];
+}
+
+- (void)openFeedbackUser:(ZCContact *)contact {
+    ZCContact *friendContact = nil;
+    for (ZCContact *item in [self service].contacts) {
+        if ([item.userID isEqualToString:contact.userID]) {
+            friendContact = item;
+            break;
+        }
+    }
+    if (friendContact && friendContact.isFriend) {
+        NSString *name = friendContact.displayName.length > 0 ? friendContact.displayName : friendContact.username;
+        ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:friendContact.userID peerName:name];
+        [self.navigationController pushViewController:chat animated:YES];
+    } else {
+        ZCContact *target = friendContact ?: contact;
+        ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:target.userID
+                                                                                        name:target.username
+                                                                                      avatar:target.avatarPath
+                                                                                    isFriend:target.isFriend];
+        [self.navigationController pushViewController:info animated:YES];
+    }
+}
+
+- (void)zchatFeedbackTapped {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    NSString *officialID = service.officialUserID;
+    NSString *officialName = service.officialUsername.length > 0 ? service.officialUsername : @"巨信ZChat";
+    if (officialID.length == 0) {
+        [ZCHUD showWithText:@"正在查找官方账号…"];
+        [service searchWithKeyword:officialName completion:^(NSArray *users, NSArray *groups, NSError *error) {
+            [ZCHUD hide];
+            if (error || users.count == 0) {
+                ZCShowAlert(@"未找到官方账号", @"暂时无法打开 ZChat 反馈会话");
+                return;
+            }
+            ZCContact *found = nil;
+            for (ZCContact *user in users) {
+                if ([user.username isEqualToString:officialName]) {
+                    found = user;
+                    break;
+                }
+            }
+            if (!found) found = users[0];
+            ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:found.userID peerName:found.username];
+            [self.navigationController pushViewController:chat animated:YES];
+        }];
+        return;
+    }
+    ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:officialID peerName:officialName];
+    [self.navigationController pushViewController:chat animated:YES];
 }
 
 - (void)presentImagePickerWithSourceType:(UIImagePickerControllerSourceType)sourceType {

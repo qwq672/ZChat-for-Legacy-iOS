@@ -32,12 +32,19 @@ typedef void (^ZCErrorCompletion)(NSError *error);
 typedef void (^ZCSendCompletion)(ZCMessage *message, NSError *error);
 typedef void (^ZCAvatarCompletion)(NSString *avatarURL, NSError *error);
 typedef void (^ZCUsernameCompletion)(NSString *username, NSError *error);
+typedef void (^ZCSearchCompletion)(NSArray *users, NSArray *groups, NSError *error);
+typedef void (^ZCRequestsCompletion)(NSArray *friendRequests, NSArray *joinRequests, NSError *error);
+typedef void (^ZCGroupMembersCompletion)(NSArray *members, NSError *error);
+typedef void (^ZCGroupCompletion)(ZCContact *group, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
 @property (nonatomic, copy, readonly) NSString *currentUserID;
 @property (nonatomic, copy, readonly) NSString *currentUsername;
 @property (nonatomic, copy, readonly) NSString *currentUserAvatar;
+@property (nonatomic, copy, readonly) NSString *officialUserID;
+@property (nonatomic, copy, readonly) NSString *officialUsername;
+@property (nonatomic, copy, readonly) NSString *officialAvatar;
 @property (nonatomic, assign, readonly) BOOL connected;
 @property (nonatomic, strong, readonly) NSArray *contacts;
 
@@ -69,6 +76,24 @@ typedef void (^ZCUsernameCompletion)(NSString *username, NSError *error);
                     localPath:(NSString *)localPath
                    completion:(ZCAvatarCompletion)completion;
 - (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion;
+- (void)searchWithKeyword:(NSString *)keyword completion:(ZCSearchCompletion)completion;
+- (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion;
+- (void)deleteFriendWithID:(NSString *)userID completion:(ZCErrorCompletion)completion;
+- (void)setRemark:(NSString *)remark forFriendID:(NSString *)userID completion:(ZCErrorCompletion)completion;
+- (void)fetchRequestsWithCompletion:(ZCRequestsCompletion)completion;
+- (void)acceptFriendRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion;
+- (void)rejectFriendRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion;
+- (void)acceptJoinRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion;
+- (void)rejectJoinRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion;
+- (void)fetchGroupMembersWithGroupID:(NSString *)groupID completion:(ZCGroupMembersCompletion)completion;
+- (void)createGroupWithName:(NSString *)name completion:(ZCGroupCompletion)completion;
+- (void)joinGroupWithID:(NSString *)groupID message:(NSString *)message completion:(ZCGroupCompletion)completion;
+- (void)renameGroupWithID:(NSString *)groupID name:(NSString *)name completion:(ZCErrorCompletion)completion;
+- (void)setGroupAnnouncement:(NSString *)announcement groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+- (void)removeGroupMember:(NSString *)userID groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+- (void)setGroupAdmin:(BOOL)admin forUserID:(NSString *)userID groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+- (void)leaveGroupWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+- (void)disbandGroupWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
 - (void)markReadWithPeer:(NSString *)peerID;
 - (NSInteger)unreadCountForPeer:(NSString *)peerID;
 - (void)setActivePeerID:(NSString *)peerID;

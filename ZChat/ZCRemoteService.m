@@ -71,6 +71,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
 @property (nonatomic, copy, readwrite) NSString *currentUsername;
 @property (nonatomic, copy, readwrite) NSString *currentUserAvatar;
+@property (nonatomic, copy, readwrite) NSString *officialUserID;
+@property (nonatomic, copy, readwrite) NSString *officialUsername;
+@property (nonatomic, copy, readwrite) NSString *officialAvatar;
 @property (nonatomic, strong, readwrite) NSArray *contacts;
 
 @property (nonatomic, strong) ZCStore *store;
@@ -281,6 +284,26 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         contact.lastMessage = [self previewForLastMessage:message peerID:contact.userID];
         contact.lastTime = message.createdAt;
     }
+}
+
+- (ZCContact *)ensureContactForPeerIfOfficial:(NSString *)peerID {
+    ZCContact *contact = self.contactsByID[peerID];
+    if (contact) {
+        return contact;
+    }
+    if (peerID.length == 0 || self.officialUserID.length == 0 || ![peerID isEqualToString:self.officialUserID]) {
+        return nil;
+    }
+    contact = [[ZCContact alloc] init];
+    contact.userID = peerID;
+    contact.chatType = @"private";
+    contact.username = self.officialUsername.length > 0 ? self.officialUsername : @"巨信ZChat";
+    contact.displayName = contact.username;
+    contact.avatarPath = self.officialAvatar;
+    contact.isFriend = YES;
+    contact.online = YES;
+    self.contactsByID[peerID] = contact;
+    return contact;
 }
 
 - (NSString *)avatarForUserID:(NSString *)userID {
@@ -513,6 +536,14 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (username.length > 0) {
         self.currentUsername = username;
     }
+    NSString *officialUID = ZCStringValue(data[@"officialUid"]);
+    if (officialUID.length == 0) {
+        officialUID = @"2";
+    }
+    self.officialUserID = officialUID;
+    NSString *officialName = ZCStringValue(data[@"officialName"]);
+    self.officialUsername = officialName.length > 0 ? officialName : @"巨信ZChat";
+    self.officialAvatar = ZCStringValue(data[@"officialAvatar"]);
     if (data[@"userAvatar"] != nil) {
         self.currentUserAvatar = ZCStringValue(data[@"userAvatar"]);
     }
@@ -569,8 +600,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         contact.chatType = @"private";
         contact.username = ZCStringValue(friendDict[@"username"]);
         NSString *remark = ZCStringValue(friendDict[@"remark"]);
+        contact.remark = remark;
         contact.displayName = remark.length > 0 ? remark : contact.username;
         contact.avatarPath = ZCStringValue(friendDict[@"avatar"]);
+        contact.isFriend = YES;
         if (contact.avatarPath.length > 0) {
             self.avatarsByUserID[friendID] = contact.avatarPath;
         }
@@ -610,6 +643,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         contact.username = ZCStringValue(groupDict[@"group_name"]);
         contact.displayName = contact.username;
         contact.avatarPath = ZCStringValue(groupDict[@"avatar"]);
+        contact.isMember = YES;
+        NSString *role = ZCStringValue(groupDict[@"role"]);
+        contact.role = role.length > 0 ? role : @"member";
+        contact.memberCount = [groupDict[@"member_count"] integerValue];
+        contact.announcement = ZCStringValue(groupDict[@"announcement"]);
 
         NSString *serverPreview = [groupLastMsgs[groupID] isKindOfClass:[NSString class]] ? groupLastMsgs[groupID] : nil;
         if (serverPreview.length > 0) {
@@ -878,7 +916,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"消息内容过长"));
         return;
     }
-    ZCContact *contact = self.contactsByID[peerID];
+    ZCContact *contact = [self ensureContactForPeerIfOfficial:peerID];
     if (!contact) {
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
         return;
@@ -974,7 +1012,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
         return;
     }
-    ZCContact *contact = self.contactsByID[peerID];
+    ZCContact *contact = [self ensureContactForPeerIfOfficial:peerID];
     if (!contact) {
         if (completion) {
             completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
@@ -1225,6 +1263,450 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) {
             completion(resultPath, nil);
         }
+    }];
+}
+
+- (ZCContact *)contactFromUserDictionary:(NSDictionary *)dict {
+    NSString *userID = ZCStringValue(dict[@"id"]);
+    if (userID.length == 0) {
+        return nil;
+    }
+    ZCContact *existing = self.contactsByID[userID];
+    ZCContact *contact = [[ZCContact alloc] init];
+    contact.userID = userID;
+    contact.chatType = @"private";
+    contact.username = ZCStringValue(dict[@"username"]);
+    NSString *remark = ZCStringValue(dict[@"remark"]);
+    if (dict[@"remark"] == nil && existing) {
+        remark = existing.remark ?: @"";
+    }
+    contact.remark = remark;
+    contact.displayName = remark.length > 0 ? remark : contact.username;
+    contact.avatarPath = ZCStringValue(dict[@"avatar"]);
+    if (dict[@"is_friend"] != nil) {
+        contact.isFriend = [ZCStringValue(dict[@"is_friend"]) boolValue];
+    } else if (existing) {
+        contact.isFriend = existing.isFriend;
+    }
+    contact.online = [ZCStringValue(dict[@"online"]) boolValue];
+    return contact;
+}
+
+- (ZCContact *)contactFromGroupDictionary:(NSDictionary *)dict {
+    NSString *groupID = ZCStringValue(dict[@"id"]);
+    if (groupID.length == 0) {
+        return nil;
+    }
+    NSString *key = ZCGroupChatKey(groupID);
+    ZCContact *existing = self.contactsByID[key];
+    ZCContact *contact = [[ZCContact alloc] init];
+    contact.userID = key;
+    contact.chatType = @"group";
+    contact.username = ZCStringValue(dict[@"group_name"]);
+    contact.displayName = contact.username;
+    contact.avatarPath = ZCStringValue(dict[@"avatar"]);
+    if (dict[@"is_member"] != nil) {
+        contact.isMember = [ZCStringValue(dict[@"is_member"]) boolValue];
+    } else if (existing) {
+        contact.isMember = existing.isMember;
+    }
+    NSString *role = ZCStringValue(dict[@"role"]);
+    if (role.length == 0 && existing) role = existing.role;
+    contact.role = role.length > 0 ? role : @"member";
+    if (dict[@"member_count"] != nil) {
+        contact.memberCount = [dict[@"member_count"] integerValue];
+    } else if (existing) {
+        contact.memberCount = existing.memberCount;
+    }
+    if (dict[@"announcement"] != nil) {
+        contact.announcement = ZCStringValue(dict[@"announcement"]);
+    } else if (existing) {
+        contact.announcement = existing.announcement;
+    }
+    return contact;
+}
+
+- (void)searchWithKeyword:(NSString *)keyword completion:(ZCSearchCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmed = [keyword stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        if (completion) completion(@[], @[], nil);
+        return;
+    }
+    [self postAction:@"global_search" params:@{@"keyword": trimmed} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *rawUsers = [data[@"users"] isKindOfClass:[NSArray class]] ? data[@"users"] : @[];
+        NSArray *rawGroups = [data[@"groups"] isKindOfClass:[NSArray class]] ? data[@"groups"] : @[];
+        NSMutableArray *users = [NSMutableArray array];
+        for (id raw in rawUsers) {
+            if ([raw isKindOfClass:[NSDictionary class]]) {
+                ZCContact *contact = [self contactFromUserDictionary:raw];
+                if (contact) [users addObject:contact];
+            }
+        }
+        NSMutableArray *groups = [NSMutableArray array];
+        for (id raw in rawGroups) {
+            if ([raw isKindOfClass:[NSDictionary class]]) {
+                ZCContact *contact = [self contactFromGroupDictionary:raw];
+                if (contact) [groups addObject:contact];
+            }
+        }
+        if (completion) completion([users copy], [groups copy], nil);
+    }];
+}
+
+- (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (userID.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"用户不存在"));
+        return;
+    }
+    id friendValue = ZCIsDigits(userID) ? @([userID longLongValue]) : userID;
+    [self postAction:@"add_friend" params:@{@"friend_id": friendValue, @"message": message ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSDictionary *friendDict = [data[@"friend"] isKindOfClass:[NSDictionary class]] ? data[@"friend"] : nil;
+        if (friendDict) {
+            ZCContact *friend = [self contactFromUserDictionary:friendDict];
+            if (friend) {
+                friend.isFriend = YES;
+                self.contactsByID[friend.userID] = friend;
+                [self sortContactsAndNotify:YES];
+            }
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)deleteFriendWithID:(NSString *)userID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    id friendValue = ZCIsDigits(userID) ? @([userID longLongValue]) : userID;
+    [self postAction:@"delete_friend" params:@{@"friend_id": friendValue} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        [self.contactsByID removeObjectForKey:userID];
+        if ([self.activePeerID isEqualToString:userID]) {
+            self.activePeerID = nil;
+        }
+        [self sortContactsAndNotify:YES];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)setRemark:(NSString *)remark forFriendID:(NSString *)userID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    id friendValue = ZCIsDigits(userID) ? @([userID longLongValue]) : userID;
+    NSString *trimmed = [remark stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    [self postAction:@"set_friend_remark" params:@{@"friend_id": friendValue, @"remark": trimmed ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        ZCContact *contact = self.contactsByID[userID];
+        if (contact) {
+            contact.remark = trimmed;
+            contact.displayName = trimmed.length > 0 ? trimmed : contact.username;
+            [self sortContactsAndNotify:YES];
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)fetchRequestsWithCompletion:(ZCRequestsCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"get_notifications" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *friends = [data[@"friend_requests"] isKindOfClass:[NSArray class]] ? data[@"friend_requests"] : @[];
+        NSArray *joins = [data[@"join_requests"] isKindOfClass:[NSArray class]] ? data[@"join_requests"] : @[];
+        if (completion) completion(friends, joins, nil);
+    }];
+}
+
+- (void)acceptFriendRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion {
+    [self requestAction:@"accept_friend" requestID:requestID completion:completion];
+}
+
+- (void)rejectFriendRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion {
+    [self requestAction:@"reject_friend" requestID:requestID completion:completion];
+}
+
+- (void)acceptJoinRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion {
+    [self requestAction:@"accept_join" requestID:requestID completion:completion];
+}
+
+- (void)rejectJoinRequestWithID:(NSString *)requestID completion:(ZCErrorCompletion)completion {
+    [self requestAction:@"reject_join" requestID:requestID completion:completion];
+}
+
+- (void)requestAction:(NSString *)action requestID:(NSString *)requestID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    id value = ZCIsDigits(requestID) ? @([requestID longLongValue]) : requestID;
+    [self postAction:action params:@{@"request_id": value} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        [self fetchContactsWithCompletion:^(NSArray *contacts, NSError *fetchError) {
+            if (completion) completion(fetchError);
+        }];
+    }];
+}
+
+- (void)fetchGroupMembersWithGroupID:(NSString *)groupID completion:(ZCGroupMembersCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSNumber *gidValue = @([groupID longLongValue]);
+    [self postAction:@"get_group_members" params:@{@"group_id": gidValue} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *rawMembers = [data[@"members"] isKindOfClass:[NSArray class]] ? data[@"members"] : @[];
+        NSMutableArray *members = [NSMutableArray array];
+        for (id raw in rawMembers) {
+            if (![raw isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            NSDictionary *dict = (NSDictionary *)raw;
+            NSString *memberID = ZCStringValue(dict[@"user_id"]);
+            if (memberID.length == 0) {
+                continue;
+            }
+            NSDictionary *info = [dict[@"user_info"] isKindOfClass:[NSDictionary class]] ? dict[@"user_info"] : @{};
+            ZCContact *member = [[ZCContact alloc] init];
+            member.userID = memberID;
+            member.chatType = @"private";
+            member.username = ZCStringValue(info[@"username"]);
+            member.displayName = member.username;
+            member.avatarPath = ZCStringValue(info[@"avatar"]);
+            member.role = ZCStringValue(dict[@"role"]);
+            member.isFriend = [self.contactsByID[memberID] isFriend];
+            if (member.avatarPath.length > 0) {
+                self.avatarsByUserID[memberID] = member.avatarPath;
+            }
+            [members addObject:member];
+        }
+        if (completion) completion([members copy], nil);
+    }];
+}
+
+- (void)createGroupWithName:(NSString *)name completion:(ZCGroupCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入群名称"));
+        return;
+    }
+    [self postAction:@"request_create_group" params:@{@"group_name": trimmed} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSDictionary *groupDict = [data[@"group"] isKindOfClass:[NSDictionary class]] ? data[@"group"] : nil;
+        ZCContact *group = nil;
+        if (groupDict) {
+            group = [self contactFromGroupDictionary:groupDict];
+        }
+        if (!group) {
+            NSString *gid = ZCStringValue(data[@"group_id"]);
+            if (gid.length == 0) gid = ZCStringValue(data[@"id"]);
+            if (gid.length > 0) {
+                group = [[ZCContact alloc] init];
+                group.userID = ZCGroupChatKey(gid);
+                group.chatType = @"group";
+                group.username = ZCStringValue(data[@"group_name"]);
+                if (group.username.length == 0) group.username = trimmed;
+                group.displayName = group.username;
+                group.role = @"owner";
+                group.memberCount = 1;
+                group.isMember = YES;
+            }
+        }
+        if (group) {
+            group.isMember = YES;
+            group.role = group.role.length > 0 ? group.role : @"owner";
+            self.contactsByID[group.userID] = group;
+            [self sortContactsAndNotify:YES];
+        }
+        if (completion) completion(group, nil);
+    }];
+}
+
+- (void)joinGroupWithID:(NSString *)groupID message:(NSString *)message completion:(ZCGroupCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSNumber *gidValue = @([groupID longLongValue]);
+    [self postAction:@"join_group" params:@{@"group_id": gidValue, @"message": message ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        BOOL joined = [ZCStringValue(data[@"joined"]) boolValue];
+        ZCContact *group = nil;
+        if (joined) {
+            NSDictionary *groupDict = [data[@"group"] isKindOfClass:[NSDictionary class]] ? data[@"group"] : nil;
+            if (groupDict) {
+                group = [self contactFromGroupDictionary:groupDict];
+            }
+            if (!group) {
+                group = self.contactsByID[ZCGroupChatKey(groupID)];
+            }
+            if (group) {
+                group.isMember = YES;
+                if (group.role.length == 0) group.role = @"member";
+                self.contactsByID[group.userID] = group;
+                [self sortContactsAndNotify:YES];
+            } else {
+                [self fetchContactsWithCompletion:nil];
+            }
+        }
+        if (completion) completion(group, nil);
+    }];
+}
+
+- (void)renameGroupWithID:(NSString *)groupID name:(NSString *)name completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入群名称"));
+        return;
+    }
+    NSNumber *gidValue = @([groupID longLongValue]);
+    [self postAction:@"rename_group" params:@{@"group_id": gidValue, @"group_name": trimmed} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        ZCContact *contact = self.contactsByID[ZCGroupChatKey(groupID)];
+        if (contact) {
+            contact.username = trimmed;
+            contact.displayName = trimmed;
+            [self sortContactsAndNotify:YES];
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)setGroupAnnouncement:(NSString *)announcement groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSNumber *gidValue = @([groupID longLongValue]);
+    NSString *trimmed = [announcement stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    [self postAction:@"set_announcement" params:@{@"group_id": gidValue, @"announcement": trimmed ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        ZCContact *contact = self.contactsByID[ZCGroupChatKey(groupID)];
+        if (contact) {
+            contact.announcement = trimmed;
+            [self sortContactsAndNotify:YES];
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)removeGroupMember:(NSString *)userID groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    id target = ZCIsDigits(userID) ? @([userID longLongValue]) : userID;
+    [self postAction:@"remove_member" params:@{@"group_id": @([groupID longLongValue]), @"target_id": target} completion:^(NSDictionary *response, NSError *error) {
+        if (completion) completion(error);
+    }];
+}
+
+- (void)setGroupAdmin:(BOOL)admin forUserID:(NSString *)userID groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    id target = ZCIsDigits(userID) ? @([userID longLongValue]) : userID;
+    [self postAction:@"set_admin" params:@{@"group_id": @([groupID longLongValue]), @"target_id": target, @"type": (admin ? @"add" : @"remove")} completion:^(NSDictionary *response, NSError *error) {
+        if (completion) completion(error);
+    }];
+}
+
+- (void)leaveGroupWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"leave_group" params:@{@"group_id": @([groupID longLongValue])} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSString *key = ZCGroupChatKey(groupID);
+        [self.contactsByID removeObjectForKey:key];
+        if ([self.activePeerID isEqualToString:key]) self.activePeerID = nil;
+        [self sortContactsAndNotify:YES];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)disbandGroupWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"disband_group" params:@{@"group_id": @([groupID longLongValue])} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSString *key = ZCGroupChatKey(groupID);
+        [self.contactsByID removeObjectForKey:key];
+        if ([self.activePeerID isEqualToString:key]) self.activePeerID = nil;
+        [self sortContactsAndNotify:YES];
+        if (completion) completion(nil);
     }];
 }
 
