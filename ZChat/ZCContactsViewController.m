@@ -4,6 +4,7 @@
 #import "ZCChatClient.h"
 #import "ZCSession.h"
 #import "ZCChatViewController.h"
+#import "ZCBootTrace.h"
 
 @interface ZCContactCell : UITableViewCell
 @property (nonatomic, strong) UILabel *avatarLabel;
@@ -128,6 +129,7 @@
 @implementation ZCContactsViewController
 
 - (void)viewDidLoad {
+    ZCBootTrace(@"contacts_viewDidLoad_begin");
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
     self.title = @"ZChat";
@@ -187,6 +189,7 @@
                                              selector:@selector(connectionDidChange:)
                                                  name:ZCServiceConnectionDidChangeNotification
                                                object:nil];
+    ZCBootTrace(@"contacts_viewDidLoad_end");
 }
 
 - (void)dealloc {
@@ -194,6 +197,7 @@
 }
 
 - (void)viewWillAppear:(BOOL)animated {
+    ZCBootTrace(@"contacts_viewWillAppear");
     [super viewWillAppear:animated];
     [self reloadContacts];
     [self updateStatusLabel];
@@ -201,6 +205,7 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    ZCBootTrace(@"contacts_viewDidAppear");
     if (!self.didInitialRefresh) {
         self.didInitialRefresh = YES;
         [self refreshContactsSilently];
@@ -219,6 +224,7 @@
 - (void)reloadContacts {
     NSArray *contacts = [self service].contacts;
     self.contacts = contacts ?: @[];
+    ZCBootTrace([NSString stringWithFormat:@"contacts_reload count=%lu", (unsigned long)self.contacts.count]);
     self.emptyLabel.hidden = self.contacts.count > 0;
     [self.tableView reloadData];
     [self updateStatusLabel];
@@ -266,6 +272,7 @@
         if (showHUD) {
             [ZCHUD hide];
         }
+        ZCBootTrace(error ? @"contacts_refresh_error" : @"contacts_refresh_done");
         if (error) {
             if (showHUD) {
                 ZCShowAlert(@"刷新失败", error.localizedDescription ?: @"无法获取最新联系人");

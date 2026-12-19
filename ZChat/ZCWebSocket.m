@@ -1,6 +1,7 @@
 #import "ZCWebSocket.h"
 #import "ZCUtil.h"
 #import "ZCSecurity.h"
+#import "ZCBootTrace.h"
 #import <CFNetwork/CFNetwork.h>
 #import <Security/Security.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -88,6 +89,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
         return;
     }
     [self parseURL];
+    ZCBootTrace([NSString stringWithFormat:@"ws_connect host=%@ port=%lu secure=%d", self.host ?: @"", (unsigned long)self.port, self.secure ? 1 : 0]);
     if (self.host.length == 0) {
         [self failWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:@{NSLocalizedDescriptionKey: @"无效的服务器地址"}]];
         return;
@@ -160,6 +162,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
             CFRelease(certificates);
         }
     }
+    ZCBootTrace(ok ? @"ws_trust_ok" : @"ws_trust_fail");
     if (!ok) {
         [self failWithError:[NSError errorWithDomain:NSURLErrorDomain
                                                 code:NSURLErrorServerCertificateUntrusted
@@ -173,6 +176,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
         return;
     }
     self.transportReady = YES;
+    ZCBootTrace(@"ws_transport_ready");
     [self verifyPeerTrust];
     if (self.finished) {
         return;
@@ -312,6 +316,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
     if (self.finished) {
         return;
     }
+    ZCBootTrace([NSString stringWithFormat:@"ws_fail %@", error.localizedDescription ?: @"?"]);
     self.finished = YES;
     self.isOpen = NO;
     [self cleanupStreams];
@@ -420,6 +425,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
     [self.connectTimer invalidate];
     self.connectTimer = nil;
     self.isOpen = YES;
+    ZCBootTrace(@"ws_handshake_ok");
     id<ZCWebSocketDelegate> delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(webSocketDidOpen:)]) {
         [delegate webSocketDidOpen:self];

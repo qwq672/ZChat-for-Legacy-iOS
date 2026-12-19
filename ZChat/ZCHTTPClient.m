@@ -48,11 +48,15 @@
     self.owner = nil;
     ZCHTTPCompletion completion = self.completion;
     self.completion = nil;
+    NSData *resultData = error ? nil : [self.buffer copy];
+    NSHTTPURLResponse *resultResponse = self.response;
+    // Keep the operation retained in the client's set until the completion
+    // has finished running, so `self` cannot be deallocated mid-method.
+    if (completion) {
+        completion(resultData, resultResponse, error);
+    }
     if ([owner respondsToSelector:@selector(operationDidFinish:)]) {
         [owner performSelector:@selector(operationDidFinish:) withObject:self];
-    }
-    if (completion) {
-        completion(error ? nil : self.buffer, self.response, error);
     }
 }
 

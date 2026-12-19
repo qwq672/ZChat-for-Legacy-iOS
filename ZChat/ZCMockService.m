@@ -2,6 +2,7 @@
 #import "ZCStore.h"
 #import "ZCUtil.h"
 #import "ZCSession.h"
+#import "ZCBootTrace.h"
 
 @interface ZCMockService ()
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
@@ -88,6 +89,7 @@
         if ([strongSelf.serverOnlyMessages[@"1002"] count] > 0) {
             return;
         }
+        ZCBootTrace(@"mock_server_message_timer");
         ZCMessage *message = [[ZCMessage alloc] init];
         message.messageID = [NSString stringWithFormat:@"mock-srv-%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
         message.fromID = @"1002";

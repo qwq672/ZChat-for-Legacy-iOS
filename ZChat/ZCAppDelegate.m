@@ -66,17 +66,7 @@
     // before first layout is known to crash on iOS 6.
     ZCLoginViewController *login = [[ZCLoginViewController alloc] init];
     ZCBootTrace(@"app_showLogin_setRoot");
-    if (animated) {
-        [UIView transitionWithView:self.window
-                          duration:0.25
-                           options:UIViewAnimationOptionTransitionCrossDissolve
-                        animations:^{
-                            self.window.rootViewController = login;
-                        }
-                        completion:nil];
-    } else {
-        self.window.rootViewController = login;
-    }
+    self.window.rootViewController = login;
 }
 
 - (void)showMainInterfaceAnimated:(BOOL)animated {
@@ -84,24 +74,17 @@
     if (nav && [nav.viewControllers.firstObject isKindOfClass:[ZCContactsViewController class]]) {
         return;
     }
+    ZCBootTrace(@"app_showMain_begin");
     ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
     UINavigationController *mainNav = [[UINavigationController alloc] initWithRootViewController:contacts];
     mainNav.navigationBar.translucent = NO;
-    if (animated) {
-        [UIView transitionWithView:self.window
-                          duration:0.25
-                           options:UIViewAnimationOptionTransitionCrossDissolve
-                        animations:^{
-                            self.window.rootViewController = mainNav;
-                        }
-                        completion:nil];
-    } else {
-        self.window.rootViewController = mainNav;
-    }
+    self.window.rootViewController = mainNav;
+    ZCBootTrace(@"app_showMain_end");
 }
 
 - (void)accountDidChange:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
+        ZCBootTrace(@"app_accountDidChange");
         if ([ZCChatClient sharedClient].service != nil) {
             [self showMainInterfaceAnimated:YES];
         } else {
