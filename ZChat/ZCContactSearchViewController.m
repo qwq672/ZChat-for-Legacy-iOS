@@ -17,6 +17,14 @@
 
 @implementation ZCContactSearchViewController
 
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
 - (id<ZCChatService>)service {
     return [ZCChatClient sharedClient].service;
 }

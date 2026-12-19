@@ -608,6 +608,16 @@
     if (completion) completion([users copy], [groups copy], nil);
 }
 
+- (void)fetchDiscoverGroupsWithCompletion:(ZCGroupsCompletion)completion {
+    NSMutableArray *groups = [NSMutableArray array];
+    for (ZCContact *contact in [self.contactsByID allValues]) {
+        if ([contact.chatType isEqualToString:@"group"] && !contact.isMember) {
+            [groups addObject:contact];
+        }
+    }
+    if (completion) completion([groups copy], nil);
+}
+
 - (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));

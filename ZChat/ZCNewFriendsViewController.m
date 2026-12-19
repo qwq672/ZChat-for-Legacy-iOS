@@ -18,6 +18,14 @@ static const NSInteger kZCNewFriendsAlertJoin = 502;
 
 @implementation ZCNewFriendsViewController
 
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
 - (id<ZCChatService>)service {
     return [ZCChatClient sharedClient].service;
 }

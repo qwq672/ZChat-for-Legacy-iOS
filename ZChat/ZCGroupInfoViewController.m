@@ -41,6 +41,7 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
         _groupID = [ZCChatIDFromKey(groupKey) copy];
         _fallbackName = [groupName copy];
         _members = @[];
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }

@@ -122,6 +122,20 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     }
 }
 
+void ZCApplyTabBarAppearance(UITabBar *tabBar) {
+    if (!tabBar) {
+        return;
+    }
+    BOOL flat = ZCIsFlatStyle();
+    BOOL dark = ZCIsDarkModeEnabled();
+    tabBar.tintColor = ZCPrimaryBlueColor();
+    if (flat) {
+        if ([tabBar respondsToSelector:@selector(setBarTintColor:)]) {
+            tabBar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCSurfaceColor();
+        }
+    }
+}
+
 void ZCApplyCardAppearance(UIView *view) {
     if (!view) {
         return;

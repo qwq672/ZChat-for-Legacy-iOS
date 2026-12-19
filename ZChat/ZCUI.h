@@ -24,6 +24,7 @@ UIColor *ZCBubbleBorderColor(void);
 UIColor *ZCBubbleRecalledColor(void);
 
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar);
+void ZCApplyTabBarAppearance(UITabBar *tabBar);
 void ZCApplyCardAppearance(UIView *view);
 
 void ZCConfigureViewControllerForBars(UIViewController *viewController);

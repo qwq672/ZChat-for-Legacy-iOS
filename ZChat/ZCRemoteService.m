@@ -1362,6 +1362,28 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
+- (void)fetchDiscoverGroupsWithCompletion:(ZCGroupsCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"get_discover_groups" params:@{@"offset": @0, @"limit": @50} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *rawGroups = [data[@"groups"] isKindOfClass:[NSArray class]] ? data[@"groups"] : @[];
+        NSMutableArray *groups = [NSMutableArray array];
+        for (id raw in rawGroups) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            ZCContact *group = [self contactFromGroupDictionary:raw];
+            if (group) [groups addObject:group];
+        }
+        if (completion) completion([groups copy], nil);
+    }];
+}
+
 - (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));

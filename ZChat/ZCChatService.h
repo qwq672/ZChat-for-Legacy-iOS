@@ -36,6 +36,7 @@ typedef void (^ZCSearchCompletion)(NSArray *users, NSArray *groups, NSError *err
 typedef void (^ZCRequestsCompletion)(NSArray *friendRequests, NSArray *joinRequests, NSError *error);
 typedef void (^ZCGroupMembersCompletion)(NSArray *members, NSError *error);
 typedef void (^ZCGroupCompletion)(ZCContact *group, NSError *error);
+typedef void (^ZCGroupsCompletion)(NSArray *groups, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -77,6 +78,7 @@ typedef void (^ZCGroupCompletion)(ZCContact *group, NSError *error);
                    completion:(ZCAvatarCompletion)completion;
 - (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion;
 - (void)searchWithKeyword:(NSString *)keyword completion:(ZCSearchCompletion)completion;
+- (void)fetchDiscoverGroupsWithCompletion:(ZCGroupsCompletion)completion;
 - (void)addFriendWithID:(NSString *)userID message:(NSString *)message completion:(ZCErrorCompletion)completion;
 - (void)deleteFriendWithID:(NSString *)userID completion:(ZCErrorCompletion)completion;
 - (void)setRemark:(NSString *)remark forFriendID:(NSString *)userID completion:(ZCErrorCompletion)completion;

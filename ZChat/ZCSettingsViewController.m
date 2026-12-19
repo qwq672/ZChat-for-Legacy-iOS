@@ -234,6 +234,14 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 @implementation ZCAboutViewController
 
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.hidesBottomBarWhenPushed = YES;
+    }
+    return self;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
@@ -340,7 +348,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
-    self.title = @"设置";
+    self.title = @"我";
     self.view.backgroundColor = ZCLightBackgroundColor();
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];

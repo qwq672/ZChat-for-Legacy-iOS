@@ -5,6 +5,9 @@
 #import "ZCChatClient.h"
 #import "ZCLoginViewController.h"
 #import "ZCContactsViewController.h"
+#import "ZCAddressBookViewController.h"
+#import "ZCDiscoverViewController.h"
+#import "ZCSettingsViewController.h"
 #import "ZCBootTrace.h"
 
 @implementation ZCAppDelegate
@@ -22,6 +25,10 @@
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(sessionDidExpire:)
                                                  name:ZCChatClientSessionExpiredNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(themeDidChange:)
+                                                 name:ZCThemeDidChangeNotification
                                                object:nil];
 
     ZCChatClient *client = [ZCChatClient sharedClient];
@@ -50,11 +57,28 @@
     return YES;
 }
 
-- (UINavigationController *)currentNavigationController {
-    if ([self.window.rootViewController isKindOfClass:[UINavigationController class]]) {
-        return (UINavigationController *)self.window.rootViewController;
-    }
-    return nil;
+- (void)themeDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *root = self.window.rootViewController;
+        if ([root isKindOfClass:[UITabBarController class]]) {
+            UITabBarController *tab = (UITabBarController *)root;
+            ZCApplyTabBarAppearance(tab.tabBar);
+            for (UIViewController *vc in tab.viewControllers) {
+                if ([vc isKindOfClass:[UINavigationController class]]) {
+                    ZCApplyNavigationBarAppearance(((UINavigationController *)vc).navigationBar);
+                }
+            }
+        } else if ([root isKindOfClass:[UINavigationController class]]) {
+            ZCApplyNavigationBarAppearance(((UINavigationController *)root).navigationBar);
+        }
+    });
+}
+
+- (UINavigationController *)navigationControllerWithRoot:(UIViewController *)root title:(NSString *)title tag:(NSInteger)tag {
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
+    nav.tabBarItem = [[UITabBarItem alloc] initWithTitle:title image:nil tag:tag];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
+    return nav;
 }
 
 - (void)showLoginInterfaceAnimated:(BOOL)animated {
@@ -70,15 +94,19 @@
 }
 
 - (void)showMainInterfaceAnimated:(BOOL)animated {
-    UINavigationController *nav = [self currentNavigationController];
-    if (nav && [nav.viewControllers.firstObject isKindOfClass:[ZCContactsViewController class]]) {
+    if ([self.window.rootViewController isKindOfClass:[UITabBarController class]]) {
         return;
     }
     ZCBootTrace(@"app_showMain_begin");
-    ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
-    UINavigationController *mainNav = [[UINavigationController alloc] initWithRootViewController:contacts];
-    ZCApplyNavigationBarAppearance(mainNav.navigationBar);
-    self.window.rootViewController = mainNav;
+    UINavigationController *messagesNav = [self navigationControllerWithRoot:[[ZCContactsViewController alloc] init] title:@"消息" tag:0];
+    UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" tag:1];
+    UINavigationController *discoverNav = [self navigationControllerWithRoot:[[ZCDiscoverViewController alloc] init] title:@"发现" tag:2];
+    UINavigationController *meNav = [self navigationControllerWithRoot:[[ZCSettingsViewController alloc] init] title:@"我" tag:3];
+
+    UITabBarController *tab = [[UITabBarController alloc] init];
+    tab.viewControllers = @[messagesNav, contactsNav, discoverNav, meNav];
+    ZCApplyTabBarAppearance(tab.tabBar);
+    self.window.rootViewController = tab;
     ZCBootTrace(@"app_showMain_end");
 }
 

@@ -41,6 +41,7 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
         _fallbackName = [name copy];
         _fallbackAvatar = [avatar copy];
         _fallbackIsFriend = isFriend;
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }

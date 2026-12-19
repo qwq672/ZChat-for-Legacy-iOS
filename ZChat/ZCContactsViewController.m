@@ -181,7 +181,7 @@
     ZCBootTrace(@"contacts_viewDidLoad_begin");
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
-    self.title = @"ZChat";
+    self.title = @"消息";
     self.view.backgroundColor = ZCLightBackgroundColor();
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
@@ -193,33 +193,16 @@
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 70.0)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 34.0)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     header.backgroundColor = [UIColor clearColor];
     self.headerView = header;
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(13.0, 4.0, 294.0, 16.0)];
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(13.0, 8.0, 294.0, 18.0)];
     self.statusLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.statusLabel.backgroundColor = [UIColor clearColor];
     self.statusLabel.font = [UIFont systemFontOfSize:12.0];
     self.statusLabel.textColor = ZCMutedTextColor();
     [header addSubview:self.statusLabel];
-
-    self.searchButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.searchButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    self.searchButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
-    self.searchButton.layer.cornerRadius = 6.0;
-    self.searchButton.layer.borderWidth = 0.5;
-    [self.searchButton setTitle:@"  搜索用户 / 群聊" forState:UIControlStateNormal];
-    [self.searchButton addTarget:self action:@selector(searchTapped) forControlEvents:UIControlEventTouchUpInside];
-    [header addSubview:self.searchButton];
-
-    self.friendRequestsButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.friendRequestsButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
-    self.friendRequestsButton.layer.cornerRadius = 6.0;
-    self.friendRequestsButton.layer.borderWidth = 0.5;
-    [self.friendRequestsButton setTitle:@"新的朋友" forState:UIControlStateNormal];
-    [self.friendRequestsButton addTarget:self action:@selector(newFriendsTapped) forControlEvents:UIControlEventTouchUpInside];
-    [header addSubview:self.friendRequestsButton];
     self.tableView.tableHeaderView = header;
 
     self.emptyLabel = [[UILabel alloc] init];
@@ -237,11 +220,6 @@
                                                         target:self
                                                         action:@selector(refreshTapped)];
     self.navigationItem.leftBarButtonItem = self.refreshButton;
-    UIBarButtonItem *settingsButton = [[UIBarButtonItem alloc] initWithTitle:@"设置"
-                                                                       style:UIBarButtonItemStyleBordered
-                                                                      target:self
-                                                                      action:@selector(settingsTapped)];
-    self.navigationItem.rightBarButtonItem = settingsButton;
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(contactsDidChange:)
@@ -324,14 +302,7 @@
         CGRect headerFrame = self.headerView.frame;
         headerFrame.size.width = width;
         self.headerView.frame = headerFrame;
-        CGFloat margin = 12.0;
-        CGFloat buttonY = 24.0;
-        CGFloat buttonH = 34.0;
-        CGFloat newW = 84.0;
-        CGFloat gap = 8.0;
-        self.friendRequestsButton.frame = CGRectMake(width - margin - newW, buttonY, newW, buttonH);
-        self.searchButton.frame = CGRectMake(margin, buttonY, MAX(80.0, width - margin * 2.0 - newW - gap), buttonH);
-        self.statusLabel.frame = CGRectMake(13.0, 4.0, MAX(80.0, width - 26.0), 16.0);
+        self.statusLabel.frame = CGRectMake(13.0, 8.0, MAX(80.0, width - 26.0), 18.0);
     }
 }
 

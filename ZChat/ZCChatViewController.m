@@ -51,6 +51,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         _peerID = [peerID copy];
         _peerName = [peerName copy];
         _messages = @[];
+        self.hidesBottomBarWhenPushed = YES;
     }
     return self;
 }
