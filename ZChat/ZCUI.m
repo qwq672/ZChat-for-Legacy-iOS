@@ -104,18 +104,49 @@ UIColor *ZCBubbleRecalledColor(void) {
     return ZCColorFromHex(ZCIsDarkModeEnabled() ? 0x3A3A3C : 0xE2E5EA);
 }
 
-static UIImage *ZCStretchableGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height) {
+unsigned int ZCShadedHex(unsigned int hex, NSInteger delta) {
+    NSInteger r = ((hex >> 16) & 0xFF) + delta;
+    NSInteger g = ((hex >> 8) & 0xFF) + delta;
+    NSInteger b = (hex & 0xFF) + delta;
+    r = MAX(0, MIN(255, r));
+    g = MAX(0, MIN(255, g));
+    b = MAX(0, MIN(255, b));
+    return (unsigned int)((r << 16) | (g << 8) | b);
+}
+
+// iOS 6 风格拟物渐变条：基础纵向渐变 + 上半部高光（gloss）+ 顶部亮线 + 底部暗线。
+UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height) {
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, height), YES, 1.0);
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    NSArray *colors = @[(__bridge id)ZCColorFromHex(topHex).CGColor, (__bridge id)ZCColorFromHex(bottomHex).CGColor];
+
+    NSArray *baseColors = @[(__bridge id)ZCColorFromHex(topHex).CGColor,
+                            (__bridge id)ZCColorFromHex(bottomHex).CGColor];
     CGFloat locations[2] = {0.0, 1.0};
-    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
-    if (gradient) {
-        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(0, height), 0);
-        CGGradientRelease(gradient);
+    CGGradientRef base = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)baseColors, locations);
+    if (base) {
+        CGContextDrawLinearGradient(context, base, CGPointMake(0, 0), CGPointMake(0, height), 0);
+        CGGradientRelease(base);
+    }
+
+    // 上半部高光，模拟 iOS 6 导航栏的玻璃质感
+    CGFloat glossHeight = floor(height * 0.55);
+    UIColor *glossTop = [UIColor colorWithWhite:1.0 alpha:0.30];
+    UIColor *glossBottom = [UIColor colorWithWhite:1.0 alpha:0.04];
+    NSArray *glossColors = @[(__bridge id)glossTop.CGColor, (__bridge id)glossBottom.CGColor];
+    CGGradientRef gloss = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)glossColors, locations);
+    if (gloss) {
+        CGContextDrawLinearGradient(context, gloss, CGPointMake(0, 0), CGPointMake(0, glossHeight), 0);
+        CGGradientRelease(gloss);
     }
     CGColorSpaceRelease(colorSpace);
+
+    // 顶部 1px 亮线 + 底部 1px 暗线，增强边缘立体感
+    [[UIColor colorWithWhite:1.0 alpha:0.45] setFill];
+    CGContextFillRect(context, CGRectMake(0, 0, 1.0, 1.0));
+    [[UIColor colorWithWhite:0.0 alpha:0.28] setFill];
+    CGContextFillRect(context, CGRectMake(0, height - 1.0, 1.0, 1.0));
+
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     if (!image) {
@@ -141,8 +172,16 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
         }
         bar.tintColor = dark ? ZCPrimaryBlueColor() : [UIColor whiteColor];
     } else {
-        bar.tintColor = nil;
-        bar.tintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCPrimaryBlueColor();
+        // iOS 6：用带高光的渐变图做导航栏背景，恢复经典拟物玻璃质感
+        UIColor *base = dark ? ZCColorFromHex(0x2A2A2C) : ZCPrimaryBlueColor();
+        unsigned int baseHex = dark ? 0x2A2A2C : 0x2E7CF6;
+        if ([bar respondsToSelector:@selector(setBackgroundImage:forBarMetrics:)]) {
+            UIImage *background = ZCGlossyGradientImage(ZCShadedHex(baseHex, 42), ZCShadedHex(baseHex, -28), 44.0);
+            [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
+        } else {
+            bar.tintColor = nil;
+            bar.tintColor = base;
+        }
         [bar setNeedsLayout];
         [bar setNeedsDisplay];
     }
@@ -164,9 +203,9 @@ void ZCApplyTabBarAppearance(UITabBar *tabBar) {
         }
     } else {
         if ([tabBar respondsToSelector:@selector(setBackgroundImage:)]) {
-            tabBar.backgroundImage = ZCStretchableGradientImage(dark ? 0x262628 : 0x4B4B4E,
-                                                                 dark ? 0x0B0B0C : 0x1A1A1C,
-                                                                 49.0);
+            tabBar.backgroundImage = ZCGlossyGradientImage(dark ? 0x262628 : 0x4B4B4E,
+                                                       dark ? 0x0B0B0C : 0x1A1A1C,
+                                                       49.0);
         }
         if ([tabBar respondsToSelector:@selector(setSelectedImageTintColor:)]) {
             tabBar.selectedImageTintColor = ZCPrimaryBlueColor();
@@ -233,6 +272,7 @@ UIColor *ZCAvatarColorForName(NSString *name) {
 
 @interface ZCHUD ()
 @property (nonatomic, strong) UIView *overlay;
+@property (nonatomic, assign) NSUInteger generation;
 @end
 
 @implementation ZCHUD
@@ -281,6 +321,65 @@ UIColor *ZCAvatarColorForName(NSString *name) {
         [overlay addSubview:box];
         [window addSubview:overlay];
         hud.overlay = overlay;
+    });
+}
+
++ (void)showToastWithText:(NSString *)text {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ZCHUD *hud = [self shared];
+        UIWindow *window = [UIApplication sharedApplication].keyWindow;
+        if (!window) {
+            return;
+        }
+        [hud hideInternal];
+
+        UIView *overlay = [[UIView alloc] initWithFrame:window.bounds];
+        overlay.backgroundColor = [UIColor clearColor];
+        overlay.userInteractionEnabled = NO; // 轻提示不阻挡操作
+        overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 132, 44)];
+        box.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.78];
+        box.layer.cornerRadius = 8.0;
+        box.center = CGPointMake(overlay.bounds.size.width / 2.0, overlay.bounds.size.height / 2.0);
+        box.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                               UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+
+        UILabel *label = [[UILabel alloc] initWithFrame:box.bounds];
+        label.backgroundColor = [UIColor clearColor];
+        label.textColor = [UIColor whiteColor];
+        label.font = [UIFont systemFontOfSize:14.0];
+        label.textAlignment = NSTextAlignmentCenter;
+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        label.text = text ?: @"";
+        [box addSubview:label];
+
+        [overlay addSubview:box];
+        overlay.alpha = 0.0;
+        [window addSubview:overlay];
+        hud.overlay = overlay;
+        hud.generation += 1;
+        NSUInteger generation = hud.generation;
+
+        [UIView animateWithDuration:0.15 animations:^{
+            overlay.alpha = 1.0;
+        }];
+
+        // 1.4 秒后自动消失；期间若有新的 HUD 覆盖，则由代次判断避免误隐藏
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            ZCHUD *current = [self shared];
+            if (current.generation == generation && current.overlay == overlay) {
+                [UIView animateWithDuration:0.2 animations:^{
+                    overlay.alpha = 0.0;
+                } completion:^(BOOL finished) {
+                    if (current.overlay == overlay) {
+                        [current hideInternal];
+                    } else {
+                        [overlay removeFromSuperview];
+                    }
+                }];
+            }
+        });
     });
 }
 

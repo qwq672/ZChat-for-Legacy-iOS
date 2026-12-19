@@ -23,6 +23,10 @@ UIColor *ZCBubbleIncomingColor(void);
 UIColor *ZCBubbleBorderColor(void);
 UIColor *ZCBubbleRecalledColor(void);
 
+// iOS 6 拟物风格：带高光、顶部亮线、底部暗线的纵向渐变图（可用于导航栏、标签栏、按钮背景）
+unsigned int ZCShadedHex(unsigned int hex, NSInteger delta);
+UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height);
+
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar);
 void ZCApplyTabBarAppearance(UITabBar *tabBar);
 void ZCApplyCardAppearance(UIView *view);
@@ -35,5 +39,7 @@ UIColor *ZCAvatarColorForName(NSString *name);
 
 @interface ZCHUD : NSObject
 + (void)showWithText:(NSString *)text;
+// 轻提示：不带转圈，短暂停留后自动消失，用于“已发布”这类结果反馈。
++ (void)showToastWithText:(NSString *)text;
 + (void)hide;
 @end

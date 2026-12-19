@@ -119,7 +119,8 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
     UIView *avatarContainer = [[UIView alloc] initWithFrame:layout.avatarFrame];
     avatarContainer.backgroundColor = ZCAvatarColorForName(post.name);
-    avatarContainer.layer.cornerRadius = kJuboAvatarSide / 2.0;
+    // iOS 6 用圆角矩形头像（接近经典图标造型），扁平系统保持圆形
+    avatarContainer.layer.cornerRadius = ZCIsFlatStyle() ? kJuboAvatarSide / 2.0 : 8.0;
     avatarContainer.layer.masksToBounds = YES;
     [self.contentView addSubview:avatarContainer];
 
@@ -266,8 +267,10 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @property (nonatomic, strong) UIView *composePanel;
 @property (nonatomic, strong) UITextView *composeTextView;
 @property (nonatomic, strong) UILabel *placeholderLabel;
+@property (nonatomic, strong) UIBarButtonItem *publishButton;
 @property (nonatomic, assign) CGFloat keyboardHeight;
 @property (nonatomic, assign) BOOL composing;
+@property (nonatomic, assign) BOOL publishing;
 @end
 
 @implementation ZCJuboViewController
@@ -362,6 +365,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.composePanel.backgroundColor = ZCSurfaceColor();
     self.composeTextView.backgroundColor = ZCSurfaceColor();
     self.composeTextView.textColor = ZCTextColor();
+    self.composeTextView.layer.borderColor = ZCSeparatorColor().CGColor;
+    UIView *hairline = [self.composePanel viewWithTag:9101];
+    hairline.backgroundColor = ZCSeparatorColor();
     self.placeholderLabel.textColor = ZCMutedTextColor();
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     ZCApplyTabBarAppearance(self.tabBarController.tabBar);
@@ -496,14 +502,29 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
                                                                 style:UIBarButtonItemStyleDone
                                                                target:self
                                                                action:@selector(publishTapped)];
+    self.publishButton = publish;
     [bar setItems:@[cancel, spacer, title, spacer, publish] animated:NO];
     [self.composePanel addSubview:bar];
+
+    // 面板顶部分隔线，iOS 6 下增强拟物层次
+    UIView *hairline = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 1.0)];
+    hairline.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    hairline.backgroundColor = ZCSeparatorColor();
+    hairline.tag = 9101;
+    [self.composePanel addSubview:hairline];
 
     self.composeTextView = [[UITextView alloc] initWithFrame:CGRectMake(10.0, 48.0, self.view.bounds.size.width - 20.0, kJuboComposePanelHeight - 58.0)];
     self.composeTextView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.composeTextView.backgroundColor = ZCSurfaceColor();
     self.composeTextView.textColor = ZCTextColor();
     self.composeTextView.font = [UIFont systemFontOfSize:15.0];
+    if (!ZCIsFlatStyle()) {
+        // iOS 6：输入框加描边和圆角，贴近经典拟物输入框样式
+        self.composeTextView.layer.cornerRadius = 6.0;
+        self.composeTextView.layer.borderWidth = 1.0;
+        self.composeTextView.layer.borderColor = ZCSeparatorColor().CGColor;
+        self.composeTextView.clipsToBounds = YES;
+    }
     self.composeTextView.delegate = self;
     [self.composePanel addSubview:self.composeTextView];
 
@@ -518,6 +539,8 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 - (void)composeTapped {
     self.composeTextView.text = @"";
     self.placeholderLabel.hidden = NO;
+    self.publishing = NO;
+    self.publishButton.enabled = YES;
     self.composing = YES;
     self.composeOverlay.hidden = NO;
     [self layoutComposePanelAnimated:YES];
@@ -525,24 +548,48 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 }
 
 - (void)closeCompose {
+    if (self.publishing) return; // 发布中不允许关闭，避免状态错乱
     [self.composeTextView resignFirstResponder];
     self.composing = NO;
     self.keyboardHeight = 0;
     [UIView animateWithDuration:0.2 animations:^{
         self.composePanel.frame = CGRectMake(0, self.view.bounds.size.height, self.view.bounds.size.width, kJuboComposePanelHeight);
     } completion:^(BOOL finished) {
-        self.composeOverlay.hidden = YES;
+        if (!self.composing) {
+            self.composeOverlay.hidden = YES;
+        }
+    }];
+}
+
+- (void)forceCloseCompose {
+    self.publishing = NO;
+    self.publishButton.enabled = YES;
+    [self.composeTextView resignFirstResponder];
+    self.composing = NO;
+    self.keyboardHeight = 0;
+    [UIView animateWithDuration:0.2 animations:^{
+        self.composePanel.frame = CGRectMake(0, self.view.bounds.size.height, self.view.bounds.size.width, kJuboComposePanelHeight);
+    } completion:^(BOOL finished) {
+        if (!self.composing) {
+            self.composeOverlay.hidden = YES;
+        }
     }];
 }
 
 - (void)publishTapped {
+    if (self.publishing) return; // 防止连点造成重复发布
     NSString *text = [self.composeTextView.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (text.length == 0) {
-        [ZCHUD showWithText:@"写点什么再发布"];
+        [ZCHUD showToastWithText:@"写点什么再发布"];
         return;
     }
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
-    if (!service) return;
+    if (!service) {
+        ZCShowAlert(@"无法发布", @"当前未连接，请稍后重试");
+        return;
+    }
+    self.publishing = YES;
+    self.publishButton.enabled = NO;
     [self.composeTextView resignFirstResponder];
     [ZCHUD showWithText:@"发布中…"];
     __weak ZCJuboViewController *weakSelf = self;
@@ -550,12 +597,14 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         ZCJuboViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) {
+            strongSelf.publishing = NO;
+            strongSelf.publishButton.enabled = YES;
             [ZCHUD hide];
             ZCShowAlert(@"发布失败", error.localizedDescription ?: @"请稍后重试");
             return;
         }
-        [strongSelf closeCompose];
-        [ZCHUD showWithText:@"已发布"];
+        [strongSelf forceCloseCompose];
+        [ZCHUD showToastWithText:@"已发布"];
         [strongSelf reloadJubo];
     }];
 }
@@ -601,9 +650,11 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 #pragma mark - UIGestureRecognizerDelegate
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer.view == self.composeOverlay &&
-        [touch.view isDescendantOfView:self.composePanel]) {
-        return NO;
+    if (gestureRecognizer.view == self.composeOverlay) {
+        if (self.publishing) return NO; // 发布中禁止点空白处关闭
+        if ([touch.view isDescendantOfView:self.composePanel]) {
+            return NO;
+        }
     }
     return YES;
 }
@@ -650,7 +701,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         [strongSelf.posts removeObjectsInArray:toRemove];
         strongSelf.emptyLabel.hidden = strongSelf.posts.count > 0;
         [strongSelf.tableView reloadData];
-        [ZCHUD showWithText:@"已删除"];
+        [ZCHUD showToastWithText:@"已删除"];
     }];
 }
 

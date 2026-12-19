@@ -134,7 +134,16 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.inputBar addSubview:self.imageButton];
 
     self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+    if (ZCIsFlatStyle()) {
+        self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+    } else {
+        // iOS 6：发送按钮用带高光的渐变背景，拟物玻璃质感
+        UIImage *glossy = ZCGlossyGradientImage(ZCShadedHex(0x2E7CF6, 36), ZCShadedHex(0x2E7CF6, -24), 32.0);
+        [self.sendButton setBackgroundImage:glossy forState:UIControlStateNormal];
+        self.sendButton.layer.borderWidth = 0.5;
+        self.sendButton.layer.borderColor = [ZCColorFromHex(ZCShadedHex(0x2E7CF6, -48)) CGColor];
+        self.sendButton.layer.masksToBounds = YES;
+    }
     self.sendButton.layer.cornerRadius = 6.0;
     self.sendButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
     [self.sendButton setTitle:@"发送" forState:UIControlStateNormal];
