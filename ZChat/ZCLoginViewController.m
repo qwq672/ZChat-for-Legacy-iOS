@@ -3,6 +3,7 @@
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
 #import "ZCSession.h"
+#import "ZCBootTrace.h"
 
 @interface ZCLoginViewController () <UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIScrollView *scrollView;
@@ -34,6 +35,7 @@
 }
 
 - (void)viewDidLoad {
+    ZCBootTrace(@"login_viewDidLoad_begin");
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
     self.view.backgroundColor = ZCColorFromHex(0xF4F6FA);
@@ -151,6 +153,7 @@
         self.usernameField.text = savedName;
     }
     [self applyModeUI];
+    ZCBootTrace(@"login_viewDidLoad_end");
 }
 
 - (void)dealloc {
@@ -158,6 +161,7 @@
 }
 
 - (void)viewWillAppear:(BOOL)animated {
+    ZCBootTrace(@"login_viewWillAppear");
     [super viewWillAppear:animated];
     [self.navigationController setNavigationBarHidden:YES animated:animated];
 }
@@ -165,6 +169,16 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self layoutContent];
+    static BOOL loggedLayout = NO;
+    if (!loggedLayout) {
+        loggedLayout = YES;
+        ZCBootTrace(@"login_viewDidLayoutSubviews_done");
+    }
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    ZCBootTrace(@"login_viewDidAppear");
 }
 
 - (void)layoutContent {

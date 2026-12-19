@@ -5,10 +5,12 @@
 #import "ZCChatClient.h"
 #import "ZCLoginViewController.h"
 #import "ZCContactsViewController.h"
+#import "ZCBootTrace.h"
 
 @implementation ZCAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    ZCBootTrace(@"app_didFinishLaunching_begin");
     [ZCSession sharedSession];
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.backgroundColor = [UIColor whiteColor];
@@ -24,7 +26,9 @@
                                                object:nil];
 
     ZCChatClient *client = [ZCChatClient sharedClient];
-    if ([client hasSavedSession]) {
+    BOOL hasSession = [client hasSavedSession];
+    ZCBootTrace(hasSession ? @"app_hasSavedSession_yes" : @"app_hasSavedSession_no");
+    if (hasSession) {
         UIViewController *splash = [[UIViewController alloc] init];
         splash.view.backgroundColor = [UIColor whiteColor];
         self.window.rootViewController = splash;
@@ -41,6 +45,7 @@
     } else {
         [self showLoginInterfaceAnimated:NO];
     }
+    ZCBootTrace(@"app_didFinishLaunching_end");
     return YES;
 }
 
@@ -59,6 +64,7 @@
     ZCLoginViewController *login = [[ZCLoginViewController alloc] init];
     UINavigationController *loginNav = [[UINavigationController alloc] initWithRootViewController:login];
     [loginNav setNavigationBarHidden:YES animated:NO];
+    ZCBootTrace(@"app_showLogin_setRoot");
     if (animated) {
         [UIView transitionWithView:self.window
                           duration:0.25
