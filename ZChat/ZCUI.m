@@ -104,6 +104,29 @@ UIColor *ZCBubbleRecalledColor(void) {
     return ZCColorFromHex(ZCIsDarkModeEnabled() ? 0x3A3A3C : 0xE2E5EA);
 }
 
+static UIImage *ZCStretchableGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height) {
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, height), YES, 1.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[(__bridge id)ZCColorFromHex(topHex).CGColor, (__bridge id)ZCColorFromHex(bottomHex).CGColor];
+    CGFloat locations[2] = {0.0, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
+    if (gradient) {
+        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(0, height), 0);
+        CGGradientRelease(gradient);
+    }
+    CGColorSpaceRelease(colorSpace);
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) {
+        return nil;
+    }
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:)]) {
+        return [image resizableImageWithCapInsets:UIEdgeInsetsZero];
+    }
+    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
+}
+
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     if (!bar) {
         return;
@@ -118,7 +141,10 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
         }
         bar.tintColor = dark ? ZCPrimaryBlueColor() : [UIColor whiteColor];
     } else {
-        bar.tintColor = dark ? ZCColorFromHex(0x2C2C2E) : ZCPrimaryBlueColor();
+        bar.tintColor = nil;
+        bar.tintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCPrimaryBlueColor();
+        [bar setNeedsLayout];
+        [bar setNeedsDisplay];
     }
 }
 
@@ -132,6 +158,18 @@ void ZCApplyTabBarAppearance(UITabBar *tabBar) {
     if (flat) {
         if ([tabBar respondsToSelector:@selector(setBarTintColor:)]) {
             tabBar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCSurfaceColor();
+        }
+        if ([tabBar respondsToSelector:@selector(setTranslucent:)]) {
+            tabBar.translucent = NO;
+        }
+    } else {
+        if ([tabBar respondsToSelector:@selector(setBackgroundImage:)]) {
+            tabBar.backgroundImage = ZCStretchableGradientImage(dark ? 0x262628 : 0x4B4B4E,
+                                                                 dark ? 0x0B0B0C : 0x1A1A1C,
+                                                                 49.0);
+        }
+        if ([tabBar respondsToSelector:@selector(setSelectedImageTintColor:)]) {
+            tabBar.selectedImageTintColor = ZCPrimaryBlueColor();
         }
     }
 }

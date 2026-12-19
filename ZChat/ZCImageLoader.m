@@ -49,7 +49,8 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     self = [super init];
     if (self) {
         _memoryCache = [[NSCache alloc] init];
-        _memoryCache.countLimit = 80;
+        _memoryCache.countLimit = 60;
+        _memoryCache.totalCostLimit = 12 * 1024 * 1024;
         _pendingRequests = [NSMutableDictionary dictionary];
         NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *cacheRoot = caches.count > 0 ? caches[0] : NSTemporaryDirectory();
@@ -371,6 +372,10 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         total += [[attributes objectForKey:NSFileSize] unsignedLongLongValue];
     }
     return total;
+}
+
+- (void)clearMemoryCache {
+    [self.memoryCache removeAllObjects];
 }
 
 - (void)clearCache {

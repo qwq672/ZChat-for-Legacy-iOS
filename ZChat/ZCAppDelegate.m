@@ -8,6 +8,7 @@
 #import "ZCAddressBookViewController.h"
 #import "ZCDiscoverViewController.h"
 #import "ZCSettingsViewController.h"
+#import "ZCImageLoader.h"
 #import "ZCBootTrace.h"
 
 @implementation ZCAppDelegate
@@ -57,6 +58,10 @@
     return YES;
 }
 
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+    [[ZCImageLoader sharedLoader] clearMemoryCache];
+}
+
 - (void)themeDidChange:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *root = self.window.rootViewController;
@@ -74,9 +79,13 @@
     });
 }
 
-- (UINavigationController *)navigationControllerWithRoot:(UIViewController *)root title:(NSString *)title tag:(NSInteger)tag {
+- (UINavigationController *)navigationControllerWithRoot:(UIViewController *)root title:(NSString *)title icon:(NSString *)iconName tag:(NSInteger)tag {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
-    nav.tabBarItem = [[UITabBarItem alloc] initWithTitle:title image:nil tag:tag];
+    UIImage *icon = [UIImage imageNamed:iconName];
+    if (ZCIsFlatStyle() && [icon respondsToSelector:@selector(imageWithRenderingMode:)]) {
+        icon = [icon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
+    nav.tabBarItem = [[UITabBarItem alloc] initWithTitle:title image:icon tag:tag];
     ZCApplyNavigationBarAppearance(nav.navigationBar);
     return nav;
 }
@@ -98,10 +107,10 @@
         return;
     }
     ZCBootTrace(@"app_showMain_begin");
-    UINavigationController *messagesNav = [self navigationControllerWithRoot:[[ZCContactsViewController alloc] init] title:@"消息" tag:0];
-    UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" tag:1];
-    UINavigationController *discoverNav = [self navigationControllerWithRoot:[[ZCDiscoverViewController alloc] init] title:@"发现" tag:2];
-    UINavigationController *meNav = [self navigationControllerWithRoot:[[ZCSettingsViewController alloc] init] title:@"我" tag:3];
+    UINavigationController *messagesNav = [self navigationControllerWithRoot:[[ZCContactsViewController alloc] init] title:@"消息" icon:@"tab_messages" tag:0];
+    UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" icon:@"tab_contacts" tag:1];
+    UINavigationController *discoverNav = [self navigationControllerWithRoot:[[ZCDiscoverViewController alloc] init] title:@"发现" icon:@"tab_discover" tag:2];
+    UINavigationController *meNav = [self navigationControllerWithRoot:[[ZCSettingsViewController alloc] init] title:@"我" icon:@"tab_me" tag:3];
 
     UITabBarController *tab = [[UITabBarController alloc] init];
     tab.viewControllers = @[messagesNav, contactsNav, discoverNav, meNav];

@@ -97,11 +97,13 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     NSArray *colors = @[(__bridge id)topColor.CGColor, (__bridge id)bottomColor.CGColor];
     CGFloat locations[2] = {0.0, 1.0};
     CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
-    CGContextDrawLinearGradient(context, gradient,
-                                CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds)),
-                                CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMaxY(self.bounds)),
-                                0);
-    CGGradientRelease(gradient);
+    if (gradient) {
+        CGContextDrawLinearGradient(context, gradient,
+                                    CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds)),
+                                    CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMaxY(self.bounds)),
+                                    0);
+        CGGradientRelease(gradient);
+    }
     CGColorSpaceRelease(colorSpace);
     CGContextRestoreGState(context);
 }

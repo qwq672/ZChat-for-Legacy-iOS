@@ -86,6 +86,7 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.rowHeight = 48.0;
@@ -253,7 +254,13 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return 8.0;
+    return 0.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    UIView *view = [[UIView alloc] initWithFrame:CGRectZero];
+    view.backgroundColor = [UIColor clearColor];
+    return view;
 }
 
 - (NSString *)headerTitleForSection:(NSInteger)section {
@@ -265,7 +272,9 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     CGFloat height = [self tableView:tableView heightForHeaderInSection:section];
     if (height <= 0) {
-        return nil;
+        UIView *empty = [[UIView alloc] initWithFrame:CGRectZero];
+        empty.backgroundColor = [UIColor clearColor];
+        return empty;
     }
     UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, height)];
     view.backgroundColor = [UIColor clearColor];

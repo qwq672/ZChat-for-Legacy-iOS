@@ -262,6 +262,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     self.tableView.separatorColor = ZCSeparatorColor();
     self.tableView.rowHeight = 58.0;
     self.tableView.dataSource = self;
@@ -354,6 +355,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     self.tableView.separatorColor = ZCSeparatorColor();
     self.tableView.rowHeight = 48.0;
     self.tableView.dataSource = self;
@@ -426,23 +428,35 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 28.0)];
+    CGFloat height = [self tableView:tableView heightForHeaderInSection:section];
+    UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, height)];
     view.backgroundColor = [UIColor clearColor];
+    NSString *title = [self sectionTitleForSection:section];
+    if (title.length == 0) {
+        return view;
+    }
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 6.0, view.bounds.size.width - 32.0, 16.0)];
     label.backgroundColor = [UIColor clearColor];
     label.textColor = ZCMutedTextColor();
     label.font = [UIFont systemFontOfSize:12.0];
-    label.text = [self sectionTitleForSection:section];
+    label.text = title;
     [view addSubview:label];
     return view;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    if (section == 4) return 12.0;
     return 28.0;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return 8.0;
+    return 0.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    UIView *view = [[UIView alloc] initWithFrame:CGRectZero];
+    view.backgroundColor = [UIColor clearColor];
+    return view;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

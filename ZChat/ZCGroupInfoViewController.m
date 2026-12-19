@@ -14,6 +14,7 @@ static const NSInteger kZCGroupAlertLeave = 303;
 static const NSInteger kZCGroupAlertDisband = 304;
 static const NSInteger kZCGroupAlertJoin = 305;
 static const NSInteger kZCGroupActionSheetAvatar = 310;
+static const NSInteger kZCGroupMemberCollapseLimit = 8;
 
 @interface ZCGroupInfoViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, copy) NSString *groupKey;
@@ -22,6 +23,7 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
 @property (nonatomic, strong) ZCContact *fallbackGroup;
 @property (nonatomic, strong) ZCContact *group;
 @property (nonatomic, strong) NSArray *members;
+@property (nonatomic, assign) BOOL membersExpanded;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *headerCard;
 @property (nonatomic, strong) UILabel *avatarLabel;
@@ -93,6 +95,7 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.rowHeight = 48.0;
@@ -287,7 +290,13 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return 8.0;
+    return 0.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    UIView *view = [[UIView alloc] initWithFrame:CGRectZero];
+    view.backgroundColor = [UIColor clearColor];
+    return view;
 }
 
 - (NSString *)headerTitleForSection:(NSInteger)section {
@@ -299,7 +308,11 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
 
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     CGFloat height = [self tableView:tableView heightForHeaderInSection:section];
-    if (height <= 0) return nil;
+    if (height <= 0) {
+        UIView *empty = [[UIView alloc] initWithFrame:CGRectZero];
+        empty.backgroundColor = [UIColor clearColor];
+        return empty;
+    }
     UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, height)];
     view.backgroundColor = [UIColor clearColor];
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 6.0, view.bounds.size.width - 32.0, 16.0)];
@@ -315,10 +328,24 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
     return 4;
 }
 
+- (NSInteger)displayedMemberCount {
+    if (self.membersExpanded || self.members.count <= kZCGroupMemberCollapseLimit) {
+        return (NSInteger)self.members.count;
+    }
+    return kZCGroupMemberCollapseLimit;
+}
+
+- (BOOL)hasMemberToggleRow {
+    return self.isMember && self.members.count > kZCGroupMemberCollapseLimit;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return [self groupRows].count;
     if (section == 1) return [self managementRows].count;
-    if (section == 2) return [self isMember] ? self.members.count : 0;
+    if (section == 2) {
+        if (![self isMember]) return 0;
+        return [self displayedMemberCount] + ([self hasMemberToggleRow] ? 1 : 0);
+    }
     return [self operationRows].count;
 }
 
@@ -352,16 +379,29 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
                      showChevron:YES
                      destructive:NO];
     } else if (indexPath.section == 2) {
-        ZCContact *member = self.members[(NSUInteger)indexPath.row];
-        NSString *name = member.displayName.length > 0 ? member.displayName : member.username;
-        [cell configureWithTitle:name
-                        subtitle:nil
-                      avatarPath:member.avatarPath
-                      avatarName:name
-                       rightText:[self roleTitleForMember:member]
-                      rightColor:nil
-                     showChevron:YES
-                     destructive:NO];
+        NSInteger displayed = [self displayedMemberCount];
+        if (indexPath.row >= displayed) {
+            NSString *title = self.membersExpanded ? @"收起成员列表" : [NSString stringWithFormat:@"展开全部成员（共 %ld 人）", (long)self.members.count];
+            [cell configureWithTitle:title
+                            subtitle:nil
+                          avatarPath:nil
+                          avatarName:nil
+                           rightText:nil
+                          rightColor:nil
+                         showChevron:NO
+                         destructive:NO];
+        } else {
+            ZCContact *member = self.members[(NSUInteger)indexPath.row];
+            NSString *name = member.displayName.length > 0 ? member.displayName : member.username;
+            [cell configureWithTitle:name
+                            subtitle:nil
+                          avatarPath:member.avatarPath
+                          avatarName:name
+                           rightText:[self roleTitleForMember:member]
+                          rightColor:nil
+                         showChevron:YES
+                         destructive:NO];
+        }
     } else {
         NSArray *rows = [self operationRows];
         NSString *title = rows[(NSUInteger)indexPath.row];
@@ -397,15 +437,21 @@ static const NSInteger kZCGroupActionSheetAvatar = 310;
             [self announcementTapped];
         }
     } else if (indexPath.section == 2) {
-        ZCContact *member = self.members[(NSUInteger)indexPath.row];
-        ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:member.userID
-                                                                                        name:member.username
-                                                                                      avatar:member.avatarPath
-                                                                                    isFriend:member.isFriend];
-        info.groupID = self.groupID;
-        info.memberRole = member.role;
-        info.currentUserGroupRole = self.group.role;
-        [self.navigationController pushViewController:info animated:YES];
+        NSInteger displayed = [self displayedMemberCount];
+        if (indexPath.row >= displayed) {
+            self.membersExpanded = !self.membersExpanded;
+            [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:2] withRowAnimation:UITableViewRowAnimationFade];
+        } else {
+            ZCContact *member = self.members[(NSUInteger)indexPath.row];
+            ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:member.userID
+                                                                                            name:member.username
+                                                                                          avatar:member.avatarPath
+                                                                                        isFriend:member.isFriend];
+            info.groupID = self.groupID;
+            info.memberRole = member.role;
+            info.currentUserGroupRole = self.group.role;
+            [self.navigationController pushViewController:info animated:YES];
+        }
     } else {
         NSString *title = [self operationRows][(NSUInteger)indexPath.row];
         if ([title isEqualToString:@"解散群聊"]) {

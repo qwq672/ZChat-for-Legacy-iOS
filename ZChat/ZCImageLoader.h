@@ -22,5 +22,6 @@
 
 - (unsigned long long)cacheSizeOnDisk;
 - (void)clearCache;
+- (void)clearMemoryCache;
 
 @end
