@@ -1,0 +1,382 @@
+#import "ZCImageLoader.h"
+#import "ZCUtil.h"
+#import "ZCHTTPClient.h"
+#import <ImageIO/ImageIO.h>
+
+static NSString * const kZCImageBaseURL = @"https://zchat.appdoge.cn/";
+
+static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
+    if (data.length == 0) {
+        return nil;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (source != NULL) {
+        CGFloat pixelSize = maxPixelSize > 0 ? maxPixelSize : 512.0;
+        NSDictionary *options = @{
+            (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+            (id)kCGImageSourceThumbnailMaxPixelSize: @(pixelSize),
+            (id)kCGImageSourceCreateThumbnailWithTransform: @YES
+        };
+        CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        CFRelease(source);
+        if (thumbnail != NULL) {
+            UIImage *image = [UIImage imageWithCGImage:thumbnail];
+            CGImageRelease(thumbnail);
+            return image;
+        }
+    }
+    return [UIImage imageWithData:data];
+}
+
+@interface ZCImageLoader ()
+@property (nonatomic, strong) NSCache *memoryCache;
+@property (nonatomic, strong) NSMutableDictionary *pendingRequests;
+@property (nonatomic, copy) NSString *cacheDirectory;
+@property (nonatomic, strong) dispatch_queue_t workQueue;
+@end
+
+@implementation ZCImageLoader
+
++ (instancetype)sharedLoader {
+    static ZCImageLoader *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[ZCImageLoader alloc] init];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _memoryCache = [[NSCache alloc] init];
+        _memoryCache.countLimit = 80;
+        _pendingRequests = [NSMutableDictionary dictionary];
+        _workQueue = dispatch_queue_create("com.zchat.image-loader", DISPATCH_QUEUE_CONCURRENT);
+        NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+        NSString *cacheRoot = caches.count > 0 ? caches[0] : NSTemporaryDirectory();
+        _cacheDirectory = [[cacheRoot stringByAppendingPathComponent:@"ZChatImages"] copy];
+        [[NSFileManager defaultManager] createDirectoryAtPath:_cacheDirectory
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:NULL];
+    }
+    return self;
+}
+
+- (NSString *)cacheKeyForContent:(NSString *)content maxPixelSize:(CGFloat)maxPixelSize {
+    return [NSString stringWithFormat:@"%@@%.0f", content ?: @"", maxPixelSize];
+}
+
+- (NSString *)diskPathForKey:(NSString *)key {
+    return [self.cacheDirectory stringByAppendingPathComponent:[ZCStableHashHex(key) stringByAppendingString:@".img"]];
+}
+
++ (BOOL)isHTTPURLString:(NSString *)string {
+    return [string hasPrefix:@"http://"] || [string hasPrefix:@"https://"];
+}
+
++ (BOOL)isDataURLString:(NSString *)string {
+    return [string hasPrefix:@"data:image/"];
+}
+
+- (BOOL)isLocalFilePath:(NSString *)content {
+    if (content.length == 0) {
+        return NO;
+    }
+    if ([ZCImageLoader isDataURLString:content] || [ZCImageLoader isHTTPURLString:content]) {
+        return NO;
+    }
+    if ([content hasPrefix:@"storage/"]) {
+        return NO;
+    }
+    if ([content hasPrefix:@"/"] && ![content hasPrefix:@"/storage/"]) {
+        return [[NSFileManager defaultManager] fileExistsAtPath:content] || [content rangeOfString:@"/Documents/"].location != NSNotFound;
+    }
+    if ([content rangeOfString:@"/"].location != NSNotFound) {
+        return [[NSFileManager defaultManager] fileExistsAtPath:content];
+    }
+    return NO;
+}
+
+- (UIImage *)cachedImageForContent:(NSString *)content maxPixelSize:(CGFloat)maxPixelSize {
+    if (content.length == 0) {
+        return nil;
+    }
+    NSString *key = [self cacheKeyForContent:content maxPixelSize:maxPixelSize];
+    UIImage *memoryImage = [self.memoryCache objectForKey:key];
+    if (memoryImage) {
+        return memoryImage;
+    }
+    if ([ZCImageLoader isDataURLString:content] || [self isLocalFilePath:content]) {
+        return nil;
+    }
+    NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
+    if (diskData.length > 0) {
+        UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
+        if (image) {
+            [self.memoryCache setObject:image forKey:key];
+        }
+        return image;
+    }
+    return nil;
+}
+
+- (void)finishKey:(NSString *)key image:(UIImage *)image {
+    NSArray *blocks = nil;
+    @synchronized (self) {
+        blocks = [self.pendingRequests[key] copy];
+        [self.pendingRequests removeObjectForKey:key];
+    }
+    if (image) {
+        [self.memoryCache setObject:image forKey:key];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (void (^block)(UIImage *) in blocks) {
+            block(image);
+        }
+    });
+}
+
+- (void)loadImageForContent:(NSString *)content
+               maxPixelSize:(CGFloat)maxPixelSize
+                 completion:(void (^)(UIImage *image))completion {
+    if (!completion) {
+        return;
+    }
+    NSString *trimmed = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(nil);
+        });
+        return;
+    }
+    UIImage *cached = [self.memoryCache objectForKey:[self cacheKeyForContent:trimmed maxPixelSize:maxPixelSize]];
+    if (cached) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(cached);
+        });
+        return;
+    }
+    NSString *key = [self cacheKeyForContent:trimmed maxPixelSize:maxPixelSize];
+    @synchronized (self) {
+        NSMutableArray *existing = self.pendingRequests[key];
+        if (existing) {
+            [existing addObject:[completion copy]];
+            return;
+        }
+        self.pendingRequests[key] = [NSMutableArray arrayWithObject:[completion copy]];
+    }
+
+    if ([ZCImageLoader isDataURLString:trimmed]) {
+        dispatch_async(self.workQueue, ^{
+            UIImage *image = nil;
+            NSRange comma = [trimmed rangeOfString:@"base64,"];
+            if (comma.location != NSNotFound) {
+                NSString *base64 = [trimmed substringFromIndex:NSMaxRange(comma)];
+                NSData *data = ZCBase64Decode(base64);
+                image = ZCDecodeThumbnail(data, maxPixelSize);
+            }
+            [self finishKey:key image:image];
+        });
+        return;
+    }
+    if ([self isLocalFilePath:trimmed]) {
+        dispatch_async(self.workQueue, ^{
+            NSData *data = [NSData dataWithContentsOfFile:trimmed];
+            UIImage *image = ZCDecodeThumbnail(data, maxPixelSize);
+            [self finishKey:key image:image];
+        });
+        return;
+    }
+
+    // Remote image: serve from disk cache when available.
+    NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
+    if (diskData.length > 0) {
+        dispatch_async(self.workQueue, ^{
+            UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
+            if (image) {
+                [self finishKey:key image:image];
+            } else {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
+                });
+            }
+        });
+        return;
+    }
+    [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
+}
+
+- (NSDictionary *)headersForImageURL:(NSURL *)url {
+    NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+    headers[@"Accept"] = @"image/*,*/*;q=0.8";
+    headers[@"Referer"] = kZCImageBaseURL;
+    NSArray *cookies = [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookiesForURL:url];
+    if (cookies.count > 0) {
+        NSMutableArray *pairs = [NSMutableArray arrayWithCapacity:cookies.count];
+        for (NSHTTPCookie *cookie in cookies) {
+            [pairs addObject:[NSString stringWithFormat:@"%@=%@", cookie.name ?: @"", cookie.value ?: @""]];
+        }
+        headers[@"Cookie"] = [pairs componentsJoinedByString:@"; "];
+    }
+    return headers;
+}
+
+- (void)loadRemoteContent:(NSString *)content key:(NSString *)key maxPixelSize:(CGFloat)maxPixelSize {
+    NSString *fullString = [ZCImageLoader absoluteImageURLStringForContent:content];
+    NSString *thumbString = [ZCImageLoader thumbnailURLStringForContent:content];
+    BOOL hasSeparateThumb = thumbString.length > 0 && ![thumbString isEqualToString:fullString];
+    NSString *firstString = hasSeparateThumb ? thumbString : fullString;
+    NSURL *firstURL = firstString ? [NSURL URLWithString:firstString] : nil;
+    if (!firstURL) {
+        [self finishKey:key image:nil];
+        return;
+    }
+    [[ZCHTTPClient sharedClient] GET:firstString
+                             headers:[self headersForImageURL:firstURL]
+                          completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        BOOL ok = !error && response.statusCode >= 200 && response.statusCode < 300 && data.length > 0;
+        if (ok) {
+            [self cacheAndDecodeData:data key:key maxPixelSize:maxPixelSize];
+            return;
+        }
+        if (hasSeparateThumb) {
+            NSURL *fullURL = fullString ? [NSURL URLWithString:fullString] : nil;
+            if (!fullURL) {
+                [self finishKey:key image:nil];
+                return;
+            }
+            [[ZCHTTPClient sharedClient] GET:fullString
+                                     headers:[self headersForImageURL:fullURL]
+                                  completion:^(NSData *fullData, NSHTTPURLResponse *fullResponse, NSError *fullError) {
+                BOOL fullOK = !fullError && fullResponse.statusCode >= 200 && fullResponse.statusCode < 300 && fullData.length > 0;
+                if (fullOK) {
+                    [self cacheAndDecodeData:fullData key:key maxPixelSize:maxPixelSize];
+                } else {
+                    [self finishKey:key image:nil];
+                }
+            }];
+            return;
+        }
+        [self finishKey:key image:nil];
+    }];
+}
+
+- (void)cacheAndDecodeData:(NSData *)data key:(NSString *)key maxPixelSize:(CGFloat)maxPixelSize {
+    NSData *copied = [data copy];
+    dispatch_async(self.workQueue, ^{
+        UIImage *image = ZCDecodeThumbnail(copied, maxPixelSize);
+        if (image) {
+            [copied writeToFile:[self diskPathForKey:key] atomically:YES];
+        }
+        [self finishKey:key image:image];
+    });
+}
+
++ (NSString *)absoluteImageURLStringForContent:(NSString *)content {
+    NSString *string = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (string.length == 0) {
+        return nil;
+    }
+    if ([string hasPrefix:@"//"]) {
+        return [@"https:" stringByAppendingString:string];
+    }
+    if ([self isHTTPURLString:string] || [self isDataURLString:string]) {
+        return string;
+    }
+    if ([[NSFileManager defaultManager] fileExistsAtPath:string]) {
+        return nil;
+    }
+    if ([string hasPrefix:@"/storage/"]) {
+        return [@"https://zchat.appdoge.cn" stringByAppendingString:string];
+    }
+    if ([string hasPrefix:@"/"]) {
+        return nil;
+    }
+    if ([string hasPrefix:@"storage/"]) {
+        return [kZCImageBaseURL stringByAppendingString:string];
+    }
+    return [kZCImageBaseURL stringByAppendingString:string];
+}
+
++ (NSString *)thumbnailURLStringForContent:(NSString *)content {
+    NSString *absolute = [self absoluteImageURLStringForContent:content];
+    if (absolute.length == 0) {
+        return nil;
+    }
+    NSString *lower = [absolute lowercaseString];
+    if ([lower rangeOfString:@"storage/"].location == NSNotFound) {
+        return absolute;
+    }
+    if ([lower rangeOfString:@"_thumb."].location != NSNotFound) {
+        return absolute;
+    }
+    if ([lower rangeOfString:@"?"].location != NSNotFound) {
+        return absolute;
+    }
+    NSRange dot = [absolute rangeOfString:@"." options:NSBackwardsSearch];
+    if (dot.location == NSNotFound) {
+        return absolute;
+    }
+    NSString *extension = [[absolute substringFromIndex:dot.location] lowercaseString];
+    if (![extension isEqualToString:@".jpg"] && ![extension isEqualToString:@".jpeg"] && ![extension isEqualToString:@".png"]) {
+        return absolute;
+    }
+    return [NSString stringWithFormat:@"%@_thumb%@", [absolute substringToIndex:dot.location], [absolute substringFromIndex:dot.location]];
+}
+
++ (UIImage *)scaledImage:(UIImage *)image maxPixelSize:(CGFloat)maxPixelSize {
+    if (!image || maxPixelSize <= 0) {
+        return image;
+    }
+    CGFloat width = image.size.width;
+    CGFloat height = image.size.height;
+    if (width <= 0 || height <= 0) {
+        return image;
+    }
+    CGFloat maxSide = MAX(width, height);
+    if (maxSide <= maxPixelSize) {
+        return image;
+    }
+    CGFloat ratio = maxPixelSize / maxSide;
+    CGSize newSize = CGSizeMake(MAX(1.0, floor(width * ratio)), MAX(1.0, floor(height * ratio)));
+    UIGraphicsBeginImageContextWithOptions(newSize, NO, 1.0);
+    [image drawInRect:CGRectMake(0, 0, newSize.width, newSize.height)];
+    UIImage *scaled = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return scaled ?: image;
+}
+
++ (NSData *)jpegDataForImage:(UIImage *)image maxPixelSize:(CGFloat)maxPixelSize quality:(CGFloat)quality {
+    if (!image) {
+        return nil;
+    }
+    UIImage *scaled = [self scaledImage:image maxPixelSize:maxPixelSize];
+    NSData *data = UIImageJPEGRepresentation(scaled, quality);
+    if (!data && scaled != image) {
+        data = UIImageJPEGRepresentation(image, quality);
+    }
+    return data;
+}
+
++ (NSString *)saveUploadImageData:(NSData *)data {
+    if (data.length == 0) {
+        return nil;
+    }
+    NSArray *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *docDir = documents.count > 0 ? documents[0] : NSTemporaryDirectory();
+    NSString *dir = [[docDir stringByAppendingPathComponent:@"ZChat"] stringByAppendingPathComponent:@"UploadImages"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:NULL];
+    NSString *name = [NSString stringWithFormat:@"img-%.0f-%u.jpg", [[NSDate date] timeIntervalSince1970] * 1000.0, (unsigned int)arc4random()];
+    NSString *path = [dir stringByAppendingPathComponent:name];
+    if ([data writeToFile:path atomically:YES]) {
+        return path;
+    }
+    return nil;
+}
+
+@end

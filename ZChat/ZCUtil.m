@@ -10,7 +10,12 @@ NSString *ZCBase64Encode(NSData *data) {
     if (len == 0) {
         return @"";
     }
-    NSMutableString *out = [NSMutableString stringWithCapacity:((len + 2) / 3) * 4];
+    NSUInteger outputLen = ((len + 2) / 3) * 4;
+    char *output = (char *)malloc(outputLen + 1);
+    if (!output) {
+        return @"";
+    }
+    NSUInteger outIndex = 0;
     for (NSUInteger i = 0; i < len; i += 3) {
         NSUInteger remaining = len - i;
         unsigned int value = ((unsigned int)bytes[i]) << 16;
@@ -20,20 +25,63 @@ NSString *ZCBase64Encode(NSData *data) {
         if (remaining > 2) {
             value |= (unsigned int)bytes[i + 2];
         }
-        [out appendFormat:@"%c", table[(value >> 18) & 0x3F]];
-        [out appendFormat:@"%c", table[(value >> 12) & 0x3F]];
-        if (remaining > 1) {
-            [out appendFormat:@"%c", table[(value >> 6) & 0x3F]];
-        } else {
-            [out appendString:@"="];
+        output[outIndex++] = table[(value >> 18) & 0x3F];
+        output[outIndex++] = table[(value >> 12) & 0x3F];
+        output[outIndex++] = remaining > 1 ? table[(value >> 6) & 0x3F] : '=';
+        output[outIndex++] = remaining > 2 ? table[value & 0x3F] : '=';
+    }
+    output[outIndex] = '\0';
+    NSString *result = [[NSString alloc] initWithBytes:output length:outIndex encoding:NSASCIIStringEncoding];
+    free(output);
+    return result ?: @"";
+}
+
+NSData *ZCBase64Decode(NSString *string) {
+    if (string.length == 0) {
+        return nil;
+    }
+    NSData *ascii = [string dataUsingEncoding:NSASCIIStringEncoding];
+    if (ascii.length == 0) {
+        return nil;
+    }
+    static int8_t table[256];
+    static BOOL tableReady = NO;
+    if (!tableReady) {
+        for (int i = 0; i < 256; i++) {
+            table[i] = -1;
         }
-        if (remaining > 2) {
-            [out appendFormat:@"%c", table[value & 0x3F]];
-        } else {
-            [out appendString:@"="];
+        const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (int i = 0; i < 64; i++) {
+            table[(unsigned char)alphabet[i]] = (int8_t)i;
+        }
+        tableReady = YES;
+    }
+    const unsigned char *bytes = (const unsigned char *)ascii.bytes;
+    NSUInteger len = ascii.length;
+    NSMutableData *output = [NSMutableData dataWithCapacity:(len * 3) / 4];
+    unsigned int accumulator = 0;
+    NSInteger bits = 0;
+    for (NSUInteger i = 0; i < len; i++) {
+        unsigned char c = bytes[i];
+        if (c == '=') {
+            break;
+        }
+        int8_t value = table[c];
+        if (value < 0) {
+            if (c == '\r' || c == '\n' || c == ' ' || c == '\t') {
+                continue;
+            }
+            return nil;
+        }
+        accumulator = (accumulator << 6) | (unsigned int)value;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            unsigned char byte = (unsigned char)((accumulator >> bits) & 0xFF);
+            [output appendBytes:&byte length:1];
         }
     }
-    return out;
+    return output;
 }
 
 NSData *ZCSHA1(NSData *data) {
@@ -63,17 +111,30 @@ NSString *ZCPercentEncode(NSString *string) {
     }
     NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
     const unsigned char *bytes = (const unsigned char *)data.bytes;
-    NSMutableString *out = [NSMutableString stringWithCapacity:data.length * 3];
-    for (NSUInteger i = 0; i < data.length; i++) {
+    NSUInteger len = data.length;
+    if (len == 0) {
+        return @"";
+    }
+    static const char hex[] = "0123456789ABCDEF";
+    char *buffer = (char *)malloc(len * 3 + 1);
+    if (!buffer) {
+        return @"";
+    }
+    NSUInteger outIndex = 0;
+    for (NSUInteger i = 0; i < len; i++) {
         unsigned char c = bytes[i];
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
             c == '-' || c == '_' || c == '.' || c == '~') {
-            [out appendFormat:@"%c", c];
+            buffer[outIndex++] = (char)c;
         } else {
-            [out appendFormat:@"%%%02X", c];
+            buffer[outIndex++] = '%';
+            buffer[outIndex++] = hex[(c >> 4) & 0x0F];
+            buffer[outIndex++] = hex[c & 0x0F];
         }
     }
-    return out;
+    NSString *out = [[NSString alloc] initWithBytes:buffer length:outIndex encoding:NSASCIIStringEncoding];
+    free(buffer);
+    return out ?: @"";
 }
 
 NSString *ZCFormEncodeParameters(NSDictionary *parameters) {
@@ -255,4 +316,25 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
         singleLine = [[singleLine substringToIndex:40] stringByAppendingString:@"…"];
     }
     return singleLine;
+}
+
+NSString *ZCGroupChatKey(NSString *groupID) {
+    if (groupID.length == 0) {
+        return @"";
+    }
+    return [NSString stringWithFormat:@"group_%@", groupID];
+}
+
+BOOL ZCIsGroupChatKey(NSString *key) {
+    return [key isKindOfClass:[NSString class]] && [key hasPrefix:@"group_"];
+}
+
+NSString *ZCChatIDFromKey(NSString *key) {
+    if (![key isKindOfClass:[NSString class]]) {
+        return @"";
+    }
+    if ([key hasPrefix:@"group_"]) {
+        return [key substringFromIndex:6];
+    }
+    return key;
 }

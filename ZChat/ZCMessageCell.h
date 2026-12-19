@@ -3,7 +3,10 @@
 
 @interface ZCMessageCell : UITableViewCell
 
-+ (CGFloat)cellHeightForMessage:(ZCMessage *)message width:(CGFloat)width;
-- (void)configureWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing;
++ (CGFloat)cellHeightForMessage:(ZCMessage *)message
+                          width:(CGFloat)width
+                       outgoing:(BOOL)outgoing
+                        isGroup:(BOOL)isGroup;
+- (void)configureWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing isGroup:(BOOL)isGroup;
 
 @end

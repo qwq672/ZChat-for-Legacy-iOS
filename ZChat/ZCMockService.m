@@ -51,6 +51,7 @@
 - (ZCContact *)makeContactWithID:(NSString *)userID name:(NSString *)name online:(BOOL)online {
     ZCContact *contact = [[ZCContact alloc] init];
     contact.userID = userID;
+    contact.chatType = @"private";
     contact.username = name;
     contact.displayName = name;
     contact.online = online;
@@ -66,11 +67,42 @@
     [self makeContactWithID:@"1001" name:@"小助手" online:YES];
     [self makeContactWithID:@"1002" name:@"测试好友" online:YES];
     [self makeContactWithID:@"1003" name:@"阿明" online:NO];
+    ZCContact *group = [self makeContactWithID:@"group_2001" name:@"旧设备交流群" online:NO];
+    group.chatType = @"group";
+}
+
+- (void)seedDemoImageIfNeeded {
+    if ([self.store messagesForPeer:@"1001"].count == 0) {
+        NSString *path = [[NSBundle mainBundle] pathForResource:@"Icon-180" ofType:@"png"];
+        if (path.length > 0) {
+            ZCMessage *message = [[ZCMessage alloc] init];
+            message.messageID = @"mock-demo-image-1001";
+            message.fromID = @"1001";
+            message.toID = self.currentUserID;
+            message.senderName = @"小助手";
+            message.text = path;
+            message.msgType = @"image";
+            message.createdAt = [[NSDate date] dateByAddingTimeInterval:-120.0];
+            [self.store upsertMessage:message forPeer:@"1001"];
+        }
+    }
+    if ([self.store messagesForPeer:@"group_2001"].count == 0) {
+        ZCMessage *welcome = [[ZCMessage alloc] init];
+        welcome.messageID = @"mock-demo-group-welcome";
+        welcome.fromID = @"1002";
+        welcome.toID = @"group_2001";
+        welcome.senderName = @"测试好友";
+        welcome.text = @"欢迎来到旧设备交流群，这里可以测试群聊和图片发送～";
+        welcome.msgType = @"text";
+        welcome.createdAt = [[NSDate date] dateByAddingTimeInterval:-60.0];
+        [self.store upsertMessage:welcome forPeer:@"group_2001"];
+    }
 }
 
 - (void)prepareAccount {
     self.store = [[ZCStore alloc] initWithAccountKey:self.currentUserID];
     [self setupDemoContacts];
+    [self seedDemoImageIfNeeded];
     [self refreshDerivedState];
     [self scheduleServerOnlyMessage];
 }
@@ -102,13 +134,16 @@
     });
 }
 
-- (NSString *)previewForLastMessage:(ZCMessage *)message {
+- (NSString *)previewForLastMessage:(ZCMessage *)message peerID:(NSString *)peerID {
     if (!message) {
         return nil;
     }
     NSString *preview = [message previewText];
     if ([message isOutgoingForUser:self.currentUserID]) {
         return [NSString stringWithFormat:@"我: %@", preview];
+    }
+    if (ZCIsGroupChatKey(peerID) && message.senderName.length > 0) {
+        return [NSString stringWithFormat:@"%@: %@", message.senderName, preview];
     }
     return preview;
 }
@@ -118,7 +153,7 @@
     for (ZCContact *contact in [self.contactsByID allValues]) {
         ZCMessage *last = [self.store lastMessageForPeer:contact.userID];
         if (last) {
-            contact.lastMessage = [self previewForLastMessage:last];
+            contact.lastMessage = [self previewForLastMessage:last peerID:contact.userID];
             contact.lastTime = last.createdAt;
         }
         NSNumber *unread = self.unreadByPeer[contact.userID];
@@ -256,12 +291,25 @@
 }
 
 - (void)scheduleAutoReplyToPeer:(NSString *)peerID text:(NSString *)text {
-    if (![peerID isEqualToString:@"1001"] && ![peerID isEqualToString:@"1002"]) {
+    BOOL isGroup = ZCIsGroupChatKey(peerID);
+    if (!isGroup && ![peerID isEqualToString:@"1001"] && ![peerID isEqualToString:@"1002"]) {
         return;
     }
     NSString *replyText = nil;
-    if ([peerID isEqualToString:@"1001"]) {
-        if ([text rangeOfString:@"你好"].location != NSNotFound) {
+    NSString *replyFromID = peerID;
+    NSString *replyName = nil;
+    if (isGroup) {
+        replyFromID = @"1002";
+        replyName = @"测试好友";
+        if ([text isEqualToString:@"[图片]"]) {
+            replyText = @"图片收到啦！";
+        } else {
+            replyText = [NSString stringWithFormat:@"收到：%@", text];
+        }
+    } else if ([peerID isEqualToString:@"1001"]) {
+        if ([text isEqualToString:@"[图片]"]) {
+            replyText = @"图片收到啦，点图片可以看大图～";
+        } else if ([text rangeOfString:@"你好"].location != NSNotFound) {
             replyText = @"你好！我是小助手，离线模式下也会自动回复你～";
         } else if ([text rangeOfString:@"刷新"].location != NSNotFound) {
             replyText = @"刷新按钮会向服务端拉取最新消息，离线模式也会模拟这个动作。";
@@ -269,7 +317,11 @@
             replyText = [NSString stringWithFormat:@"收到：%@", text];
         }
     } else {
-        replyText = [NSString stringWithFormat:@"测试好友自动回复：%@", text];
+        if ([text isEqualToString:@"[图片]"]) {
+            replyText = @"测试好友收到图片了～";
+        } else {
+            replyText = [NSString stringWithFormat:@"测试好友自动回复：%@", text];
+        }
     }
     __weak ZCMockService *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -282,9 +334,9 @@
         }
         ZCMessage *reply = [[ZCMessage alloc] init];
         reply.messageID = [NSString stringWithFormat:@"mock-%lld-%ld", (long long)([[NSDate date] timeIntervalSince1970] * 1000), (long)strongSelf.seqCounter + 1];
-        reply.fromID = peerID;
-        reply.toID = strongSelf.currentUserID;
-        reply.senderName = [strongSelf.contactsByID[peerID] displayName];
+        reply.fromID = replyFromID;
+        reply.toID = isGroup ? peerID : strongSelf.currentUserID;
+        reply.senderName = replyName ?: [strongSelf.contactsByID[peerID] displayName];
         reply.text = replyText;
         reply.msgType = @"text";
         reply.createdAt = [NSDate date];
@@ -335,6 +387,49 @@
     [self notifyMessagesChangedForPeer:peerID];
     [self notifyContactsChanged];
     [self scheduleAutoReplyToPeer:peerID text:text];
+    if (completion) {
+        completion(message, nil);
+    }
+}
+
+- (void)sendImageData:(NSData *)jpegData
+            localPath:(NSString *)localPath
+               toPeer:(NSString *)peerID
+           completion:(ZCSendCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    if (jpegData.length == 0 || localPath.length == 0) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"图片数据无效"));
+        }
+        return;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (!contact) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
+        }
+        return;
+    }
+    self.seqCounter += 1;
+    ZCMessage *message = [[ZCMessage alloc] init];
+    message.messageID = [NSString stringWithFormat:@"mock-%lld-%ld", (long long)([[NSDate date] timeIntervalSince1970] * 1000), (long)self.seqCounter];
+    message.clientSeq = self.seqCounter;
+    message.fromID = self.currentUserID;
+    message.toID = peerID;
+    message.senderName = self.currentUsername;
+    message.text = localPath;
+    message.msgType = @"image";
+    message.createdAt = [NSDate date];
+    [self.store upsertMessage:message forPeer:peerID];
+    [self refreshDerivedState];
+    [self notifyMessagesChangedForPeer:peerID];
+    [self notifyContactsChanged];
+    [self scheduleAutoReplyToPeer:peerID text:@"[图片]"];
     if (completion) {
         completion(message, nil);
     }

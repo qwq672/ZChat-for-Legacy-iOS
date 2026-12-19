@@ -30,7 +30,7 @@
 
 - (void)start {
     NSMutableURLRequest *mutableRequest = [self.request mutableCopy];
-    [mutableRequest setTimeoutInterval:25.0];
+    [mutableRequest setTimeoutInterval:45.0];
     [mutableRequest setCachePolicy:NSURLRequestReloadIgnoringLocalCacheData];
     self.request = mutableRequest;
     self.connection = [[NSURLConnection alloc] initWithRequest:mutableRequest delegate:self startImmediately:NO];

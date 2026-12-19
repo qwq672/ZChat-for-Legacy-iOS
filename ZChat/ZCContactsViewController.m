@@ -73,12 +73,14 @@
 }
 
 - (void)configureWithContact:(ZCContact *)contact {
+    BOOL isGroup = [contact.chatType isEqualToString:@"group"];
     NSString *displayName = contact.displayName.length > 0 ? contact.displayName : contact.username;
-    self.avatarLabel.text = ZCInitialForName(displayName);
+    self.avatarLabel.text = isGroup ? @"群" : ZCInitialForName(displayName);
     self.avatarLabel.backgroundColor = ZCAvatarColorForName(displayName);
 
     self.nameLabel.text = displayName;
     self.nameLabel.font = contact.unreadCount > 0 ? [UIFont boldSystemFontOfSize:16.0] : [UIFont systemFontOfSize:16.0];
+    self.onlineDot.hidden = isGroup;
     self.onlineDot.backgroundColor = contact.online ? ZCOnlineGreenColor() : ZCColorFromHex(0xC7C7CC);
 
     self.previewLabel.text = contact.lastMessage.length > 0 ? contact.lastMessage : @"还没有消息，点击开始聊天";
@@ -162,7 +164,7 @@
     self.emptyLabel.font = [UIFont systemFontOfSize:15.0];
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
     self.emptyLabel.numberOfLines = 0;
-    self.emptyLabel.text = @"还没有好友\n可以点击左上角「刷新」重新获取";
+    self.emptyLabel.text = @"还没有会话\n可以点击左上角「刷新」重新获取";
     self.emptyLabel.hidden = YES;
     [self.view addSubview:self.emptyLabel];
 
@@ -344,7 +346,7 @@
     }
     ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
     ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:contact.userID
-                                                                   peerName:contact.displayName];
+                                                                   peerName:contact.displayName.length > 0 ? contact.displayName : contact.username];
     [self.navigationController pushViewController:chat animated:YES];
 }
 

@@ -84,6 +84,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, assign) BOOL loggedIn;
 @property (nonatomic, assign) BOOL onlineRequestInFlight;
 @property (nonatomic, assign) long long lastPrivateMsgID;
+@property (nonatomic, assign) long long lastGroupMsgID;
 @property (nonatomic, assign) NSInteger seqCounter;
 @property (nonatomic, strong) NSMutableDictionary *seqPeerMap;
 @property (nonatomic, strong) NSMutableDictionary *ackTimers;
@@ -207,13 +208,16 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                                                       userInfo:info];
 }
 
-- (NSString *)previewForLastMessage:(ZCMessage *)message {
+- (NSString *)previewForLastMessage:(ZCMessage *)message peerID:(NSString *)peerID {
     if (!message) {
         return nil;
     }
     NSString *preview = [message previewText];
     if ([message isOutgoingForUser:self.currentUserID]) {
         return [NSString stringWithFormat:@"我: %@", preview];
+    }
+    if (ZCIsGroupChatKey(peerID) && message.senderName.length > 0) {
+        return [NSString stringWithFormat:@"%@: %@", message.senderName, preview];
     }
     return preview;
 }
@@ -260,7 +264,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     ZCMessage *last = [self.store lastMessageForPeer:contact.userID];
     if (last && (!contact.lastTime || [last.createdAt compare:contact.lastTime] != NSOrderedAscending)) {
-        contact.lastMessage = [self previewForLastMessage:last];
+        contact.lastMessage = [self previewForLastMessage:last peerID:contact.userID];
         contact.lastTime = last.createdAt;
     }
     contact.unreadCount = [self.unreadByPeer[contact.userID] integerValue];
@@ -271,7 +275,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         return;
     }
     if (!contact.lastTime || [message.createdAt compare:contact.lastTime] != NSOrderedAscending) {
-        contact.lastMessage = [self previewForLastMessage:message];
+        contact.lastMessage = [self previewForLastMessage:message peerID:contact.userID];
         contact.lastTime = message.createdAt;
     }
 }
@@ -285,7 +289,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     message.fromID = ZCStringValue(dict[@"sender_id"]);
     message.toID = ZCStringValue(dict[@"receiver_id"]);
     message.senderName = ZCStringValue(dict[@"sender_name"]);
-    message.text = ZCStringValue(dict[@"content"]);
+    NSString *content = ZCStringValue(dict[@"content"]);
+    if (content.length == 0) {
+        content = ZCStringValue(dict[@"image_url"]);
+    }
+    message.text = content;
     NSString *type = ZCStringValue(dict[@"msg_type"]);
     message.msgType = type.length > 0 ? type : @"text";
     id recalled = dict[@"is_recalled"];
@@ -442,6 +450,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.wsToken = nil;
     self.activePeerID = nil;
     self.contacts = @[];
+    self.lastPrivateMsgID = 0;
+    self.lastGroupMsgID = 0;
     self.reconnectDelay = 1;
     self.failCount = 0;
     self.refreshingToken = NO;
@@ -496,6 +506,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (serverLastID > self.lastPrivateMsgID) {
         self.lastPrivateMsgID = serverLastID;
     }
+    long long serverLastGroupID = [data[@"initialLastGroupMsgId"] longLongValue];
+    if (serverLastGroupID > self.lastGroupMsgID) {
+        self.lastGroupMsgID = serverLastGroupID;
+    }
 
     NSArray *friends = [data[@"friends"] isKindOfClass:[NSArray class]] ? data[@"friends"] : @[];
     NSDictionary *lastMsgs = [data[@"privateLastMsgs"] isKindOfClass:[NSDictionary class]] ? data[@"privateLastMsgs"] : @{};
@@ -517,6 +531,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             contact.userID = friendID;
             contact.online = NO;
         }
+        contact.chatType = @"private";
         contact.username = ZCStringValue(friendDict[@"username"]);
         NSString *remark = ZCStringValue(friendDict[@"remark"]);
         contact.displayName = remark.length > 0 ? remark : contact.username;
@@ -534,6 +549,42 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         newContacts[friendID] = contact;
     }
 
+    NSArray *groups = [data[@"myGroups"] isKindOfClass:[NSArray class]] ? data[@"myGroups"] : @[];
+    NSDictionary *groupLastMsgs = [data[@"groupLastMsgs"] isKindOfClass:[NSDictionary class]] ? data[@"groupLastMsgs"] : @{};
+    NSDictionary *groupLastTimes = [data[@"groupLastTimes"] isKindOfClass:[NSDictionary class]] ? data[@"groupLastTimes"] : @{};
+    for (id rawGroup in groups) {
+        if (![rawGroup isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSDictionary *groupDict = (NSDictionary *)rawGroup;
+        NSString *groupID = ZCStringValue(groupDict[@"id"]);
+        if (groupID.length == 0) {
+            continue;
+        }
+        NSString *key = ZCGroupChatKey(groupID);
+        ZCContact *contact = self.contactsByID[key];
+        if (!contact) {
+            contact = [[ZCContact alloc] init];
+            contact.userID = key;
+            contact.online = NO;
+        }
+        contact.chatType = @"group";
+        contact.username = ZCStringValue(groupDict[@"group_name"]);
+        contact.displayName = contact.username;
+        contact.avatarPath = ZCStringValue(groupDict[@"avatar"]);
+
+        NSString *serverPreview = [groupLastMsgs[groupID] isKindOfClass:[NSString class]] ? groupLastMsgs[groupID] : nil;
+        if (serverPreview.length > 0) {
+            contact.lastMessage = serverPreview;
+        }
+        NSString *timeString = [groupLastTimes[groupID] isKindOfClass:[NSString class]] ? groupLastTimes[groupID] : nil;
+        NSDate *serverTime = ZCParseServerDate(timeString);
+        if (serverTime) {
+            contact.lastTime = serverTime;
+        }
+        newContacts[key] = contact;
+    }
+
     [self.unreadByPeer removeAllObjects];
     id unreadRaw = data[@"unreadCounts"];
     if ([unreadRaw isKindOfClass:[NSDictionary class]]) {
@@ -543,6 +594,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             NSString *peerID = keyString;
             if ([peerID hasPrefix:@"private_"]) {
                 peerID = [peerID substringFromIndex:8];
+            } else if ([peerID hasPrefix:@"group_"]) {
+                // Keep the group_ prefix for group conversations.
             } else if (!ZCIsDigits(peerID)) {
                 continue;
             }
@@ -558,7 +611,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         ZCMessage *localLast = [self.store lastMessageForPeer:contact.userID];
         if (localLast) {
             if (!contact.lastTime || [localLast.createdAt compare:contact.lastTime] != NSOrderedAscending) {
-                contact.lastMessage = [self previewForLastMessage:localLast];
+                contact.lastMessage = [self previewForLastMessage:localLast peerID:contact.userID];
                 contact.lastTime = localLast.createdAt;
             }
         }
@@ -615,9 +668,14 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.onlineRequestInFlight = YES;
     NSMutableArray *ids = [NSMutableArray arrayWithCapacity:self.contacts.count];
     for (ZCContact *contact in self.contacts) {
-        if (contact.userID.length > 0) {
+        if (contact.userID.length > 0 && !ZCIsGroupChatKey(contact.userID)) {
             [ids addObject:contact.userID];
         }
+    }
+    if (ids.count == 0) {
+        self.onlineRequestInFlight = NO;
+        if (completion) completion(nil);
+        return;
     }
     [self postAction:@"get_online_status" params:@{@"user_ids": [ids componentsJoinedByString:@","]} completion:^(NSDictionary *response, NSError *error) {
         self.onlineRequestInFlight = NO;
@@ -668,30 +726,46 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
         return;
     }
+    BOOL isGroup = ZCIsGroupChatKey(peerID);
     NSMutableDictionary *params = [NSMutableDictionary dictionary];
-    params[@"friend_id"] = peerID;
+    if (isGroup) {
+        NSString *groupID = ZCChatIDFromKey(peerID);
+        if (groupID.length == 0) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"群聊不存在"));
+            return;
+        }
+        params[@"group_id"] = @([groupID longLongValue]);
+    } else {
+        params[@"friend_id"] = peerID;
+    }
     if (beforeID.length > 0) {
         params[@"last_id"] = beforeID;
         params[@"direction"] = @"before";
     } else if (markRead) {
         params[@"mark_read"] = @"1";
     }
-    [self postAction:@"get_private_msgs" params:params completion:^(NSDictionary *response, NSError *error) {
+    NSString *action = isGroup ? @"get_group_msgs" : @"get_private_msgs";
+    [self postAction:action params:params completion:^(NSDictionary *response, NSError *error) {
         if (error) {
             if (completion) completion(nil, error);
             return;
         }
         id rawMessages = response[@"data"];
         NSArray *rawList = [rawMessages isKindOfClass:[NSArray class]] ? rawMessages : @[];
-        long long maxID = self.lastPrivateMsgID;
+        long long maxID = isGroup ? self.lastGroupMsgID : self.lastPrivateMsgID;
+        NSMutableArray *parsedMessages = [NSMutableArray arrayWithCapacity:rawList.count];
         for (id rawMessage in rawList) {
             if (![rawMessage isKindOfClass:[NSDictionary class]]) {
                 continue;
             }
             ZCMessage *message = [self messageFromOfficialDictionary:rawMessage];
+            if (isGroup) {
+                message.toID = peerID;
+            }
             if (message.fromID.length == 0 && message.toID.length == 0) {
                 continue;
             }
+            [parsedMessages addObject:message];
             [self.store upsertMessage:message forPeer:peerID];
             if (ZCIsDigits(message.messageID)) {
                 long long mid = [message.messageID longLongValue];
@@ -700,16 +774,17 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                 }
             }
         }
-        self.lastPrivateMsgID = maxID;
+        if (isGroup) {
+            self.lastGroupMsgID = maxID;
+        } else {
+            self.lastPrivateMsgID = maxID;
+        }
         ZCContact *contact = self.contactsByID[peerID];
         if (contact) {
             if (beforeID.length == 0) {
                 // The latest page is authoritative for anything local didn't have yet.
-                for (id rawMessage in rawList) {
-                    if ([rawMessage isKindOfClass:[NSDictionary class]]) {
-                        ZCMessage *message = [self messageFromOfficialDictionary:rawMessage];
-                        [self updateContact:contact withMessage:message];
-                    }
+                for (ZCMessage *message in parsedMessages) {
+                    [self updateContact:contact withMessage:message];
                 }
                 [self refreshContactPreview:contact];
             }
@@ -773,33 +848,189 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.ackTimers[@(seq)] = timer;
     ZCAddTimerToMainRunLoop(timer);
 
-    id receiverValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
-    NSDictionary *frame = @{
-        @"type": @"send_private",
-        @"receiver_id": receiverValue,
-        @"msg_type": @"text",
-        @"content": text,
-        @"client_seq": @(seq)
-    };
-    NSString *json = ZCJSONStringFromDictionary(frame);
-    if (json.length > 0) {
-        BOOL sent = NO;
-        if (self.socket.isOpen) {
-            sent = [self.socket sendText:json];
-        }
-        if (!sent) {
-            [self.pendingFrames addObject:json];
-            if (self.pendingFrames.count > 200) {
-                [self.pendingFrames removeObjectAtIndex:0];
-            }
-            if (self.socket == nil) {
-                [self connectWebSocket];
-            }
-        }
+    NSDictionary *frame = nil;
+    if (ZCIsGroupChatKey(peerID)) {
+        NSString *groupID = ZCChatIDFromKey(peerID);
+        frame = @{
+            @"type": @"send_group",
+            @"group_id": @([groupID longLongValue]),
+            @"msg_type": @"text",
+            @"content": text,
+            @"client_seq": @(seq)
+        };
+    } else {
+        id receiverValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+        frame = @{
+            @"type": @"send_private",
+            @"receiver_id": receiverValue,
+            @"msg_type": @"text",
+            @"content": text,
+            @"client_seq": @(seq)
+        };
     }
+    [self sendWebSocketFrameOrQueue:frame];
     if (completion) {
         completion(optimistic, nil);
     }
+}
+
+- (void)sendWebSocketFrameOrQueue:(NSDictionary *)frame {
+    NSString *json = ZCJSONStringFromDictionary(frame);
+    if (json.length == 0) {
+        return;
+    }
+    BOOL sent = NO;
+    if (self.socket.isOpen) {
+        sent = [self.socket sendText:json];
+    }
+    if (!sent) {
+        [self.pendingFrames addObject:json];
+        if (self.pendingFrames.count > 200) {
+            [self.pendingFrames removeObjectAtIndex:0];
+        }
+        if (self.socket == nil) {
+            [self connectWebSocket];
+        }
+    }
+}
+
+- (void)sendImageData:(NSData *)jpegData
+            localPath:(NSString *)localPath
+               toPeer:(NSString *)peerID
+           completion:(ZCSendCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    if (jpegData.length == 0 || localPath.length == 0) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"图片数据无效"));
+        }
+        return;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (!contact) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
+        }
+        return;
+    }
+    BOOL isGroup = ZCIsGroupChatKey(peerID);
+    self.seqCounter += 1;
+    NSInteger seq = self.seqCounter;
+    self.seqPeerMap[@(seq)] = peerID;
+
+    ZCMessage *optimistic = [[ZCMessage alloc] init];
+    optimistic.messageID = [NSString stringWithFormat:@"local-%ld", (long)seq];
+    optimistic.clientSeq = seq;
+    optimistic.fromID = self.currentUserID;
+    optimistic.toID = peerID;
+    optimistic.senderName = self.currentUsername;
+    optimistic.text = localPath;
+    optimistic.msgType = @"image";
+    optimistic.createdAt = [NSDate date];
+    optimistic.pending = YES;
+    optimistic.failed = NO;
+    [self.store upsertMessage:optimistic forPeer:peerID];
+    [self updateContact:contact withMessage:optimistic];
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+
+    NSString *dataURL = [@"data:image/jpeg;base64," stringByAppendingString:ZCBase64Encode(jpegData)];
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    params[@"image_data"] = dataURL;
+    NSString *action = nil;
+    if (isGroup) {
+        action = @"upload_group_image";
+        params[@"group_id"] = @([ZCChatIDFromKey(peerID) longLongValue]);
+    } else {
+        action = @"upload_private_image";
+        params[@"receiver_id"] = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+    }
+    __weak ZCRemoteService *weakSelf = self;
+    [self postAction:action params:params completion:^(NSDictionary *response, NSError *uploadError) {
+        ZCRemoteService *strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        ZCMessage *stored = [strongSelf.store messageForPeer:peerID clientSeq:seq];
+        if (uploadError || !response) {
+            if (stored) {
+                stored.pending = NO;
+                stored.failed = YES;
+                [strongSelf.store upsertMessage:stored forPeer:peerID];
+                [strongSelf notifyMessagesChangedForPeer:peerID];
+                [strongSelf notifyContactsChanged];
+            }
+            if (completion) {
+                completion(nil, uploadError ?: ZCMakeError(ZCChatServiceErrorServer, @"图片上传失败"));
+            }
+            return;
+        }
+        NSDictionary *data = response[@"data"];
+        NSString *url = [data isKindOfClass:[NSDictionary class]] ? ZCStringValue(data[@"url"]) : @"";
+        if (url.length == 0) {
+            if (stored) {
+                stored.pending = NO;
+                stored.failed = YES;
+                [strongSelf.store upsertMessage:stored forPeer:peerID];
+                [strongSelf notifyMessagesChangedForPeer:peerID];
+            }
+            if (completion) {
+                completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"图片上传结果异常"));
+            }
+            return;
+        }
+        if (stored) {
+            stored.text = url;
+            stored.pending = YES;
+            stored.failed = NO;
+            [strongSelf.store upsertMessage:stored forPeer:peerID];
+        } else {
+            stored = optimistic;
+            stored.text = url;
+        }
+        ZCContact *currentContact = strongSelf.contactsByID[peerID];
+        if (currentContact) {
+            [strongSelf updateContact:currentContact withMessage:stored];
+        }
+        [strongSelf sortContactsAndNotify:YES];
+        [strongSelf notifyMessagesChangedForPeer:peerID];
+
+        NSTimer *timer = [NSTimer timerWithTimeInterval:30.0
+                                                 target:strongSelf
+                                               selector:@selector(ackTimerFired:)
+                                               userInfo:@(seq)
+                                                repeats:NO];
+        strongSelf.ackTimers[@(seq)] = timer;
+        ZCAddTimerToMainRunLoop(timer);
+
+        NSDictionary *frame = nil;
+        if (isGroup) {
+            frame = @{
+                @"type": @"send_group",
+                @"group_id": @([ZCChatIDFromKey(peerID) longLongValue]),
+                @"msg_type": @"image",
+                @"content": url,
+                @"client_seq": @(seq)
+            };
+        } else {
+            id receiverValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+            frame = @{
+                @"type": @"send_private",
+                @"receiver_id": receiverValue,
+                @"msg_type": @"image",
+                @"content": url,
+                @"client_seq": @(seq)
+            };
+        }
+        [strongSelf sendWebSocketFrameOrQueue:frame];
+        if (completion) {
+            completion(stored, nil);
+        }
+    }];
 }
 
 - (void)ackTimerFired:(NSTimer *)timer {
@@ -842,8 +1073,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (!self.loggedIn || peerID.length == 0) {
         return;
     }
-    id chatIDValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
-    [self postAction:@"mark_read" params:@{@"chat_type": @"private", @"chat_id": chatIDValue} completion:nil];
+    NSString *chatType = ZCIsGroupChatKey(peerID) ? @"group" : @"private";
+    NSString *rawID = ZCChatIDFromKey(peerID);
+    id chatIDValue = ZCIsDigits(rawID) ? @([rawID longLongValue]) : rawID;
+    [self postAction:@"mark_read" params:@{@"chat_type": chatType, @"chat_id": chatIDValue} completion:nil];
 }
 
 - (NSInteger)unreadCountForPeer:(NSString *)peerID {
@@ -1046,7 +1279,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     NSString *sync = ZCJSONStringFromDictionary(@{
         @"type": @"sync",
         @"last_private_id": @(self.lastPrivateMsgID),
-        @"last_group_id": @0
+        @"last_group_id": @(self.lastGroupMsgID)
     });
     if (sync.length > 0) {
         [webSocket sendText:sync];
@@ -1066,16 +1299,21 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     if ([type isEqualToString:@"message"]) {
         NSString *chatType = ZCStringValue(message[@"chat_type"]);
-        if ([chatType isEqualToString:@"private"] && [message[@"message"] isKindOfClass:[NSDictionary class]]) {
-            [self handleIncomingMessage:(NSDictionary *)message[@"message"]];
+        NSDictionary *payload = [message[@"message"] isKindOfClass:[NSDictionary class]] ? message[@"message"] : nil;
+        if ([chatType isEqualToString:@"group"] && payload) {
+            [self handleIncomingGroupMessage:payload];
+        } else if ([chatType isEqualToString:@"private"] && payload) {
+            [self handleIncomingMessage:payload];
         }
     } else if ([type isEqualToString:@"ack"]) {
         [self handleAck:message];
     } else if ([type isEqualToString:@"recall"]) {
-        if ([ZCStringValue(message[@"chat_type"]) isEqualToString:@"private"]) {
+        NSString *chatType = ZCStringValue(message[@"chat_type"]);
+        if ([chatType isEqualToString:@"private"] || [chatType isEqualToString:@"group"]) {
             [self handleRecall:message];
         }
-    } else if ([type isEqualToString:@"friend_added"] || [type isEqualToString:@"friend_removed"]) {
+    } else if ([type isEqualToString:@"friend_added"] || [type isEqualToString:@"friend_removed"] ||
+               [type isEqualToString:@"group_added"] || [type isEqualToString:@"group_removed"]) {
         [self fetchContactsWithCompletion:nil];
     } else if ([type isEqualToString:@"session_kicked"] || [type isEqualToString:@"banned"]) {
         NSString *notice = ZCStringValue(message[@"msg"]);
@@ -1150,6 +1388,56 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     ZCBootTrace(@"remote_incoming_end");
 }
 
+- (void)handleIncomingGroupMessage:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) {
+        return;
+    }
+    NSString *groupID = ZCStringValue(dict[@"group_id"]);
+    if (groupID.length == 0) {
+        return;
+    }
+    NSString *peerID = ZCGroupChatKey(groupID);
+    ZCMessage *message = [self messageFromOfficialDictionary:dict];
+    message.toID = peerID;
+    if (message.fromID.length == 0 && message.text.length == 0) {
+        return;
+    }
+    if (ZCIsDigits(message.messageID)) {
+        long long mid = [message.messageID longLongValue];
+        if (mid > self.lastGroupMsgID) {
+            self.lastGroupMsgID = mid;
+        }
+    }
+    BOOL outgoing = [message.fromID isEqualToString:self.currentUserID];
+    ZCContact *contact = self.contactsByID[peerID];
+    if (!contact) {
+        contact = [[ZCContact alloc] init];
+        contact.userID = peerID;
+        contact.chatType = @"group";
+        contact.username = @"群聊";
+        contact.displayName = @"群聊";
+        contact.online = NO;
+        self.contactsByID[peerID] = contact;
+    }
+    [self.store upsertMessage:message forPeer:peerID];
+    [self updateContact:contact withMessage:message];
+    if (!outgoing) {
+        if ([peerID isEqualToString:self.activePeerID]) {
+            self.unreadByPeer[peerID] = @0;
+            contact.unreadCount = 0;
+            [self sendMarkReadActionForPeer:peerID];
+        } else {
+            NSInteger count = [self.unreadByPeer[peerID] integerValue] + 1;
+            self.unreadByPeer[peerID] = @(count);
+            contact.unreadCount = count;
+        }
+    } else {
+        contact.unreadCount = [self.unreadByPeer[peerID] integerValue];
+    }
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+}
+
 - (void)handleAck:(NSDictionary *)message {
     NSInteger seq = [message[@"client_seq"] integerValue];
     if (seq <= 0) {
@@ -1187,7 +1475,17 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
         if (merged.fromID.length == 0) merged.fromID = self.currentUserID;
         if (merged.toID.length == 0) merged.toID = peerID;
-        if (merged.text.length == 0 && existing) merged.text = existing.text;
+        if (existing) {
+            if (ZCStringValue(serverMessageDict[@"msg_type"]).length == 0 && existing.msgType.length > 0) {
+                merged.msgType = existing.msgType;
+            }
+            if (merged.senderName.length == 0 && existing.senderName.length > 0) {
+                merged.senderName = existing.senderName;
+            }
+            if (merged.text.length == 0 && existing.text.length > 0) {
+                merged.text = existing.text;
+            }
+        }
     } else if (existing) {
         merged = existing;
         if (serverID.length > 0) {
@@ -1198,6 +1496,22 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     if (!merged) {
         return;
+    }
+    if (ZCIsGroupChatKey(peerID)) {
+        if (merged.toID.length == 0 || ![merged.toID isEqualToString:peerID]) {
+            merged.toID = peerID;
+        }
+        if (ZCIsDigits(merged.messageID)) {
+            long long mid = [merged.messageID longLongValue];
+            if (mid > self.lastGroupMsgID) {
+                self.lastGroupMsgID = mid;
+            }
+        }
+    } else if (ZCIsDigits(merged.messageID)) {
+        long long mid = [merged.messageID longLongValue];
+        if (mid > self.lastPrivateMsgID) {
+            self.lastPrivateMsgID = mid;
+        }
     }
     ZCMessage *stored = [self.store upsertMessage:merged forPeer:peerID];
     ZCContact *contact = self.contactsByID[peerID];
@@ -1221,7 +1535,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (contact) {
         ZCMessage *last = [self.store lastMessageForPeer:peerID];
         if (last && [last.messageID isEqualToString:msgID]) {
-            contact.lastMessage = [self previewForLastMessage:last];
+            contact.lastMessage = [self previewForLastMessage:last peerID:contact.userID];
             contact.lastTime = last.createdAt;
         }
     }

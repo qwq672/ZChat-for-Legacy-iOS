@@ -4,14 +4,17 @@
 #import "ZCChatClient.h"
 #import "ZCSession.h"
 #import "ZCMessageCell.h"
+#import "ZCImageLoader.h"
+#import "ZCImageViewerController.h"
 
-@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
+@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, copy) NSString *peerName;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *inputBar;
 @property (nonatomic, strong) UIView *inputTopLine;
 @property (nonatomic, strong) UITextField *textField;
+@property (nonatomic, strong) UIButton *imageButton;
 @property (nonatomic, strong) UIButton *sendButton;
 @property (nonatomic, strong) UIView *bannerView;
 @property (nonatomic, strong) UILabel *bannerLabel;
@@ -56,6 +59,9 @@
     self.tableView.delegate = self;
     self.tableView.allowsSelection = NO;
     [self.tableView registerClass:[ZCMessageCell class] forCellReuseIdentifier:@"ZCMessageCell"];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tableViewTapped:)];
+    tap.cancelsTouchesInView = NO;
+    [self.tableView addGestureRecognizer:tap];
     [self.view addSubview:self.tableView];
 
     self.bannerView = [[UIView alloc] initWithFrame:CGRectZero];
@@ -92,6 +98,17 @@
     self.textField.delegate = self;
     [self.textField addTarget:self action:@selector(textFieldChanged:) forControlEvents:UIControlEventEditingChanged];
     [self.inputBar addSubview:self.textField];
+
+    self.imageButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.imageButton.backgroundColor = [UIColor whiteColor];
+    self.imageButton.layer.cornerRadius = 6.0;
+    self.imageButton.layer.borderWidth = 0.5;
+    self.imageButton.layer.borderColor = ZCColorFromHex(0xC9CED6).CGColor;
+    self.imageButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    [self.imageButton setTitle:@"图片" forState:UIControlStateNormal];
+    [self.imageButton setTitleColor:ZCTextColor() forState:UIControlStateNormal];
+    [self.imageButton addTarget:self action:@selector(imageButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.inputBar addSubview:self.imageButton];
 
     self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.sendButton.backgroundColor = ZCPrimaryBlueColor();
@@ -179,7 +196,8 @@
     }
     self.inputBar.frame = CGRectMake(0, availableHeight - inputBarHeight, width, inputBarHeight);
     self.inputTopLine.frame = CGRectMake(0, 0, width, 0.5);
-    self.textField.frame = CGRectMake(8.0, 7.0, width - 8.0 - 8.0 - 58.0 - 6.0, 32.0);
+    self.imageButton.frame = CGRectMake(8.0, 7.0, 40.0, 32.0);
+    self.textField.frame = CGRectMake(52.0, 7.0, width - 52.0 - 8.0 - 58.0 - 6.0, 32.0);
     self.sendButton.frame = CGRectMake(width - 8.0 - 58.0, 7.0, 58.0, 32.0);
 
     self.bannerView.frame = CGRectMake(0, 0, width, 22.0);
@@ -335,6 +353,110 @@
     }];
 }
 
+#pragma mark - Image sending/viewing
+
+- (void)imageButtonTapped {
+    [self.view endEditing:YES];
+    BOOL hasCamera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
+    UIActionSheet *sheet = nil;
+    if (hasCamera) {
+        sheet = [[UIActionSheet alloc] initWithTitle:@"发送图片"
+                                            delegate:self
+                                   cancelButtonTitle:@"取消"
+                                  destructiveButtonTitle:nil
+                                   otherButtonTitles:@"拍照", @"从相册选择", nil];
+    } else {
+        sheet = [[UIActionSheet alloc] initWithTitle:@"发送图片"
+                                            delegate:self
+                                   cancelButtonTitle:@"取消"
+                                  destructiveButtonTitle:nil
+                                   otherButtonTitles:@"从相册选择", nil];
+    }
+    [sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+    if ([title isEqualToString:@"拍照"]) {
+        [self presentImagePickerWithSourceType:UIImagePickerControllerSourceTypeCamera];
+    } else if ([title isEqualToString:@"从相册选择"]) {
+        [self presentImagePickerWithSourceType:UIImagePickerControllerSourceTypePhotoLibrary];
+    }
+}
+
+- (void)presentImagePickerWithSourceType:(UIImagePickerControllerSourceType)sourceType {
+    if (![UIImagePickerController isSourceTypeAvailable:sourceType]) {
+        ZCShowAlert(@"无法打开", @"当前设备不支持此图片来源");
+        return;
+    }
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = sourceType;
+    picker.delegate = self;
+    picker.allowsEditing = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    UIImage *image = [info objectForKey:UIImagePickerControllerOriginalImage];
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (image) {
+            [self sendPickedImage:image];
+        }
+    }];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)sendPickedImage:(UIImage *)image {
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        return;
+    }
+    NSData *data = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
+    if (data.length == 0) {
+        ZCShowAlert(@"发送失败", @"无法读取所选图片");
+        return;
+    }
+    if (data.length > 20 * 1024 * 1024) {
+        ZCShowAlert(@"发送失败", @"图片过大，请换一张较小的图片");
+        return;
+    }
+    NSString *localPath = [ZCImageLoader saveUploadImageData:data];
+    if (localPath.length == 0) {
+        ZCShowAlert(@"发送失败", @"无法保存图片");
+        return;
+    }
+    [service sendImageData:data localPath:localPath toPeer:self.peerID completion:^(ZCMessage *message, NSError *error) {
+        if (error) {
+            ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
+            return;
+        }
+        [self reloadMessagesFromStore];
+        [self scrollToBottomAnimated:YES];
+    }];
+}
+
+- (void)tableViewTapped:(UITapGestureRecognizer *)gesture {
+    CGPoint point = [gesture locationInView:self.tableView];
+    NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+    if (!indexPath || indexPath.row >= (NSInteger)self.messages.count) {
+        return;
+    }
+    ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    if (message.recalled || ![message.msgType isEqualToString:@"image"]) {
+        return;
+    }
+    NSString *content = message.text;
+    if (content.length == 0) {
+        return;
+    }
+    ZCImageViewerController *viewer = [[ZCImageViewerController alloc] initWithContent:content title:self.peerName];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 #pragma mark - Notifications
 
 - (void)messagesDidChange:(NSNotification *)notification {
@@ -398,14 +520,21 @@
         width = self.view.bounds.size.width;
     }
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
-    return [ZCMessageCell cellHeightForMessage:message width:width];
+    NSString *currentUserID = [self service].currentUserID;
+    BOOL outgoing = [message isOutgoingForUser:currentUserID];
+    return [ZCMessageCell cellHeightForMessage:message
+                                         width:width
+                                      outgoing:outgoing
+                                       isGroup:ZCIsGroupChatKey(self.peerID)];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     ZCMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMessageCell" forIndexPath:indexPath];
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
     NSString *currentUserID = [self service].currentUserID;
-    [cell configureWithMessage:message outgoing:[message isOutgoingForUser:currentUserID]];
+    [cell configureWithMessage:message
+                      outgoing:[message isOutgoingForUser:currentUserID]
+                       isGroup:ZCIsGroupChatKey(self.peerID)];
     return cell;
 }
 

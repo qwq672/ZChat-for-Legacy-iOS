@@ -3,6 +3,7 @@
 @interface ZCContact : NSObject
 
 @property (nonatomic, copy) NSString *userID;
+@property (nonatomic, copy) NSString *chatType; // @"private" (default) or @"group"
 @property (nonatomic, copy) NSString *username;
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, copy) NSString *avatarPath;

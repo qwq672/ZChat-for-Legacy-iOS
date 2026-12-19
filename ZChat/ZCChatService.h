@@ -54,6 +54,10 @@ typedef void (^ZCSendCompletion)(ZCMessage *message, NSError *error);
                      markRead:(BOOL)markRead
                    completion:(ZCMessagesCompletion)completion;
 - (void)sendText:(NSString *)text toPeer:(NSString *)peerID completion:(ZCSendCompletion)completion;
+- (void)sendImageData:(NSData *)jpegData
+            localPath:(NSString *)localPath
+               toPeer:(NSString *)peerID
+           completion:(ZCSendCompletion)completion;
 - (void)markReadWithPeer:(NSString *)peerID;
 - (NSInteger)unreadCountForPeer:(NSString *)peerID;
 - (void)setActivePeerID:(NSString *)peerID;
