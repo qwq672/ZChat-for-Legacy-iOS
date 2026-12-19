@@ -22,12 +22,6 @@ BOOL ZCEvaluateServerTrust(SecTrustRef trust, NSString *hostname) {
         }
     }
 
-    SecPolicyRef policy = SecPolicyCreateSSL(true, (__bridge CFStringRef)(hostname.length > 0 ? hostname : @"zchat.appdoge.cn"));
-    if (policy != NULL) {
-        SecTrustSetPolicies(trust, policy);
-        CFRelease(policy);
-    }
-
     SecTrustResultType result = kSecTrustResultInvalid;
     OSStatus status = SecTrustEvaluate(trust, &result);
     if (rootCert != NULL) {
