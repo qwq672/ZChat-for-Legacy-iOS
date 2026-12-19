@@ -318,6 +318,22 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
     return singleLine;
 }
 
+BOOL ZCIsValidOnlineUsername(NSString *name) {
+    if (name.length < 3 || name.length > 15) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        BOOL allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '_' ||
+                       (c >= 0x4E00 && c <= 0x9FFF);
+        if (!allowed) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 NSString *ZCGroupChatKey(NSString *groupID) {
     if (groupID.length == 0) {
         return @"";

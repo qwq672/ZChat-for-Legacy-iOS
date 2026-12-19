@@ -89,20 +89,51 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     [self setNeedsDisplay];
 }
 
+- (void)drawVerticalGradientInPath:(UIBezierPath *)path topColor:(UIColor *)topColor bottomColor:(UIColor *)bottomColor {
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGContextSaveGState(context);
+    [path addClip];
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[(__bridge id)topColor.CGColor, (__bridge id)bottomColor.CGColor];
+    CGFloat locations[2] = {0.0, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
+    CGContextDrawLinearGradient(context, gradient,
+                                CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds)),
+                                CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMaxY(self.bounds)),
+                                0);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(colorSpace);
+    CGContextRestoreGState(context);
+}
+
 - (void)drawRect:(CGRect)rect {
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.25, 0.25) cornerRadius:12.0];
+    BOOL flat = ZCIsFlatStyle();
+    BOOL dark = ZCIsDarkModeEnabled();
     if (self.recalled) {
-        [[ZCColorFromHex(0xE2E5EA) colorWithAlphaComponent:0.95] setFill];
+        [[ZCBubbleRecalledColor() colorWithAlphaComponent:0.95] setFill];
         [path fill];
         return;
     }
     if (self.outgoing) {
-        [ZCPrimaryBlueColor() setFill];
-        [path fill];
+        if (flat) {
+            [ZCPrimaryBlueColor() setFill];
+            [path fill];
+        } else {
+            UIColor *top = dark ? ZCColorFromHex(0x5BA6FF) : ZCColorFromHex(0x5A9CFF);
+            UIColor *bottom = dark ? ZCColorFromHex(0x2E7CF6) : ZCColorFromHex(0x2670E8);
+            [self drawVerticalGradientInPath:path topColor:top bottomColor:bottom];
+        }
     } else {
-        [[UIColor whiteColor] setFill];
-        [path fill];
-        [ZCColorFromHex(0xD9DDE4) setStroke];
+        if (flat) {
+            [ZCBubbleIncomingColor() setFill];
+            [path fill];
+        } else {
+            UIColor *top = dark ? ZCColorFromHex(0x353538) : [UIColor whiteColor];
+            UIColor *bottom = dark ? ZCColorFromHex(0x28282A) : ZCColorFromHex(0xF0F1F3);
+            [self drawVerticalGradientInPath:path topColor:top bottomColor:bottom];
+        }
+        [ZCBubbleBorderColor() setStroke];
         path.lineWidth = 0.5;
         [path stroke];
     }
@@ -236,6 +267,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.isGroup = isGroup;
     self.bubbleView.outgoing = outgoing;
     self.bubbleView.recalled = message.recalled;
+    self.senderLabel.textColor = ZCMutedTextColor();
+    self.imageHintLabel.textColor = ZCMutedTextColor();
+    self.messageImageView.backgroundColor = ZCIsDarkModeEnabled() ? ZCColorFromHex(0x3A3A3C) : ZCColorFromHex(0xEBEBEB);
 
     NSString *name = avatarName.length > 0 ? avatarName : (message.senderName.length > 0 ? message.senderName : (outgoing ? @"我" : @"?"));
     NSString *trimmedAvatar = [avatarPath stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];

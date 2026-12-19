@@ -31,6 +31,7 @@ typedef void (^ZCMessagesCompletion)(NSArray *messages, NSError *error);
 typedef void (^ZCErrorCompletion)(NSError *error);
 typedef void (^ZCSendCompletion)(ZCMessage *message, NSError *error);
 typedef void (^ZCAvatarCompletion)(NSString *avatarURL, NSError *error);
+typedef void (^ZCUsernameCompletion)(NSString *username, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -67,6 +68,7 @@ typedef void (^ZCAvatarCompletion)(NSString *avatarURL, NSError *error);
                       groupID:(NSString *)groupID
                     localPath:(NSString *)localPath
                    completion:(ZCAvatarCompletion)completion;
+- (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion;
 - (void)markReadWithPeer:(NSString *)peerID;
 - (NSInteger)unreadCountForPeer:(NSString *)peerID;
 - (void)setActivePeerID:(NSString *)peerID;

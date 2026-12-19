@@ -361,6 +361,28 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     return data;
 }
 
+- (unsigned long long)cacheSizeOnDisk {
+    unsigned long long total = 0;
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSArray *files = [fileManager contentsOfDirectoryAtPath:self.cacheDirectory error:NULL];
+    for (NSString *file in files) {
+        NSString *path = [self.cacheDirectory stringByAppendingPathComponent:file];
+        NSDictionary *attributes = [fileManager attributesOfItemAtPath:path error:NULL];
+        total += [[attributes objectForKey:NSFileSize] unsignedLongLongValue];
+    }
+    return total;
+}
+
+- (void)clearCache {
+    [self.memoryCache removeAllObjects];
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSArray *files = [fileManager contentsOfDirectoryAtPath:self.cacheDirectory error:NULL];
+    for (NSString *file in files) {
+        NSString *path = [self.cacheDirectory stringByAppendingPathComponent:file];
+        [fileManager removeItemAtPath:path error:NULL];
+    }
+}
+
 + (NSString *)saveUploadImageData:(NSData *)data {
     if (data.length == 0) {
         return nil;

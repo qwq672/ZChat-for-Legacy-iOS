@@ -45,22 +45,10 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     return self;
 }
 
-- (UIColor *)loginBackgroundColor {
-    UIGraphicsBeginImageContextWithOptions(CGSizeMake(8.0, 8.0), YES, 1.0);
-    CGContextRef context = UIGraphicsGetCurrentContext();
-    [ZCColorFromHex(0xECEDEF) setFill];
-    CGContextFillRect(context, CGRectMake(0, 0, 8.0, 8.0));
-    [ZCColorFromHex(0xE4E6E9) setFill];
-    CGContextFillRect(context, CGRectMake(0, 0, 1.0, 8.0));
-    UIImage *pattern = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return [UIColor colorWithPatternImage:pattern];
-}
-
 - (UILabel *)makeRowLabelWithText:(NSString *)text {
     UILabel *label = [[UILabel alloc] init];
     label.backgroundColor = [UIColor clearColor];
-    label.textColor = ZCColorFromHex(0x2B2B2B);
+    label.textColor = ZCTextColor();
     label.font = [UIFont systemFontOfSize:16.0];
     label.text = text;
     return label;
@@ -70,12 +58,10 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     ZCBootTrace(@"login_viewDidLoad_begin");
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
-    self.view.backgroundColor = [self loginBackgroundColor];
+    self.view.backgroundColor = ZCLightBackgroundColor();
 
     self.topBar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, kZCLoginTopBarHeight)];
     self.topBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    self.topBar.barStyle = UIBarStyleBlack;
-    self.topBar.tintColor = ZCPrimaryBlueColor();
 
     UINavigationItem *item = [[UINavigationItem alloc] initWithTitle:@"ZChat"];
     UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 92.0, 32.0)];
@@ -110,11 +96,6 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     [self.view addSubview:self.scrollView];
 
     self.formCard = [[UIView alloc] init];
-    self.formCard.backgroundColor = [UIColor whiteColor];
-    self.formCard.layer.cornerRadius = 10.0;
-    self.formCard.layer.borderColor = ZCColorFromHex(0xC6C9CE).CGColor;
-    self.formCard.layer.borderWidth = 0.5;
-    self.formCard.layer.masksToBounds = YES;
     [self.scrollView addSubview:self.formCard];
 
     self.accountRow = [[UIView alloc] init];
@@ -127,6 +108,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     self.usernameField = [[UITextField alloc] init];
     self.usernameField.borderStyle = UITextBorderStyleNone;
     self.usernameField.backgroundColor = [UIColor clearColor];
+    self.usernameField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     self.usernameField.font = [UIFont systemFontOfSize:16.0];
     self.usernameField.textColor = ZCTextColor();
     self.usernameField.placeholder = @"ZeroID 用户名或邮箱";
@@ -147,6 +129,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     self.passwordField = [[UITextField alloc] init];
     self.passwordField.borderStyle = UITextBorderStyleNone;
     self.passwordField.backgroundColor = [UIColor clearColor];
+    self.passwordField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     self.passwordField.font = [UIFont systemFontOfSize:16.0];
     self.passwordField.textColor = ZCTextColor();
     self.passwordField.placeholder = @"密码";
@@ -162,16 +145,11 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     [self.formCard addSubview:self.passwordDivider];
 
     self.rememberCard = [[UIView alloc] init];
-    self.rememberCard.backgroundColor = [UIColor whiteColor];
-    self.rememberCard.layer.cornerRadius = 10.0;
-    self.rememberCard.layer.borderColor = ZCColorFromHex(0xC6C9CE).CGColor;
-    self.rememberCard.layer.borderWidth = 0.5;
-    self.rememberCard.layer.masksToBounds = YES;
     [self.scrollView addSubview:self.rememberCard];
 
     self.rememberLabel = [[UILabel alloc] init];
     self.rememberLabel.backgroundColor = [UIColor clearColor];
-    self.rememberLabel.textColor = ZCColorFromHex(0x2B2B2B);
+    self.rememberLabel.textColor = ZCTextColor();
     self.rememberLabel.font = [UIFont systemFontOfSize:15.0];
     self.rememberLabel.text = @"记住登录状态（21 天）";
     [self.rememberCard addSubview:self.rememberLabel];
@@ -228,13 +206,42 @@ static const CGFloat kZCLoginRowHeight = 46.0;
                                              selector:@selector(keyboardWillHide:)
                                                  name:UIKeyboardWillHideNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(themeDidChange:)
+                                                 name:ZCThemeDidChangeNotification
+                                               object:nil];
 
     NSString *savedName = [[ZCSession sharedSession] onlineUsername];
     if (savedName.length > 0) {
         self.usernameField.text = savedName;
     }
+    [self applyTheme];
     [self applyModeUI];
     ZCBootTrace(@"login_viewDidLoad_end");
+}
+
+- (void)applyTheme {
+    self.view.backgroundColor = ZCLightBackgroundColor();
+    ZCApplyNavigationBarAppearance(self.topBar);
+    ZCApplyCardAppearance(self.formCard);
+    ZCApplyCardAppearance(self.rememberCard);
+    self.accountLabel.textColor = ZCTextColor();
+    self.passwordLabel.textColor = ZCTextColor();
+    self.rememberLabel.textColor = ZCTextColor();
+    self.usernameField.textColor = ZCTextColor();
+    self.passwordField.textColor = ZCTextColor();
+    self.passwordDivider.backgroundColor = ZCSeparatorColor();
+    [self.registerButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
+    [self.forgotButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
+    self.hintLabel.textColor = ZCMutedTextColor();
+    [self.offlineButton setTitleColor:[ZCMutedTextColor() colorWithAlphaComponent:0.8] forState:UIControlStateNormal];
+}
+
+- (void)themeDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyTheme];
+        [self layoutContent];
+    });
 }
 
 - (void)dealloc {

@@ -1228,6 +1228,37 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
+- (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    NSString *trimmed = [username stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!ZCIsValidOnlineUsername(trimmed)) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"用户名需为 3-15 位中文、英文、数字或下划线"));
+        }
+        return;
+    }
+    [self postAction:@"update_username" params:@{@"username": trimmed} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) {
+                completion(nil, error);
+            }
+            return;
+        }
+        self.currentUsername = trimmed;
+        [[ZCSession sharedSession] updateOnlineUsername:trimmed];
+        [self notifyContactsChanged];
+        [self notifyMessagesChangedForPeer:nil];
+        if (completion) {
+            completion(trimmed, nil);
+        }
+    }];
+}
+
 - (void)ackTimerFired:(NSTimer *)timer {
     NSInteger seq = [timer.userInfo integerValue];
     [self.ackTimers removeObjectForKey:@(seq)];

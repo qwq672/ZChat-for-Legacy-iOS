@@ -56,7 +56,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
     self.title = self.peerName.length > 0 ? self.peerName : self.peerID;
-    self.view.backgroundColor = ZCColorFromHex(0xEDEFF2);
+    self.view.backgroundColor = ZCLightBackgroundColor();
 
     self.refreshButton = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
                                                          style:UIBarButtonItemStyleBordered
@@ -80,11 +80,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.view addSubview:self.tableView];
 
     self.bannerView = [[UIView alloc] initWithFrame:CGRectZero];
-    self.bannerView.backgroundColor = ZCColorFromHex(0xFFF4CE);
+    self.bannerView.backgroundColor = ZCBannerBackgroundColor();
     self.bannerView.hidden = YES;
     self.bannerLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.bannerLabel.backgroundColor = [UIColor clearColor];
-    self.bannerLabel.textColor = ZCColorFromHex(0x7A5A00);
+    self.bannerLabel.textColor = ZCBannerTextColor();
     self.bannerLabel.font = [UIFont systemFontOfSize:11.0];
     self.bannerLabel.textAlignment = NSTextAlignmentCenter;
     self.bannerLabel.text = @"连接已断开，正在重连…（可点右上角刷新）";
@@ -96,13 +96,20 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.view addSubview:self.loadingView];
 
     self.inputBar = [[UIView alloc] initWithFrame:CGRectZero];
-    self.inputBar.backgroundColor = ZCColorFromHex(0xF7F8FA);
+    self.inputBar.backgroundColor = ZCInputBarColor();
     self.inputTopLine = [[UIView alloc] initWithFrame:CGRectZero];
-    self.inputTopLine.backgroundColor = ZCColorFromHex(0xD4D8DF);
+    self.inputTopLine.backgroundColor = ZCSeparatorColor();
     [self.inputBar addSubview:self.inputTopLine];
 
     self.textField = [[UITextField alloc] initWithFrame:CGRectZero];
-    self.textField.borderStyle = UITextBorderStyleRoundedRect;
+    self.textField.borderStyle = UITextBorderStyleNone;
+    self.textField.backgroundColor = ZCSurfaceColor();
+    self.textField.layer.cornerRadius = 6.0;
+    self.textField.layer.borderWidth = 0.5;
+    self.textField.layer.borderColor = ZCSeparatorColor().CGColor;
+    self.textField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8.0, 32.0)];
+    self.textField.leftViewMode = UITextFieldViewModeAlways;
+    self.textField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
     self.textField.font = [UIFont systemFontOfSize:15.0];
     self.textField.textColor = ZCTextColor();
     self.textField.placeholder = @"说点什么…";
@@ -115,10 +122,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.inputBar addSubview:self.textField];
 
     self.imageButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.imageButton.backgroundColor = [UIColor whiteColor];
+    self.imageButton.backgroundColor = ZCSurfaceColor();
     self.imageButton.layer.cornerRadius = 6.0;
     self.imageButton.layer.borderWidth = 0.5;
-    self.imageButton.layer.borderColor = ZCColorFromHex(0xC9CED6).CGColor;
+    self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
     self.imageButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
     [self.imageButton setTitle:@"图片" forState:UIControlStateNormal];
     [self.imageButton setTitleColor:ZCTextColor() forState:UIControlStateNormal];
@@ -156,9 +163,38 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                              selector:@selector(appDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(themeDidChange:)
+                                                 name:ZCThemeDidChangeNotification
+                                               object:nil];
 
+    [self applyTheme];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];
+}
+
+- (void)applyTheme {
+    self.view.backgroundColor = ZCLightBackgroundColor();
+    ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+    self.bannerView.backgroundColor = ZCBannerBackgroundColor();
+    self.bannerLabel.textColor = ZCBannerTextColor();
+    self.inputBar.backgroundColor = ZCInputBarColor();
+    self.inputTopLine.backgroundColor = ZCSeparatorColor();
+    self.textField.backgroundColor = ZCSurfaceColor();
+    self.textField.textColor = ZCTextColor();
+    self.textField.layer.borderColor = ZCSeparatorColor().CGColor;
+    self.imageButton.backgroundColor = ZCSurfaceColor();
+    self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
+    [self.imageButton setTitleColor:ZCTextColor() forState:UIControlStateNormal];
+    self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+    [self.tableView reloadData];
+}
+
+- (void)themeDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyTheme];
+        [self updateConnectionBanner];
+    });
 }
 
 - (void)dealloc {
@@ -171,6 +207,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     [[self service] setActivePeerID:self.peerID];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];
@@ -566,6 +603,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     ZCImageViewerController *viewer = [[ZCImageViewerController alloc] initWithContent:content title:self.peerName];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
     [self presentViewController:nav animated:YES completion:nil];
 }
 

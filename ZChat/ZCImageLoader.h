@@ -20,4 +20,7 @@
 + (NSData *)jpegDataForImage:(UIImage *)image maxPixelSize:(CGFloat)maxPixelSize quality:(CGFloat)quality;
 + (NSString *)saveUploadImageData:(NSData *)data;
 
+- (unsigned long long)cacheSizeOnDisk;
+- (void)clearCache;
+
 @end

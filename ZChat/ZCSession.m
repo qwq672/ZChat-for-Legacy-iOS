@@ -75,6 +75,18 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
     [defaults synchronize];
 }
 
+- (void)updateOfflineUsername:(NSString *)username {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:username ?: @"" forKey:kOfflineUsernameKey];
+    [defaults synchronize];
+}
+
+- (void)updateOnlineUsername:(NSString *)username {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:username ?: @"" forKey:kOnlineUsernameKey];
+    [defaults synchronize];
+}
+
 - (NSArray *)officialCookies {
     NSMutableArray *result = [NSMutableArray array];
     NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];

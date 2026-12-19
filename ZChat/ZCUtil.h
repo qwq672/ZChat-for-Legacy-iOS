@@ -14,6 +14,7 @@ NSString *ZCStableHashHex(NSString *string);
 NSString *ZCStringValue(id value);
 BOOL ZCIsDigits(NSString *string);
 NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recalled);
+BOOL ZCIsValidOnlineUsername(NSString *name);
 
 // Conversation keys: private chats use the raw user ID, groups use "group_<id>".
 NSString *ZCGroupChatKey(NSString *groupID);

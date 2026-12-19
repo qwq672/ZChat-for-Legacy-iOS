@@ -525,6 +525,29 @@
     }
 }
 
+- (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        }
+        return;
+    }
+    NSString *trimmed = [username stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0 || trimmed.length > 20) {
+        if (completion) {
+            completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"昵称长度需为 1-20 个字符"));
+        }
+        return;
+    }
+    self.currentUsername = trimmed;
+    [[ZCSession sharedSession] updateOfflineUsername:trimmed];
+    [self notifyContactsChanged];
+    [self notifyMessagesChangedForPeer:nil];
+    if (completion) {
+        completion(trimmed, nil);
+    }
+}
+
 - (void)markReadWithPeer:(NSString *)peerID {
     if (peerID.length == 0) {
         return;

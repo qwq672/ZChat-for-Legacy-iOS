@@ -6,6 +6,7 @@
 #import "ZCChatViewController.h"
 #import "ZCBootTrace.h"
 #import "ZCImageLoader.h"
+#import "ZCSettingsViewController.h"
 
 @interface ZCContactCell : UITableViewCell
 @property (nonatomic, strong) UILabel *avatarLabel;
@@ -25,7 +26,7 @@
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
         self.selectionStyle = UITableViewCellSelectionStyleGray;
-        self.backgroundColor = [UIColor whiteColor];
+        self.backgroundColor = ZCSurfaceColor();
 
         _avatarLabel = [[UILabel alloc] init];
         _avatarLabel.backgroundColor = [UIColor whiteColor];
@@ -86,6 +87,11 @@
 - (void)configureWithContact:(ZCContact *)contact {
     BOOL isGroup = [contact.chatType isEqualToString:@"group"];
     NSString *displayName = contact.displayName.length > 0 ? contact.displayName : contact.username;
+    self.backgroundColor = ZCSurfaceColor();
+    self.contentView.backgroundColor = ZCSurfaceColor();
+    self.nameLabel.textColor = ZCTextColor();
+    self.timeLabel.textColor = ZCMutedTextColor();
+    self.badgeLabel.backgroundColor = ZCWarningRedColor();
     self.avatarLabel.text = isGroup ? @"群" : ZCInitialForName(displayName);
     self.avatarLabel.backgroundColor = ZCAvatarColorForName(displayName);
 
@@ -116,10 +122,10 @@
     self.nameLabel.text = displayName;
     self.nameLabel.font = contact.unreadCount > 0 ? [UIFont boldSystemFontOfSize:16.0] : [UIFont systemFontOfSize:16.0];
     self.onlineDot.hidden = isGroup;
-    self.onlineDot.backgroundColor = contact.online ? ZCOnlineGreenColor() : ZCColorFromHex(0xC7C7CC);
+    self.onlineDot.backgroundColor = contact.online ? ZCOnlineGreenColor() : ZCSeparatorColor();
 
     self.previewLabel.text = contact.lastMessage.length > 0 ? contact.lastMessage : @"还没有消息，点击开始聊天";
-    self.previewLabel.textColor = contact.lastMessage.length > 0 ? ZCMutedTextColor() : ZCColorFromHex(0xB0B4BB);
+    self.previewLabel.textColor = contact.lastMessage.length > 0 ? ZCMutedTextColor() : [ZCMutedTextColor() colorWithAlphaComponent:0.65];
 
     self.timeLabel.text = contact.lastTime ? ZCRelativeTimeString(contact.lastTime) : @"";
 
@@ -154,7 +160,7 @@
 
 @end
 
-@interface ZCContactsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
+@interface ZCContactsViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -176,7 +182,7 @@
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
-    self.tableView.separatorColor = ZCColorFromHex(0xDDE2EA);
+    self.tableView.separatorColor = ZCSeparatorColor();
     self.tableView.rowHeight = 68.0;
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
@@ -208,11 +214,11 @@
                                                         target:self
                                                         action:@selector(refreshTapped)];
     self.navigationItem.leftBarButtonItem = self.refreshButton;
-    UIBarButtonItem *logoutButton = [[UIBarButtonItem alloc] initWithTitle:@"退出"
-                                                                     style:UIBarButtonItemStyleBordered
-                                                                    target:self
-                                                                    action:@selector(logoutTapped)];
-    self.navigationItem.rightBarButtonItem = logoutButton;
+    UIBarButtonItem *settingsButton = [[UIBarButtonItem alloc] initWithTitle:@"设置"
+                                                                       style:UIBarButtonItemStyleBordered
+                                                                      target:self
+                                                                      action:@selector(settingsTapped)];
+    self.navigationItem.rightBarButtonItem = settingsButton;
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(contactsDidChange:)
@@ -226,7 +232,28 @@
                                              selector:@selector(connectionDidChange:)
                                                  name:ZCServiceConnectionDidChangeNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(themeDidChange:)
+                                                 name:ZCThemeDidChangeNotification
+                                               object:nil];
+    [self applyTheme];
     ZCBootTrace(@"contacts_viewDidLoad_end");
+}
+
+- (void)applyTheme {
+    self.view.backgroundColor = ZCLightBackgroundColor();
+    self.tableView.separatorColor = ZCSeparatorColor();
+    self.statusLabel.textColor = ZCMutedTextColor();
+    self.emptyLabel.textColor = ZCMutedTextColor();
+    ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+    [self updateStatusLabel];
+    [self.tableView reloadData];
+}
+
+- (void)themeDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyTheme];
+    });
 }
 
 - (void)dealloc {
@@ -236,6 +263,7 @@
 - (void)viewWillAppear:(BOOL)animated {
     ZCBootTrace(@"contacts_viewWillAppear");
     [super viewWillAppear:animated];
+    [self applyTheme];
     [self reloadContacts];
     [self updateStatusLabel];
 }
@@ -280,7 +308,7 @@
         self.statusLabel.text = [NSString stringWithFormat:@"在线 · 已连接 · 当前账号：%@", service.currentUsername ?: @""];
     } else {
         self.statusLabel.text = [NSString stringWithFormat:@"在线 · 正在重连… · 当前账号：%@", service.currentUsername ?: @""];
-        self.statusLabel.textColor = ZCColorFromHex(0xC77700);
+        self.statusLabel.textColor = ZCIsDarkModeEnabled() ? ZCColorFromHex(0xFFD60A) : ZCColorFromHex(0xC77700);
         return;
     }
     self.statusLabel.textColor = ZCMutedTextColor();
@@ -328,23 +356,9 @@
     [self refreshContactsWithHUD:YES];
 }
 
-- (void)logoutTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"退出登录"
-                                                    message:@"确定要退出当前账号吗？本地聊天记录会保留。"
-                                                   delegate:self
-                                          cancelButtonTitle:@"取消"
-                                          otherButtonTitles:@"退出", nil];
-    alert.tag = 101;
-    [alert show];
-}
-
-- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
-    if (alertView.tag == 101 && buttonIndex != alertView.cancelButtonIndex) {
-        [ZCHUD showWithText:@"正在退出…"];
-        [[ZCChatClient sharedClient] logoutWithCompletion:^(NSError *error) {
-            [ZCHUD hide];
-        }];
-    }
+- (void)settingsTapped {
+    ZCSettingsViewController *settings = [[ZCSettingsViewController alloc] init];
+    [self.navigationController pushViewController:settings animated:YES];
 }
 
 #pragma mark - Notifications

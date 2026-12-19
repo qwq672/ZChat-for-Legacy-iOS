@@ -77,7 +77,7 @@
     ZCBootTrace(@"app_showMain_begin");
     ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
     UINavigationController *mainNav = [[UINavigationController alloc] initWithRootViewController:contacts];
-    mainNav.navigationBar.translucent = NO;
+    ZCApplyNavigationBarAppearance(mainNav.navigationBar);
     self.window.rootViewController = mainNav;
     ZCBootTrace(@"app_showMain_end");
 }
