@@ -139,7 +139,6 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self.navigationController setNavigationBarHidden:NO animated:animated];
     [[self service] setActivePeerID:self.peerID];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];

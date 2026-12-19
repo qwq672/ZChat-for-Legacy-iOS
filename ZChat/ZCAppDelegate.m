@@ -14,7 +14,6 @@
     [ZCSession sharedSession];
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.backgroundColor = [UIColor whiteColor];
-    [self.window makeKeyAndVisible];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(accountDidChange:)
@@ -32,6 +31,7 @@
         UIViewController *splash = [[UIViewController alloc] init];
         splash.view.backgroundColor = [UIColor whiteColor];
         self.window.rootViewController = splash;
+        [self.window makeKeyAndVisible];
         [ZCHUD showWithText:@"正在恢复登录…"];
         [client restoreSessionWithCompletion:^(NSError *error) {
             [ZCHUD hide];
@@ -44,6 +44,7 @@
         }];
     } else {
         [self showLoginInterfaceAnimated:NO];
+        [self.window makeKeyAndVisible];
     }
     ZCBootTrace(@"app_didFinishLaunching_end");
     return YES;
@@ -57,24 +58,24 @@
 }
 
 - (void)showLoginInterfaceAnimated:(BOOL)animated {
-    UINavigationController *nav = [self currentNavigationController];
-    if (nav && [nav.viewControllers.firstObject isKindOfClass:[ZCLoginViewController class]]) {
+    if ([self.window.rootViewController isKindOfClass:[ZCLoginViewController class]]) {
         return;
     }
+    // Keep the login screen as a plain root view controller. Pushing it
+    // through UINavigationController and calling setNavigationBarHidden:
+    // before first layout is known to crash on iOS 6.
     ZCLoginViewController *login = [[ZCLoginViewController alloc] init];
-    UINavigationController *loginNav = [[UINavigationController alloc] initWithRootViewController:login];
-    [loginNav setNavigationBarHidden:YES animated:NO];
     ZCBootTrace(@"app_showLogin_setRoot");
     if (animated) {
         [UIView transitionWithView:self.window
                           duration:0.25
                            options:UIViewAnimationOptionTransitionCrossDissolve
                         animations:^{
-                            self.window.rootViewController = loginNav;
+                            self.window.rootViewController = login;
                         }
                         completion:nil];
     } else {
-        self.window.rootViewController = loginNav;
+        self.window.rootViewController = login;
     }
 }
 
@@ -86,7 +87,6 @@
     ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
     UINavigationController *mainNav = [[UINavigationController alloc] initWithRootViewController:contacts];
     mainNav.navigationBar.translucent = NO;
-    [mainNav setNavigationBarHidden:NO animated:NO];
     if (animated) {
         [UIView transitionWithView:self.window
                           duration:0.25

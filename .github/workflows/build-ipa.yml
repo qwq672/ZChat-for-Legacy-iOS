@@ -38,22 +38,14 @@ jobs:
           test -x "$THEOS/toolchain/linux/iphone/bin/clang"
           test -x "$THEOS/toolchain/linux/iphone/bin/ldid"
 
-      - name: Install iPhoneOS 10.3 SDK
+      - name: Install iPhoneOS 7.1 SDK
         run: |
-          git clone --depth 1 --filter=blob:none --no-checkout \
-            https://github.com/xybp888/iOS-SDKs /tmp/iossdks
-          cd /tmp/iossdks
-          git sparse-checkout init --cone
-          git sparse-checkout set iPhoneOS10.3.sdk
-          git checkout master
-          cp -a iPhoneOS10.3.sdk "$THEOS/sdks/"
-
-          # xybp888's SDK exports armv7 objc_msgSend_stret; theos/sdks'
-          # libsystem_c.tbd additionally provides _memset needed by this toolchain.
-          curl -fsSL \
-            https://raw.githubusercontent.com/theos/sdks/master/iPhoneOS10.3.sdk/usr/lib/system/libsystem_c.tbd \
-            -o "$THEOS/sdks/iPhoneOS10.3.sdk/usr/lib/system/libsystem_c.tbd"
-          grep -q "_memset," "$THEOS/sdks/iPhoneOS10.3.sdk/usr/lib/system/libsystem_c.tbd"
+          git clone --depth 1 https://github.com/guoch/iPhoneOS7.1.sdk.git /tmp/ios71sdk
+          rm -rf /tmp/ios71sdk/.git
+          FOUND_SDK=$(find /tmp/ios71sdk -name "SDKSettings.plist" -exec dirname {} \; | head -1)
+          test -n "$FOUND_SDK"
+          cp -R "$FOUND_SDK" "$THEOS/sdks/iPhoneOS7.1.sdk"
+          test -f "$THEOS/sdks/iPhoneOS7.1.sdk/SDKSettings.plist"
 
       - name: Build unsigned IPA
         run: |

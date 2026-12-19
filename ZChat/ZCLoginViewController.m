@@ -163,7 +163,6 @@
 - (void)viewWillAppear:(BOOL)animated {
     ZCBootTrace(@"login_viewWillAppear");
     [super viewWillAppear:animated];
-    [self.navigationController setNavigationBarHidden:YES animated:animated];
 }
 
 - (void)viewDidLayoutSubviews {
