@@ -1,0 +1,413 @@
+#import "ZCChatViewController.h"
+#import "ZCUI.h"
+#import "ZCUtil.h"
+#import "ZCChatClient.h"
+#import "ZCSession.h"
+#import "ZCMessageCell.h"
+
+@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
+@property (nonatomic, copy) NSString *peerID;
+@property (nonatomic, copy) NSString *peerName;
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIView *inputBar;
+@property (nonatomic, strong) UIView *inputTopLine;
+@property (nonatomic, strong) UITextField *textField;
+@property (nonatomic, strong) UIButton *sendButton;
+@property (nonatomic, strong) UIView *bannerView;
+@property (nonatomic, strong) UILabel *bannerLabel;
+@property (nonatomic, strong) UIActivityIndicatorView *loadingView;
+@property (nonatomic, strong) UIBarButtonItem *refreshButton;
+@property (nonatomic, strong) NSArray *messages;
+@property (nonatomic, assign) CGFloat keyboardHeight;
+@property (nonatomic, assign) BOOL refreshing;
+@property (nonatomic, assign) BOOL refreshingByUser;
+@property (nonatomic, assign) BOOL initialLoadStarted;
+@property (nonatomic, assign) BOOL initialLoadFinished;
+@end
+
+@implementation ZCChatViewController
+
+- (instancetype)initWithPeerID:(NSString *)peerID peerName:(NSString *)peerName {
+    self = [super init];
+    if (self) {
+        _peerID = [peerID copy];
+        _peerName = [peerName copy];
+        _messages = @[];
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    ZCConfigureViewControllerForBars(self);
+    self.title = self.peerName.length > 0 ? self.peerName : self.peerID;
+    self.view.backgroundColor = ZCColorFromHex(0xEDEFF2);
+
+    self.refreshButton = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
+                                                         style:UIBarButtonItemStyleBordered
+                                                        target:self
+                                                        action:@selector(refreshTapped)];
+    self.navigationItem.rightBarButtonItem = self.refreshButton;
+
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    self.tableView.allowsSelection = NO;
+    [self.tableView registerClass:[ZCMessageCell class] forCellReuseIdentifier:@"ZCMessageCell"];
+    [self.view addSubview:self.tableView];
+
+    self.bannerView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.bannerView.backgroundColor = ZCColorFromHex(0xFFF4CE);
+    self.bannerView.hidden = YES;
+    self.bannerLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.bannerLabel.backgroundColor = [UIColor clearColor];
+    self.bannerLabel.textColor = ZCColorFromHex(0x7A5A00);
+    self.bannerLabel.font = [UIFont systemFontOfSize:11.0];
+    self.bannerLabel.textAlignment = NSTextAlignmentCenter;
+    self.bannerLabel.text = @"连接已断开，正在重连…（可点右上角刷新）";
+    [self.bannerView addSubview:self.bannerLabel];
+    [self.view addSubview:self.bannerView];
+
+    self.loadingView = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    self.loadingView.hidesWhenStopped = YES;
+    [self.view addSubview:self.loadingView];
+
+    self.inputBar = [[UIView alloc] initWithFrame:CGRectZero];
+    self.inputBar.backgroundColor = ZCColorFromHex(0xF7F8FA);
+    self.inputTopLine = [[UIView alloc] initWithFrame:CGRectZero];
+    self.inputTopLine.backgroundColor = ZCColorFromHex(0xD4D8DF);
+    [self.inputBar addSubview:self.inputTopLine];
+
+    self.textField = [[UITextField alloc] initWithFrame:CGRectZero];
+    self.textField.borderStyle = UITextBorderStyleRoundedRect;
+    self.textField.font = [UIFont systemFontOfSize:15.0];
+    self.textField.textColor = ZCTextColor();
+    self.textField.placeholder = @"说点什么…";
+    self.textField.returnKeyType = UIReturnKeySend;
+    self.textField.enablesReturnKeyAutomatically = YES;
+    self.textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.textField.delegate = self;
+    [self.textField addTarget:self action:@selector(textFieldChanged:) forControlEvents:UIControlEventEditingChanged];
+    [self.inputBar addSubview:self.textField];
+
+    self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+    self.sendButton.layer.cornerRadius = 6.0;
+    self.sendButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
+    [self.sendButton setTitle:@"发送" forState:UIControlStateNormal];
+    [self.sendButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [self.sendButton addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.inputBar addSubview:self.sendButton];
+    [self updateSendButtonState];
+    [self.view addSubview:self.inputBar];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(messagesDidChange:)
+                                                 name:ZCServiceMessagesDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(connectionDidChange:)
+                                                 name:ZCServiceConnectionDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardWillShow:)
+                                                 name:UIKeyboardWillShowNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardWillHide:)
+                                                 name:UIKeyboardWillHideNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appDidBecomeActive:)
+                                                 name:UIApplicationDidBecomeActiveNotification
+                                               object:nil];
+
+    [self reloadMessagesFromStore];
+    [self updateConnectionBanner];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (id<ZCChatService>)service {
+    return [ZCChatClient sharedClient].service;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.navigationController setNavigationBarHidden:NO animated:animated];
+    [[self service] setActivePeerID:self.peerID];
+    [self reloadMessagesFromStore];
+    [self updateConnectionBanner];
+    if (self.messages.count > 0) {
+        [self scrollToBottomAnimated:NO];
+    }
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!self.initialLoadStarted) {
+        self.initialLoadStarted = YES;
+        [self fetchMessagesWithUserAction:NO initial:YES];
+    }
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.view endEditing:YES];
+    [[self service] setActivePeerID:nil];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self layoutContent];
+}
+
+- (void)layoutContent {
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat height = self.view.bounds.size.height;
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    CGFloat inputBarHeight = 46.0;
+    CGFloat availableHeight = height - self.keyboardHeight;
+    if (availableHeight < inputBarHeight) {
+        availableHeight = inputBarHeight;
+    }
+    self.inputBar.frame = CGRectMake(0, availableHeight - inputBarHeight, width, inputBarHeight);
+    self.inputTopLine.frame = CGRectMake(0, 0, width, 0.5);
+    self.textField.frame = CGRectMake(8.0, 7.0, width - 8.0 - 8.0 - 58.0 - 6.0, 32.0);
+    self.sendButton.frame = CGRectMake(width - 8.0 - 58.0, 7.0, 58.0, 32.0);
+
+    self.bannerView.frame = CGRectMake(0, 0, width, 22.0);
+    self.bannerLabel.frame = CGRectMake(8.0, 3.0, width - 16.0, 16.0);
+    BOOL showBanner = !self.bannerView.hidden;
+    self.tableView.frame = CGRectMake(0, 0, width, availableHeight - inputBarHeight);
+    UIEdgeInsets insets = UIEdgeInsetsMake(showBanner ? 22.0 : 0.0, 0, 0, 0);
+    self.tableView.contentInset = insets;
+    self.tableView.scrollIndicatorInsets = insets;
+    self.loadingView.center = CGPointMake(width / 2.0, (availableHeight - inputBarHeight) / 2.0);
+}
+
+- (void)reloadMessagesFromStore {
+    NSArray *messages = [[self service] messagesForPeer:self.peerID];
+    self.messages = messages ?: @[];
+    [self.tableView reloadData];
+}
+
+- (void)updateSendButtonState {
+    NSString *trimmed = [self.textField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    BOOL enabled = trimmed.length > 0;
+    self.sendButton.enabled = enabled;
+    self.sendButton.alpha = enabled ? 1.0 : 0.45;
+}
+
+- (void)updateConnectionBanner {
+    id<ZCChatService> service = [self service];
+    NSString *mode = [ZCChatClient sharedClient].mode;
+    BOOL show = NO;
+    if (service && [mode isEqualToString:ZCModeOnline] && !service.connected) {
+        show = YES;
+    }
+    self.bannerView.hidden = !show;
+    [self layoutContent];
+}
+
+- (BOOL)isNearBottom {
+    CGFloat contentHeight = self.tableView.contentSize.height;
+    CGFloat visibleHeight = self.tableView.bounds.size.height;
+    if (contentHeight <= visibleHeight + 1.0) {
+        return YES;
+    }
+    CGFloat bottom = self.tableView.contentOffset.y + visibleHeight;
+    return bottom >= contentHeight - 70.0;
+}
+
+- (void)scrollToBottomAnimated:(BOOL)animated {
+    if (self.messages.count == 0) {
+        return;
+    }
+    __weak ZCChatViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ZCChatViewController *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.messages.count == 0) {
+            return;
+        }
+        [strongSelf.tableView layoutIfNeeded];
+        NSInteger lastRow = (NSInteger)strongSelf.messages.count - 1;
+        NSIndexPath *indexPath = [NSIndexPath indexPathForRow:lastRow inSection:0];
+        [strongSelf.tableView scrollToRowAtIndexPath:indexPath
+                                     atScrollPosition:UITableViewScrollPositionBottom
+                                             animated:animated];
+    });
+}
+
+- (void)fetchMessagesWithUserAction:(BOOL)userAction initial:(BOOL)initial {
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        return;
+    }
+    if (self.refreshing) {
+        return;
+    }
+    self.refreshing = YES;
+    self.refreshingByUser = userAction;
+    self.refreshButton.enabled = NO;
+    self.refreshButton.title = @"刷新中";
+    [self updateSendButtonState];
+    if (initial && self.messages.count == 0) {
+        [self.loadingView startAnimating];
+    }
+    BOOL wasNearBottom = [self isNearBottom];
+    [service fetchMessagesWithPeer:self.peerID beforeID:nil markRead:YES completion:^(NSArray *messages, NSError *error) {
+        self.refreshing = NO;
+        self.refreshingByUser = NO;
+        self.refreshButton.enabled = YES;
+        self.refreshButton.title = @"刷新";
+        [self.loadingView stopAnimating];
+        [self updateSendButtonState];
+        if (error) {
+            if (userAction || (initial && self.messages.count == 0)) {
+                ZCShowAlert(@"加载失败", error.localizedDescription ?: @"无法获取消息");
+                if (initial) {
+                    self.initialLoadFinished = YES;
+                }
+            }
+            return;
+        }
+        [self reloadMessagesFromStore];
+        if (initial || userAction || wasNearBottom) {
+            [self scrollToBottomAnimated:(userAction || initial)];
+        }
+        if (initial) {
+            self.initialLoadFinished = YES;
+        }
+    }];
+}
+
+- (void)refreshTapped {
+    [self fetchMessagesWithUserAction:YES initial:NO];
+}
+
+- (void)appDidBecomeActive:(NSNotification *)notification {
+    if (self.isViewLoaded && self.view.window && self.initialLoadStarted) {
+        [self fetchMessagesWithUserAction:NO initial:NO];
+    }
+}
+
+#pragma mark - Sending
+
+- (void)textFieldChanged:(UITextField *)textField {
+    [self updateSendButtonState];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [self sendTapped];
+    return NO;
+}
+
+- (void)sendTapped {
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        return;
+    }
+    NSString *text = self.textField.text;
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        return;
+    }
+    self.textField.text = @"";
+    [self updateSendButtonState];
+    [service sendText:text toPeer:self.peerID completion:^(ZCMessage *message, NSError *error) {
+        if (error) {
+            ZCShowAlert(@"发送失败", error.localizedDescription ?: @"消息未能发送");
+            if (self.textField.text.length == 0) {
+                self.textField.text = text;
+                [self updateSendButtonState];
+            }
+            return;
+        }
+        [self reloadMessagesFromStore];
+        [self scrollToBottomAnimated:YES];
+    }];
+}
+
+#pragma mark - Notifications
+
+- (void)messagesDidChange:(NSNotification *)notification {
+    NSString *peerID = ZCStringValue(notification.userInfo[ZCPeerIDKey]);
+    if (peerID.length > 0 && ![peerID isEqualToString:self.peerID]) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL nearBottom = [self isNearBottom];
+        CGPoint offset = self.tableView.contentOffset;
+        [self reloadMessagesFromStore];
+        if (nearBottom) {
+            [self scrollToBottomAnimated:YES];
+        } else {
+            self.tableView.contentOffset = offset;
+        }
+    });
+}
+
+- (void)connectionDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updateConnectionBanner];
+    });
+}
+
+#pragma mark - Keyboard
+
+- (void)keyboardWillShow:(NSNotification *)notification {
+    CGRect keyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    keyboardFrame = [self.view convertRect:keyboardFrame fromView:nil];
+    CGFloat covered = MAX(0.0, self.view.bounds.size.height - CGRectGetMinY(keyboardFrame));
+    self.keyboardHeight = covered;
+    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    [UIView animateWithDuration:duration animations:^{
+        [self layoutContent];
+    } completion:^(BOOL finished) {
+        [self scrollToBottomAnimated:YES];
+    }];
+}
+
+- (void)keyboardWillHide:(NSNotification *)notification {
+    self.keyboardHeight = 0;
+    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    [UIView animateWithDuration:duration animations:^{
+        [self layoutContent];
+    }];
+}
+
+#pragma mark - UITableView
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.messages.count;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row >= (NSInteger)self.messages.count) {
+        return 44.0;
+    }
+    CGFloat width = self.tableView.bounds.size.width;
+    if (width <= 0) {
+        width = self.view.bounds.size.width;
+    }
+    ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    return [ZCMessageCell cellHeightForMessage:message width:width];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    ZCMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMessageCell" forIndexPath:indexPath];
+    ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    NSString *currentUserID = [self service].currentUserID;
+    [cell configureWithMessage:message outgoing:[message isOutgoingForUser:currentUserID]];
+    return cell;
+}
+
+@end

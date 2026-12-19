@@ -1,0 +1,8 @@
+# Theos build outputs
+ZChat/.theos/
+.theos-runner/
+
+# Local build artifacts
+build/
+*.ipa
+.DS_Store

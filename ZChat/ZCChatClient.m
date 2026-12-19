@@ -1,0 +1,162 @@
+#import "ZCChatClient.h"
+#import "ZCUtil.h"
+#import "ZCSession.h"
+#import "ZCMockService.h"
+#import "ZCRemoteService.h"
+
+NSString * const ZCChatClientDidChangeAccountNotification = @"ZCChatClientDidChangeAccount";
+NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionExpired";
+
+@interface ZCChatClient ()
+@property (nonatomic, strong, readwrite) id<ZCChatService> service;
+@property (nonatomic, copy, readwrite) NSString *mode;
+@end
+
+@implementation ZCChatClient
+
++ (instancetype)sharedClient {
+    static ZCChatClient *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[ZCChatClient alloc] init];
+    });
+    return instance;
+}
+
+- (void)setActiveService:(id<ZCChatService>)service mode:(NSString *)mode {
+    if (self.service != service && self.service != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:ZCServiceSessionDidExpireNotification object:self.service];
+    }
+    self.service = service;
+    self.mode = mode;
+    if (service) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:ZCServiceSessionDidExpireNotification object:service];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(handleServiceSessionExpired:)
+                                                     name:ZCServiceSessionDidExpireNotification
+                                                   object:service];
+    }
+}
+
+- (BOOL)hasSavedSession {
+    ZCSession *session = [ZCSession sharedSession];
+    NSString *mode = [session mode];
+    if ([mode isEqualToString:ZCModeOffline]) {
+        return [session offlineUsername].length > 0 && [session offlineUserID].length > 0;
+    }
+    if ([mode isEqualToString:ZCModeOnline]) {
+        return [session hasSavedOnlineCookies];
+    }
+    return NO;
+}
+
+- (void)restoreSessionWithCompletion:(ZCErrorCompletion)completion {
+    ZCSession *session = [ZCSession sharedSession];
+    NSString *mode = [session mode];
+    if ([mode isEqualToString:ZCModeOffline]) {
+        NSString *username = [session offlineUsername];
+        NSString *userID = [session offlineUserID];
+        if (username.length == 0 || userID.length == 0) {
+            if (completion) completion(nil);
+            return;
+        }
+        ZCMockService *service = [[ZCMockService alloc] initWithUsername:username userID:userID];
+        [service resumeWithCompletion:^(NSDictionary *userInfo, NSError *error) {
+            if (error) {
+                if (completion) completion(error);
+                return;
+            }
+            [self setActiveService:service mode:ZCModeOffline];
+            [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+            if (completion) completion(nil);
+        }];
+        return;
+    }
+    if ([mode isEqualToString:ZCModeOnline]) {
+        if (![session hasSavedOnlineCookies]) {
+            if (completion) completion(nil);
+            return;
+        }
+        ZCRemoteService *service = [[ZCRemoteService alloc] init];
+        [service resumeWithCompletion:^(NSDictionary *userInfo, NSError *error) {
+            if (error) {
+                if (error.code == ZCChatServiceErrorAuth) {
+                    [session clearSession];
+                }
+                if (completion) completion(error);
+                return;
+            }
+            [self setActiveService:service mode:ZCModeOnline];
+            [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+            if (completion) completion(nil);
+        }];
+        return;
+    }
+    if (completion) completion(nil);
+}
+
+- (void)loginOnlineWithUsername:(NSString *)username
+                       password:(NSString *)password
+                       remember:(BOOL)remember
+                     completion:(ZCErrorCompletion)completion {
+    ZCRemoteService *service = [[ZCRemoteService alloc] init];
+    [service loginWithUsername:username password:password remember:remember completion:^(NSDictionary *userInfo, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        [self setActiveService:service mode:ZCModeOnline];
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)loginOfflineWithUsername:(NSString *)username completion:(ZCErrorCompletion)completion {
+    ZCMockService *service = [[ZCMockService alloc] init];
+    [service loginWithUsername:username password:@"" remember:YES completion:^(NSDictionary *userInfo, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSString *uid = ZCStringValue(userInfo[@"uid"]);
+        NSString *name = ZCStringValue(userInfo[@"username"]);
+        [[ZCSession sharedSession] saveOfflineUsername:name userID:uid];
+        [self setActiveService:service mode:ZCModeOffline];
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)logoutWithCompletion:(ZCErrorCompletion)completion {
+    id<ZCChatService> current = self.service;
+    void (^finish)(NSError *) = ^(NSError *error) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:ZCServiceSessionDidExpireNotification object:current];
+        self.service = nil;
+        self.mode = nil;
+        [[ZCSession sharedSession] clearSession];
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+        if (completion) completion(error);
+    };
+    if (current) {
+        [current logoutWithCompletion:finish];
+    } else {
+        finish(nil);
+    }
+}
+
+- (void)handleServiceSessionExpired:(NSNotification *)notification {
+    NSString *message = ZCStringValue(notification.userInfo[ZCErrorMessageKey]);
+    id<ZCChatService> old = self.service;
+    if (old) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self name:ZCServiceSessionDidExpireNotification object:old];
+        [old logoutWithCompletion:nil];
+    }
+    self.service = nil;
+    self.mode = nil;
+    [[ZCSession sharedSession] clearSession];
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+    NSDictionary *info = message.length > 0 ? @{ZCErrorMessageKey: message} : nil;
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientSessionExpiredNotification object:self userInfo:info];
+}
+
+@end

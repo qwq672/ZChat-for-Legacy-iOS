@@ -1,0 +1,345 @@
+#import "ZCContactsViewController.h"
+#import "ZCUI.h"
+#import "ZCUtil.h"
+#import "ZCChatClient.h"
+#import "ZCSession.h"
+#import "ZCChatViewController.h"
+
+@interface ZCContactCell : UITableViewCell
+@property (nonatomic, strong) UILabel *avatarLabel;
+@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *previewLabel;
+@property (nonatomic, strong) UILabel *timeLabel;
+@property (nonatomic, strong) UILabel *badgeLabel;
+@property (nonatomic, strong) UIView *onlineDot;
+- (void)configureWithContact:(ZCContact *)contact;
+@end
+
+@implementation ZCContactCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.selectionStyle = UITableViewCellSelectionStyleDefault;
+        self.backgroundColor = [UIColor whiteColor];
+
+        _avatarLabel = [[UILabel alloc] init];
+        _avatarLabel.backgroundColor = [UIColor whiteColor];
+        _avatarLabel.textColor = [UIColor whiteColor];
+        _avatarLabel.font = [UIFont boldSystemFontOfSize:17.0];
+        _avatarLabel.textAlignment = NSTextAlignmentCenter;
+        _avatarLabel.layer.cornerRadius = 22.0;
+        _avatarLabel.layer.masksToBounds = YES;
+        [self.contentView addSubview:_avatarLabel];
+
+        _onlineDot = [[UIView alloc] init];
+        _onlineDot.layer.cornerRadius = 4.0;
+        _onlineDot.backgroundColor = ZCColorFromHex(0xC7C7CC);
+        [self.contentView addSubview:_onlineDot];
+
+        _nameLabel = [[UILabel alloc] init];
+        _nameLabel.backgroundColor = [UIColor clearColor];
+        _nameLabel.textColor = ZCTextColor();
+        _nameLabel.font = [UIFont systemFontOfSize:16.0];
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.contentView addSubview:_nameLabel];
+
+        _timeLabel = [[UILabel alloc] init];
+        _timeLabel.backgroundColor = [UIColor clearColor];
+        _timeLabel.textColor = ZCMutedTextColor();
+        _timeLabel.font = [UIFont systemFontOfSize:11.0];
+        _timeLabel.textAlignment = NSTextAlignmentRight;
+        [self.contentView addSubview:_timeLabel];
+
+        _previewLabel = [[UILabel alloc] init];
+        _previewLabel.backgroundColor = [UIColor clearColor];
+        _previewLabel.textColor = ZCMutedTextColor();
+        _previewLabel.font = [UIFont systemFontOfSize:13.0];
+        _previewLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.contentView addSubview:_previewLabel];
+
+        _badgeLabel = [[UILabel alloc] init];
+        _badgeLabel.backgroundColor = ZCWarningRedColor();
+        _badgeLabel.textColor = [UIColor whiteColor];
+        _badgeLabel.font = [UIFont boldSystemFontOfSize:11.0];
+        _badgeLabel.textAlignment = NSTextAlignmentCenter;
+        _badgeLabel.layer.cornerRadius = 9.0;
+        _badgeLabel.layer.masksToBounds = YES;
+        _badgeLabel.hidden = YES;
+        [self.contentView addSubview:_badgeLabel];
+    }
+    return self;
+}
+
+- (void)configureWithContact:(ZCContact *)contact {
+    NSString *displayName = contact.displayName.length > 0 ? contact.displayName : contact.username;
+    self.avatarLabel.text = ZCInitialForName(displayName);
+    self.avatarLabel.backgroundColor = ZCAvatarColorForName(displayName);
+
+    self.nameLabel.text = displayName;
+    self.nameLabel.font = contact.unreadCount > 0 ? [UIFont boldSystemFontOfSize:16.0] : [UIFont systemFontOfSize:16.0];
+    self.onlineDot.backgroundColor = contact.online ? ZCOnlineGreenColor() : ZCColorFromHex(0xC7C7CC);
+
+    self.previewLabel.text = contact.lastMessage.length > 0 ? contact.lastMessage : @"还没有消息，点击开始聊天";
+    self.previewLabel.textColor = contact.lastMessage.length > 0 ? ZCMutedTextColor() : ZCColorFromHex(0xB0B4BB);
+
+    self.timeLabel.text = contact.lastTime ? ZCRelativeTimeString(contact.lastTime) : @"";
+
+    if (contact.unreadCount > 0) {
+        self.badgeLabel.hidden = NO;
+        NSString *badgeText = contact.unreadCount > 99 ? @"99+" : [NSString stringWithFormat:@"%ld", (long)contact.unreadCount];
+        self.badgeLabel.text = badgeText;
+    } else {
+        self.badgeLabel.hidden = YES;
+        self.badgeLabel.text = @"";
+    }
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.contentView.bounds.size.width;
+    if (width <= 0) {
+        return;
+    }
+    self.avatarLabel.frame = CGRectMake(12.0, 12.0, 44.0, 44.0);
+    self.onlineDot.frame = CGRectMake(66.0, 19.0, 8.0, 8.0);
+    self.nameLabel.frame = CGRectMake(80.0, 11.0, width - 80.0 - 76.0, 22.0);
+    self.timeLabel.frame = CGRectMake(width - 76.0, 13.0, 64.0, 16.0);
+    self.previewLabel.frame = CGRectMake(66.0, 37.0, width - 66.0 - 52.0, 18.0);
+    if (!self.badgeLabel.hidden) {
+        CGFloat badgeWidth = self.badgeLabel.text.length >= 3 ? 32.0 : 22.0;
+        self.badgeLabel.frame = CGRectMake(width - 12.0 - badgeWidth, 37.0, badgeWidth, 18.0);
+    }
+}
+
+@end
+
+@interface ZCContactsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) UIBarButtonItem *refreshButton;
+@property (nonatomic, strong) NSArray *contacts;
+@property (nonatomic, assign) BOOL refreshing;
+@property (nonatomic, assign) BOOL didInitialRefresh;
+@end
+
+@implementation ZCContactsViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    ZCConfigureViewControllerForBars(self);
+    self.title = @"ZChat";
+    self.view.backgroundColor = ZCLightBackgroundColor();
+
+    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.separatorColor = ZCColorFromHex(0xDDE2EA);
+    self.tableView.rowHeight = 68.0;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    [self.tableView registerClass:[ZCContactCell class] forCellReuseIdentifier:@"ZCContactCell"];
+    [self.view addSubview:self.tableView];
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 34.0)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    header.backgroundColor = [UIColor clearColor];
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(13.0, 8.0, 294.0, 18.0)];
+    self.statusLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.statusLabel.backgroundColor = [UIColor clearColor];
+    self.statusLabel.font = [UIFont systemFontOfSize:12.0];
+    self.statusLabel.textColor = ZCMutedTextColor();
+    [header addSubview:self.statusLabel];
+    self.tableView.tableHeaderView = header;
+
+    self.emptyLabel = [[UILabel alloc] init];
+    self.emptyLabel.backgroundColor = [UIColor clearColor];
+    self.emptyLabel.textColor = ZCMutedTextColor();
+    self.emptyLabel.font = [UIFont systemFontOfSize:15.0];
+    self.emptyLabel.textAlignment = NSTextAlignmentCenter;
+    self.emptyLabel.numberOfLines = 0;
+    self.emptyLabel.text = @"还没有好友\n可以点击左上角「刷新」重新获取";
+    self.emptyLabel.hidden = YES;
+    [self.view addSubview:self.emptyLabel];
+
+    self.refreshButton = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
+                                                         style:UIBarButtonItemStyleBordered
+                                                        target:self
+                                                        action:@selector(refreshTapped)];
+    self.navigationItem.leftBarButtonItem = self.refreshButton;
+    UIBarButtonItem *logoutButton = [[UIBarButtonItem alloc] initWithTitle:@"退出"
+                                                                     style:UIBarButtonItemStyleBordered
+                                                                    target:self
+                                                                    action:@selector(logoutTapped)];
+    self.navigationItem.rightBarButtonItem = logoutButton;
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(contactsDidChange:)
+                                                 name:ZCServiceContactsDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(contactsDidChange:)
+                                                 name:ZCServiceMessagesDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(connectionDidChange:)
+                                                 name:ZCServiceConnectionDidChangeNotification
+                                               object:nil];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.navigationController setNavigationBarHidden:NO animated:animated];
+    [self reloadContacts];
+    [self updateStatusLabel];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!self.didInitialRefresh) {
+        self.didInitialRefresh = YES;
+        [self refreshContactsSilently];
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.emptyLabel.frame = CGRectMake(24.0, self.view.bounds.size.height / 2.0 - 40.0, self.view.bounds.size.width - 48.0, 50.0);
+}
+
+- (id<ZCChatService>)service {
+    return [ZCChatClient sharedClient].service;
+}
+
+- (void)reloadContacts {
+    NSArray *contacts = [self service].contacts;
+    self.contacts = contacts ?: @[];
+    self.emptyLabel.hidden = self.contacts.count > 0;
+    [self.tableView reloadData];
+    [self updateStatusLabel];
+}
+
+- (void)updateStatusLabel {
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        self.statusLabel.text = @"未登录";
+        return;
+    }
+    NSString *mode = [ZCChatClient sharedClient].mode;
+    if ([mode isEqualToString:ZCModeOffline]) {
+        self.statusLabel.text = [NSString stringWithFormat:@"离线演示 · 当前账号：%@", service.currentUsername ?: @""];
+    } else if (service.connected) {
+        self.statusLabel.text = [NSString stringWithFormat:@"在线 · 已连接 · 当前账号：%@", service.currentUsername ?: @""];
+    } else {
+        self.statusLabel.text = [NSString stringWithFormat:@"在线 · 正在重连… · 当前账号：%@", service.currentUsername ?: @""];
+        self.statusLabel.textColor = ZCColorFromHex(0xC77700);
+        return;
+    }
+    self.statusLabel.textColor = ZCMutedTextColor();
+}
+
+- (void)setRefreshing:(BOOL)refreshing {
+    _refreshing = refreshing;
+    self.refreshButton.enabled = !refreshing;
+    self.refreshButton.title = refreshing ? @"刷新中" : @"刷新";
+}
+
+- (void)refreshContactsWithHUD:(BOOL)showHUD {
+    if (self.refreshing) {
+        return;
+    }
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        return;
+    }
+    [self setRefreshing:YES];
+    if (showHUD) {
+        [ZCHUD showWithText:@"正在刷新…"];
+    }
+    [service fetchContactsWithCompletion:^(NSArray *contacts, NSError *error) {
+        [self setRefreshing:NO];
+        if (showHUD) {
+            [ZCHUD hide];
+        }
+        if (error) {
+            if (showHUD) {
+                ZCShowAlert(@"刷新失败", error.localizedDescription ?: @"无法获取最新联系人");
+            }
+            return;
+        }
+        [self reloadContacts];
+    }];
+}
+
+- (void)refreshContactsSilently {
+    [self refreshContactsWithHUD:NO];
+}
+
+- (void)refreshTapped {
+    [self refreshContactsWithHUD:YES];
+}
+
+- (void)logoutTapped {
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"退出登录"
+                                                    message:@"确定要退出当前账号吗？本地聊天记录会保留。"
+                                                   delegate:self
+                                          cancelButtonTitle:@"取消"
+                                          otherButtonTitles:@"退出", nil];
+    alert.tag = 101;
+    [alert show];
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (alertView.tag == 101 && buttonIndex != alertView.cancelButtonIndex) {
+        [ZCHUD showWithText:@"正在退出…"];
+        [[ZCChatClient sharedClient] logoutWithCompletion:^(NSError *error) {
+            [ZCHUD hide];
+        }];
+    }
+}
+
+#pragma mark - Notifications
+
+- (void)contactsDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self reloadContacts];
+    });
+}
+
+- (void)connectionDidChange:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updateStatusLabel];
+    });
+}
+
+#pragma mark - UITableView
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.contacts.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    ZCContactCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCContactCell" forIndexPath:indexPath];
+    ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
+    [cell configureWithContact:contact];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row >= (NSInteger)self.contacts.count) {
+        return;
+    }
+    ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
+    ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:contact.userID
+                                                                   peerName:contact.displayName];
+    [self.navigationController pushViewController:chat animated:YES];
+}
+
+@end

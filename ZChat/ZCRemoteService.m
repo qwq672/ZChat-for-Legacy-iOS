@@ -1,0 +1,1203 @@
+#import "ZCRemoteService.h"
+#import "ZCStore.h"
+#import "ZCUtil.h"
+#import "ZCSession.h"
+#import "ZCHTTPClient.h"
+#import "ZCWebSocket.h"
+
+static NSString * const kZChatBaseURL = @"https://zchat.appdoge.cn/";
+static NSString * const kZChatOrigin = @"https://zchat.appdoge.cn";
+static NSString * const kZeroIDLoginPage = @"https://zeroid.appdoge.cn/?app=zchat";
+static NSString * const kZeroIDLoginAction = @"https://zeroid.appdoge.cn/index.php";
+static NSString * const kZeroIDOrigin = @"https://zeroid.appdoge.cn";
+
+static void ZCAddTimerToMainRunLoop(NSTimer *timer) {
+    if (timer) {
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    }
+}
+
+static NSString *ZCMatchFirst(NSString *string, NSString *pattern) {
+    if (string.length == 0 || pattern.length == 0) {
+        return nil;
+    }
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern
+                                                                           options:NSRegularExpressionCaseInsensitive
+                                                                             error:NULL];
+    if (!regex) {
+        return nil;
+    }
+    NSTextCheckingResult *match = [regex firstMatchInString:string options:0 range:NSMakeRange(0, string.length)];
+    if (!match || match.numberOfRanges < 2) {
+        return nil;
+    }
+    NSString *value = [string substringWithRange:[match rangeAtIndex:1]];
+    return value.length > 0 ? value : nil;
+}
+
+static NSDictionary *ZCJSONDictionaryFromData(NSData *data) {
+    if (data.length == 0) {
+        return nil;
+    }
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return [object isKindOfClass:[NSDictionary class]] ? (NSDictionary *)object : nil;
+}
+
+static NSString *ZCJSONStringFromDictionary(NSDictionary *dict) {
+    if (![NSJSONSerialization isValidJSONObject:dict]) {
+        return nil;
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:NULL];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
+static BOOL ZCIsAuthErrorMessage(NSString *message) {
+    if (message.length == 0) {
+        return NO;
+    }
+    if ([message rangeOfString:@"未登录"].location != NSNotFound ||
+        [message rangeOfString:@"登录已过期"].location != NSNotFound ||
+        [message rangeOfString:@"请先登录"].location != NSNotFound ||
+        [message rangeOfString:@"重新登录"].location != NSNotFound) {
+        return YES;
+    }
+    return [[message lowercaseString] rangeOfString:@"session"].location != NSNotFound;
+}
+
+typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
+
+@interface ZCRemoteService () <ZCWebSocketDelegate>
+@property (nonatomic, copy, readwrite) NSString *currentUserID;
+@property (nonatomic, copy, readwrite) NSString *currentUsername;
+@property (nonatomic, strong, readwrite) NSArray *contacts;
+
+@property (nonatomic, strong) ZCStore *store;
+@property (nonatomic, copy) NSString *storeAccountKey;
+@property (nonatomic, strong) NSMutableDictionary *contactsByID;
+@property (nonatomic, strong) NSMutableDictionary *unreadByPeer;
+@property (nonatomic, copy) NSString *csrfToken;
+@property (nonatomic, copy) NSString *wsURLString;
+@property (nonatomic, copy) NSString *wsToken;
+@property (nonatomic, strong) ZCWebSocket *socket;
+@property (nonatomic, copy) NSString *activePeerID;
+@property (nonatomic, assign) BOOL loggedIn;
+@property (nonatomic, assign) BOOL onlineRequestInFlight;
+@property (nonatomic, assign) long long lastPrivateMsgID;
+@property (nonatomic, assign) NSInteger seqCounter;
+@property (nonatomic, strong) NSMutableDictionary *seqPeerMap;
+@property (nonatomic, strong) NSMutableDictionary *ackTimers;
+@property (nonatomic, strong) NSMutableArray *pendingFrames;
+@property (nonatomic, strong) NSTimer *pingTimer;
+@property (nonatomic, strong) NSTimer *pollTimer;
+@property (nonatomic, strong) NSTimer *reconnectTimer;
+@property (nonatomic, strong) NSDate *lastPongAt;
+@property (nonatomic, assign) NSInteger reconnectDelay;
+@property (nonatomic, assign) NSInteger failCount;
+@property (nonatomic, assign) BOOL refreshingToken;
+@property (nonatomic, assign) BOOL intentionalDisconnect;
+@end
+
+@implementation ZCRemoteService
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _contactsByID = [NSMutableDictionary dictionary];
+        _unreadByPeer = [NSMutableDictionary dictionary];
+        _seqPeerMap = [NSMutableDictionary dictionary];
+        _ackTimers = [NSMutableDictionary dictionary];
+        _pendingFrames = [NSMutableArray array];
+        _reconnectDelay = 1;
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(appDidBecomeActive:)
+                                                     name:UIApplicationDidBecomeActiveNotification
+                                                   object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self stopTimers];
+    for (NSNumber *key in [self.ackTimers allKeys]) {
+        [self.ackTimers[key] invalidate];
+    }
+    [self.ackTimers removeAllObjects];
+    [self closeSocketQuietly];
+}
+
+- (BOOL)connected {
+    return self.socket != nil && self.socket.isOpen;
+}
+
+#pragma mark - Helpers
+
+- (NSDictionary *)actionHeaders {
+    return @{
+        @"Origin": kZChatOrigin,
+        @"Referer": [kZChatOrigin stringByAppendingString:@"/"],
+        @"X-Requested-With": @"XMLHttpRequest",
+        @"Accept": @"application/json, text/javascript, */*; q=0.01"
+    };
+}
+
+- (void)postAction:(NSString *)action params:(NSDictionary *)params completion:(ZCActionCompletion)completion {
+    NSMutableDictionary *allParams = [NSMutableDictionary dictionary];
+    allParams[@"action"] = action ?: @"";
+    if (self.csrfToken.length > 0) {
+        allParams[@"csrf_token"] = self.csrfToken;
+    }
+    if (params) {
+        [allParams addEntriesFromDictionary:params];
+    }
+    [[ZCHTTPClient sharedClient] POSTForm:kZChatBaseURL
+                               parameters:allParams
+                                  headers:[self actionHeaders]
+                               completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        if (response.statusCode >= 500) {
+            if (completion) {
+                completion(nil, ZCMakeError(ZCChatServiceErrorServer, [NSString stringWithFormat:@"服务器错误（%ld）", (long)response.statusCode]));
+            }
+            return;
+        }
+        NSDictionary *json = ZCJSONDictionaryFromData(data);
+        if (!json) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+            return;
+        }
+        id successValue = json[@"success"];
+        BOOL ok = NO;
+        if ([successValue isKindOfClass:[NSNumber class]]) {
+            ok = [successValue boolValue];
+        } else if ([successValue isKindOfClass:[NSString class]]) {
+            ok = [successValue boolValue] || [[successValue lowercaseString] isEqualToString:@"true"];
+        }
+        if (!ok) {
+            NSString *message = ZCStringValue(json[@"msg"]);
+            if (ZCIsAuthErrorMessage(message)) {
+                if (self.loggedIn) {
+                    [self notifySessionExpiredWithMessage:(message.length > 0 ? message : @"登录已过期，请重新登录")];
+                }
+                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
+                return;
+            }
+            if (completion) {
+                completion(nil, ZCMakeError(ZCChatServiceErrorServer, message.length > 0 ? message : @"请求失败"));
+            }
+            return;
+        }
+        if (completion) {
+            completion(json, nil);
+        }
+    }];
+}
+
+- (void)notifySessionExpiredWithMessage:(NSString *)message {
+    [self stopTimers];
+    [self closeSocketQuietly];
+    self.loggedIn = NO;
+    NSDictionary *info = message.length > 0 ? @{ZCErrorMessageKey: message} : nil;
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceSessionDidExpireNotification
+                                                        object:self
+                                                      userInfo:info];
+}
+
+- (NSString *)previewForLastMessage:(ZCMessage *)message {
+    if (!message) {
+        return nil;
+    }
+    NSString *preview = [message previewText];
+    if ([message isOutgoingForUser:self.currentUserID]) {
+        return [NSString stringWithFormat:@"我: %@", preview];
+    }
+    return preview;
+}
+
+- (void)notifyMessagesChangedForPeer:(NSString *)peerID {
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceMessagesDidChangeNotification
+                                                        object:self
+                                                      userInfo:@{ZCPeerIDKey: peerID ?: @""}];
+}
+
+- (void)notifyContactsChanged {
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceContactsDidChangeNotification
+                                                        object:self
+                                                      userInfo:nil];
+}
+
+- (void)notifyConnectionChanged {
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceConnectionDidChangeNotification
+                                                        object:self
+                                                      userInfo:nil];
+}
+
+- (void)sortContactsAndNotify:(BOOL)notify {
+    NSArray *sorted = [[self.contactsByID allValues] sortedArrayUsingComparator:^NSComparisonResult(ZCContact *a, ZCContact *b) {
+        NSTimeInterval ta = a.lastTime ? [a.lastTime timeIntervalSince1970] : 0;
+        NSTimeInterval tb = b.lastTime ? [b.lastTime timeIntervalSince1970] : 0;
+        if (ta > tb) {
+            return NSOrderedAscending;
+        }
+        if (ta < tb) {
+            return NSOrderedDescending;
+        }
+        return [a.displayName compare:b.displayName];
+    }];
+    self.contacts = sorted;
+    if (notify) {
+        [self notifyContactsChanged];
+    }
+}
+
+- (void)refreshContactPreview:(ZCContact *)contact {
+    if (!contact) {
+        return;
+    }
+    ZCMessage *last = [self.store lastMessageForPeer:contact.userID];
+    if (last && (!contact.lastTime || [last.createdAt compare:contact.lastTime] != NSOrderedAscending)) {
+        contact.lastMessage = [self previewForLastMessage:last];
+        contact.lastTime = last.createdAt;
+    }
+    contact.unreadCount = [self.unreadByPeer[contact.userID] integerValue];
+}
+
+- (void)updateContact:(ZCContact *)contact withMessage:(ZCMessage *)message {
+    if (!contact || !message) {
+        return;
+    }
+    if (!contact.lastTime || [message.createdAt compare:contact.lastTime] != NSOrderedAscending) {
+        contact.lastMessage = [self previewForLastMessage:message];
+        contact.lastTime = message.createdAt;
+    }
+}
+
+- (ZCMessage *)messageFromOfficialDictionary:(NSDictionary *)dict {
+    ZCMessage *message = [[ZCMessage alloc] init];
+    if (![dict isKindOfClass:[NSDictionary class]]) {
+        return message;
+    }
+    message.messageID = ZCStringValue(dict[@"id"]);
+    message.fromID = ZCStringValue(dict[@"sender_id"]);
+    message.toID = ZCStringValue(dict[@"receiver_id"]);
+    message.senderName = ZCStringValue(dict[@"sender_name"]);
+    message.text = ZCStringValue(dict[@"content"]);
+    NSString *type = ZCStringValue(dict[@"msg_type"]);
+    message.msgType = type.length > 0 ? type : @"text";
+    id recalled = dict[@"is_recalled"];
+    if ([recalled isKindOfClass:[NSNumber class]]) {
+        message.recalled = [recalled boolValue];
+    } else {
+        message.recalled = [ZCStringValue(recalled) isEqualToString:@"1"];
+    }
+    NSDate *date = ZCParseServerDate(ZCStringValue(dict[@"created_at"]));
+    message.createdAt = date ?: [NSDate date];
+    message.pending = NO;
+    message.failed = NO;
+    return message;
+}
+
+#pragma mark - Auth
+
+- (void)loginWithUsername:(NSString *)username
+                 password:(NSString *)password
+                 remember:(BOOL)remember
+               completion:(ZCLoginCompletion)completion {
+    if (username.length == 0 || password.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入账号和密码"));
+        return;
+    }
+    [[ZCSession sharedSession] clearOfficialCookies];
+
+    NSDictionary *htmlHeaders = @{
+        @"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        @"Referer": [kZeroIDOrigin stringByAppendingString:@"/"]
+    };
+    [[ZCHTTPClient sharedClient] GET:kZeroIDLoginPage headers:htmlHeaders completion:^(NSData *pageData, NSHTTPURLResponse *pageResponse, NSError *pageError) {
+        if (pageError) {
+            if (completion) completion(nil, pageError);
+            return;
+        }
+        NSString *pageHTML = [[NSString alloc] initWithData:pageData encoding:NSUTF8StringEncoding];
+        NSString *csrf = ZCMatchFirst(pageHTML, @"<input[^>]*name=\"csrf\"[^>]*value=\"([^\"]+)\"");
+        if (!csrf) {
+            csrf = ZCMatchFirst(pageHTML, @"<input[^>]*value=\"([^\"]+)\"[^>]*name=\"csrf\"");
+        }
+        if (!csrf) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"无法解析登录页面，请稍后重试"));
+            return;
+        }
+        NSMutableDictionary *params = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"form_action": @"login",
+            @"csrf": csrf,
+            @"app": @"zchat",
+            @"username": username,
+            @"password": password
+        }];
+        if (remember) {
+            params[@"remember"] = @"1";
+        }
+        NSDictionary *loginHeaders = @{
+            @"Origin": kZeroIDOrigin,
+            @"Referer": kZeroIDLoginPage,
+            @"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        };
+        [[ZCHTTPClient sharedClient] POSTForm:kZeroIDLoginAction parameters:params headers:loginHeaders completion:^(NSData *loginData, NSHTTPURLResponse *loginResponse, NSError *loginError) {
+            if (loginError) {
+                if (completion) completion(nil, loginError);
+                return;
+            }
+            NSString *loginHTML = [[NSString alloc] initWithData:loginData encoding:NSUTF8StringEncoding];
+            NSString *token = ZCMatchFirst(loginHTML, @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"");
+            if (!token) {
+                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录失败，请检查账号和密码"));
+                return;
+            }
+            self.csrfToken = token;
+            [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *response, NSError *error) {
+                if (error) {
+                    if (completion) completion(nil, error);
+                    return;
+                }
+                NSDictionary *data = response[@"data"];
+                if (![data isKindOfClass:[NSDictionary class]]) {
+                    if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+                    return;
+                }
+                [self applyInitialData:data];
+                self.loggedIn = YES;
+                [[ZCSession sharedSession] saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:remember];
+                [[ZCSession sharedSession] saveOfficialCookies];
+                [self startPolling];
+                [self connectWebSocket];
+                if (completion) {
+                    completion(@{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""}, nil);
+                }
+            }];
+        }];
+    }];
+}
+
+- (void)resumeWithCompletion:(ZCLoginCompletion)completion {
+    ZCSession *session = [ZCSession sharedSession];
+    [session restoreOfficialCookies];
+    if (![session hasSavedOnlineCookies]) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录已过期，请重新登录"));
+        return;
+    }
+    NSDictionary *headers = @{@"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"};
+    [[ZCHTTPClient sharedClient] GET:kZChatBaseURL headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        NSString *token = ZCMatchFirst(html, @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"");
+        if (!token) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录已过期，请重新登录"));
+            return;
+        }
+        self.csrfToken = token;
+        [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *actionResponse, NSError *actionError) {
+            if (actionError) {
+                if (completion) completion(nil, actionError);
+                return;
+            }
+            NSDictionary *initial = actionResponse[@"data"];
+            if (![initial isKindOfClass:[NSDictionary class]]) {
+                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+                return;
+            }
+            [self applyInitialData:initial];
+            self.loggedIn = YES;
+            [session saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:[session onlineRemember]];
+            [session saveOfficialCookies];
+            [self startPolling];
+            [self connectWebSocket];
+            if (completion) {
+                completion(@{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""}, nil);
+            }
+        }];
+    }];
+}
+
+- (void)logoutWithCompletion:(ZCErrorCompletion)completion {
+    if (self.loggedIn && self.csrfToken.length > 0) {
+        [self postAction:@"logout" params:@{} completion:nil];
+    }
+    [self stopTimers];
+    [self closeSocketQuietly];
+    self.loggedIn = NO;
+    self.csrfToken = nil;
+    self.wsURLString = nil;
+    self.wsToken = nil;
+    self.activePeerID = nil;
+    self.contacts = @[];
+    self.reconnectDelay = 1;
+    self.failCount = 0;
+    self.refreshingToken = NO;
+    [self.contactsByID removeAllObjects];
+    [self.unreadByPeer removeAllObjects];
+    for (NSNumber *key in [self.ackTimers allKeys]) {
+        [self.ackTimers[key] invalidate];
+    }
+    [self.ackTimers removeAllObjects];
+    [self.seqPeerMap removeAllObjects];
+    [self.pendingFrames removeAllObjects];
+    [[ZCSession sharedSession] clearOfficialCookies];
+    if (completion) {
+        completion(nil);
+    }
+}
+
+#pragma mark - Initial data & contacts
+
+- (void)applyInitialData:(NSDictionary *)data {
+    if (![data isKindOfClass:[NSDictionary class]]) {
+        return;
+    }
+    NSString *uid = ZCStringValue(data[@"uid"]);
+    NSString *username = ZCStringValue(data[@"username"]);
+    if (uid.length > 0) {
+        self.currentUserID = uid;
+    }
+    if (username.length > 0) {
+        self.currentUsername = username;
+    }
+    if (!self.store || ![self.storeAccountKey isEqualToString:self.currentUserID ?: @""]) {
+        self.store = [[ZCStore alloc] initWithAccountKey:self.currentUserID.length > 0 ? self.currentUserID : @"online"];
+        self.storeAccountKey = self.currentUserID;
+    }
+
+    NSString *newWSURL = ZCStringValue(data[@"wsUrl"]);
+    NSString *newWSToken = ZCStringValue(data[@"wsToken"]);
+    BOOL wsChanged = NO;
+    if (newWSURL.length > 0 && ![newWSURL isEqualToString:self.wsURLString]) {
+        self.wsURLString = newWSURL;
+        wsChanged = YES;
+    }
+    if (newWSToken.length > 0 && ![newWSToken isEqualToString:self.wsToken]) {
+        self.wsToken = newWSToken;
+        wsChanged = YES;
+    }
+
+    long long serverLastID = [data[@"initialLastPrivateMsgId"] longLongValue];
+    if (serverLastID > self.lastPrivateMsgID) {
+        self.lastPrivateMsgID = serverLastID;
+    }
+
+    NSArray *friends = [data[@"friends"] isKindOfClass:[NSArray class]] ? data[@"friends"] : @[];
+    NSDictionary *lastMsgs = [data[@"privateLastMsgs"] isKindOfClass:[NSDictionary class]] ? data[@"privateLastMsgs"] : @{};
+    NSDictionary *lastTimes = [data[@"privateLastTimes"] isKindOfClass:[NSDictionary class]] ? data[@"privateLastTimes"] : @{};
+
+    NSMutableDictionary *newContacts = [NSMutableDictionary dictionary];
+    for (id rawFriend in friends) {
+        if (![rawFriend isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSDictionary *friendDict = (NSDictionary *)rawFriend;
+        NSString *friendID = ZCStringValue(friendDict[@"id"]);
+        if (friendID.length == 0) {
+            continue;
+        }
+        ZCContact *contact = self.contactsByID[friendID];
+        if (!contact) {
+            contact = [[ZCContact alloc] init];
+            contact.userID = friendID;
+            contact.online = NO;
+        }
+        contact.username = ZCStringValue(friendDict[@"username"]);
+        NSString *remark = ZCStringValue(friendDict[@"remark"]);
+        contact.displayName = remark.length > 0 ? remark : contact.username;
+        contact.avatarPath = ZCStringValue(friendDict[@"avatar"]);
+
+        NSString *serverPreview = [lastMsgs[friendID] isKindOfClass:[NSString class]] ? lastMsgs[friendID] : nil;
+        if (serverPreview.length > 0) {
+            contact.lastMessage = serverPreview;
+        }
+        NSString *timeString = [lastTimes[friendID] isKindOfClass:[NSString class]] ? lastTimes[friendID] : nil;
+        NSDate *serverTime = ZCParseServerDate(timeString);
+        if (serverTime) {
+            contact.lastTime = serverTime;
+        }
+        newContacts[friendID] = contact;
+    }
+
+    [self.unreadByPeer removeAllObjects];
+    id unreadRaw = data[@"unreadCounts"];
+    if ([unreadRaw isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *unreadDict = (NSDictionary *)unreadRaw;
+        for (id key in unreadDict) {
+            NSString *keyString = ZCStringValue(key);
+            NSString *peerID = keyString;
+            if ([peerID hasPrefix:@"private_"]) {
+                peerID = [peerID substringFromIndex:8];
+            } else if (!ZCIsDigits(peerID)) {
+                continue;
+            }
+            NSInteger count = [unreadDict[key] integerValue];
+            if (count > 0) {
+                self.unreadByPeer[peerID] = @(count);
+            }
+        }
+    }
+
+    self.contactsByID = newContacts;
+    for (ZCContact *contact in [self.contactsByID allValues]) {
+        ZCMessage *localLast = [self.store lastMessageForPeer:contact.userID];
+        if (localLast) {
+            if (!contact.lastTime || [localLast.createdAt compare:contact.lastTime] != NSOrderedAscending) {
+                contact.lastMessage = [self previewForLastMessage:localLast];
+                contact.lastTime = localLast.createdAt;
+            }
+        }
+        contact.unreadCount = [self.unreadByPeer[contact.userID] integerValue];
+    }
+    [self sortContactsAndNotify:YES];
+
+    if (wsChanged) {
+        [self closeSocketQuietly];
+    }
+    if (self.loggedIn && self.socket == nil) {
+        [self connectWebSocket];
+    }
+}
+
+- (void)fetchContactsWithCompletion:(ZCContactsCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = response[@"data"];
+        if (![data isKindOfClass:[NSDictionary class]]) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+            return;
+        }
+        [self applyInitialData:data];
+        [[ZCSession sharedSession] saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:[[ZCSession sharedSession] onlineRemember]];
+        [[ZCSession sharedSession] saveOfficialCookies];
+        [self refreshOnlineStatusWithCompletion:^(NSError *onlineError) {
+            if (completion) completion([self.contacts copy], nil);
+        }];
+    }];
+}
+
+- (void)refreshOnlineStatusWithCompletion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (self.contacts.count == 0) {
+        if (completion) completion(nil);
+        return;
+    }
+    if (self.onlineRequestInFlight) {
+        if (completion) completion(nil);
+        return;
+    }
+    self.onlineRequestInFlight = YES;
+    NSMutableArray *ids = [NSMutableArray arrayWithCapacity:self.contacts.count];
+    for (ZCContact *contact in self.contacts) {
+        if (contact.userID.length > 0) {
+            [ids addObject:contact.userID];
+        }
+    }
+    [self postAction:@"get_online_status" params:@{@"user_ids": [ids componentsJoinedByString:@","]} completion:^(NSDictionary *response, NSError *error) {
+        self.onlineRequestInFlight = NO;
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *data = response[@"data"];
+        NSDictionary *statuses = [data isKindOfClass:[NSDictionary class]] && [data[@"statuses"] isKindOfClass:[NSDictionary class]] ? data[@"statuses"] : nil;
+        if ([statuses isKindOfClass:[NSDictionary class]]) {
+            for (id key in statuses) {
+                NSString *uid = ZCStringValue(key);
+                ZCContact *contact = self.contactsByID[uid];
+                NSDictionary *status = [statuses[key] isKindOfClass:[NSDictionary class]] ? statuses[key] : nil;
+                if (!contact || !status) {
+                    continue;
+                }
+                BOOL invisible = [status[@"invisible"] isKindOfClass:[NSNumber class]] ? [status[@"invisible"] boolValue] : NO;
+                contact.online = [status[@"online"] boolValue] && !invisible;
+                NSString *lastActiveString = ZCStringValue(status[@"last_active"]);
+                NSDate *lastActive = ZCParseServerDate(lastActiveString);
+                if (lastActive) {
+                    contact.lastActive = lastActive;
+                }
+            }
+            [self notifyContactsChanged];
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+#pragma mark - Messages
+
+- (NSArray *)messagesForPeer:(NSString *)peerID {
+    return [self.store messagesForPeer:peerID];
+}
+
+- (void)fetchMessagesWithPeer:(NSString *)peerID
+                     beforeID:(NSString *)beforeID
+                     markRead:(BOOL)markRead
+                   completion:(ZCMessagesCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (peerID.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
+        return;
+    }
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    params[@"friend_id"] = peerID;
+    if (beforeID.length > 0) {
+        params[@"last_id"] = beforeID;
+        params[@"direction"] = @"before";
+    } else if (markRead) {
+        params[@"mark_read"] = @"1";
+    }
+    [self postAction:@"get_private_msgs" params:params completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        id rawMessages = response[@"data"];
+        NSArray *rawList = [rawMessages isKindOfClass:[NSArray class]] ? rawMessages : @[];
+        long long maxID = self.lastPrivateMsgID;
+        for (id rawMessage in rawList) {
+            if (![rawMessage isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            ZCMessage *message = [self messageFromOfficialDictionary:rawMessage];
+            if (message.fromID.length == 0 && message.toID.length == 0) {
+                continue;
+            }
+            [self.store upsertMessage:message forPeer:peerID];
+            if (ZCIsDigits(message.messageID)) {
+                long long mid = [message.messageID longLongValue];
+                if (mid > maxID) {
+                    maxID = mid;
+                }
+            }
+        }
+        self.lastPrivateMsgID = maxID;
+        ZCContact *contact = self.contactsByID[peerID];
+        if (contact) {
+            if (beforeID.length == 0) {
+                // The latest page is authoritative for anything local didn't have yet.
+                for (id rawMessage in rawList) {
+                    if ([rawMessage isKindOfClass:[NSDictionary class]]) {
+                        ZCMessage *message = [self messageFromOfficialDictionary:rawMessage];
+                        [self updateContact:contact withMessage:message];
+                    }
+                }
+                [self refreshContactPreview:contact];
+            }
+            if (markRead) {
+                self.unreadByPeer[peerID] = @0;
+                contact.unreadCount = 0;
+            }
+        }
+        [self sortContactsAndNotify:YES];
+        [self notifyMessagesChangedForPeer:peerID];
+        if (completion) {
+            completion([self.store messagesForPeer:peerID], nil);
+        }
+    }];
+}
+
+- (void)sendText:(NSString *)text toPeer:(NSString *)peerID completion:(ZCSendCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"消息内容不能为空"));
+        return;
+    }
+    if (text.length > 4000) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"消息内容过长"));
+        return;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (!contact) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
+        return;
+    }
+    self.seqCounter += 1;
+    NSInteger seq = self.seqCounter;
+    self.seqPeerMap[@(seq)] = peerID;
+
+    ZCMessage *optimistic = [[ZCMessage alloc] init];
+    optimistic.messageID = [NSString stringWithFormat:@"local-%ld", (long)seq];
+    optimistic.clientSeq = seq;
+    optimistic.fromID = self.currentUserID;
+    optimistic.toID = peerID;
+    optimistic.senderName = self.currentUsername;
+    optimistic.text = text;
+    optimistic.msgType = @"text";
+    optimistic.createdAt = [NSDate date];
+    optimistic.pending = YES;
+    optimistic.failed = NO;
+    [self.store upsertMessage:optimistic forPeer:peerID];
+    [self updateContact:contact withMessage:optimistic];
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+
+    NSTimer *timer = [NSTimer timerWithTimeInterval:15.0
+                                             target:self
+                                           selector:@selector(ackTimerFired:)
+                                           userInfo:@(seq)
+                                            repeats:NO];
+    self.ackTimers[@(seq)] = timer;
+    ZCAddTimerToMainRunLoop(timer);
+
+    id receiverValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+    NSDictionary *frame = @{
+        @"type": @"send_private",
+        @"receiver_id": receiverValue,
+        @"msg_type": @"text",
+        @"content": text,
+        @"client_seq": @(seq)
+    };
+    NSString *json = ZCJSONStringFromDictionary(frame);
+    if (json.length > 0) {
+        BOOL sent = NO;
+        if (self.socket.isOpen) {
+            sent = [self.socket sendText:json];
+        }
+        if (!sent) {
+            [self.pendingFrames addObject:json];
+            if (self.pendingFrames.count > 200) {
+                [self.pendingFrames removeObjectAtIndex:0];
+            }
+            if (self.socket == nil) {
+                [self connectWebSocket];
+            }
+        }
+    }
+    if (completion) {
+        completion(optimistic, nil);
+    }
+}
+
+- (void)ackTimerFired:(NSTimer *)timer {
+    NSInteger seq = [timer.userInfo integerValue];
+    [self.ackTimers removeObjectForKey:@(seq)];
+    NSString *peerID = self.seqPeerMap[@(seq)];
+    if (peerID.length == 0) {
+        return;
+    }
+    ZCMessage *message = [self.store messageForPeer:peerID clientSeq:seq];
+    if (message && message.pending) {
+        message.pending = NO;
+        message.failed = YES;
+        [self.store upsertMessage:message forPeer:peerID];
+        [self notifyMessagesChangedForPeer:peerID];
+    }
+}
+
+- (void)markReadWithPeer:(NSString *)peerID {
+    if (peerID.length == 0) {
+        return;
+    }
+    BOOL changed = NO;
+    if ([self.unreadByPeer[peerID] integerValue] != 0) {
+        self.unreadByPeer[peerID] = @0;
+        changed = YES;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (contact && contact.unreadCount != 0) {
+        contact.unreadCount = 0;
+        changed = YES;
+    }
+    if (changed) {
+        [self notifyContactsChanged];
+    }
+    [self sendMarkReadActionForPeer:peerID];
+}
+
+- (void)sendMarkReadActionForPeer:(NSString *)peerID {
+    if (!self.loggedIn || peerID.length == 0) {
+        return;
+    }
+    id chatIDValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+    [self postAction:@"mark_read" params:@{@"chat_type": @"private", @"chat_id": chatIDValue} completion:nil];
+}
+
+- (NSInteger)unreadCountForPeer:(NSString *)peerID {
+    return [self.unreadByPeer[peerID] integerValue];
+}
+
+- (void)setActivePeerID:(NSString *)peerID {
+    _activePeerID = [peerID copy];
+}
+
+#pragma mark - Polling & app lifecycle
+
+- (void)startPolling {
+    [self.pollTimer invalidate];
+    self.pollTimer = [NSTimer timerWithTimeInterval:60.0 target:self selector:@selector(pollTimerFired) userInfo:nil repeats:YES];
+    ZCAddTimerToMainRunLoop(self.pollTimer);
+}
+
+- (void)stopTimers {
+    [self.pollTimer invalidate];
+    self.pollTimer = nil;
+    [self.pingTimer invalidate];
+    self.pingTimer = nil;
+    [self.reconnectTimer invalidate];
+    self.reconnectTimer = nil;
+}
+
+- (void)pollTimerFired {
+    if (!self.loggedIn) {
+        return;
+    }
+    [self refreshOnlineStatusWithCompletion:nil];
+}
+
+- (void)appDidBecomeActive:(NSNotification *)notification {
+    if (!self.loggedIn) {
+        return;
+    }
+    [self refreshOnlineStatusWithCompletion:nil];
+    if (self.socket == nil) {
+        self.reconnectDelay = 1;
+        [self connectWebSocket];
+    } else if (self.socket.isOpen && self.lastPongAt && [[NSDate date] timeIntervalSinceDate:self.lastPongAt] > 60.0) {
+        [self.socket close];
+    }
+}
+
+#pragma mark - WebSocket
+
+- (void)connectWebSocket {
+    if (!self.loggedIn || self.wsURLString.length == 0 || self.wsToken.length == 0) {
+        return;
+    }
+    if (self.socket != nil) {
+        return;
+    }
+    if (self.intentionalDisconnect) {
+        return;
+    }
+    NSString *separator = [self.wsURLString rangeOfString:@"?"].location != NSNotFound ? @"&" : @"?";
+    NSString *fullURLString = [NSString stringWithFormat:@"%@%@token=%@", self.wsURLString, separator, ZCPercentEncode(self.wsToken)];
+    NSURL *url = [NSURL URLWithString:fullURLString];
+    if (!url) {
+        [self scheduleReconnect];
+        return;
+    }
+    ZCWebSocket *socket = [[ZCWebSocket alloc] initWithURL:url];
+    socket.delegate = self;
+    self.socket = socket;
+    [socket connect];
+}
+
+- (void)closeSocketQuietly {
+    if (self.socket) {
+        self.intentionalDisconnect = YES;
+        self.socket.delegate = nil;
+        [self.socket close];
+        self.socket = nil;
+        self.intentionalDisconnect = NO;
+    }
+    [self.pingTimer invalidate];
+    self.pingTimer = nil;
+    [self.reconnectTimer invalidate];
+    self.reconnectTimer = nil;
+}
+
+- (void)scheduleReconnect {
+    if (!self.loggedIn) {
+        return;
+    }
+    [self.reconnectTimer invalidate];
+    NSInteger delay = self.reconnectDelay > 0 ? self.reconnectDelay : 1;
+    self.reconnectDelay = MIN(self.reconnectDelay * 2, 30);
+    self.reconnectTimer = [NSTimer timerWithTimeInterval:(NSTimeInterval)delay
+                                                  target:self
+                                                selector:@selector(reconnectTimerFired)
+                                                userInfo:nil
+                                                 repeats:NO];
+    ZCAddTimerToMainRunLoop(self.reconnectTimer);
+}
+
+- (void)reconnectTimerFired {
+    self.reconnectTimer = nil;
+    if (!self.loggedIn) {
+        return;
+    }
+    [self connectWebSocket];
+}
+
+- (void)handleSocketDown {
+    if (self.intentionalDisconnect) {
+        return;
+    }
+    self.socket = nil;
+    [self.pingTimer invalidate];
+    self.pingTimer = nil;
+    [self notifyConnectionChanged];
+    if (!self.loggedIn) {
+        return;
+    }
+    self.failCount += 1;
+    [self scheduleReconnect];
+    if (self.failCount >= 2) {
+        [self refreshWSToken];
+    }
+}
+
+- (void)refreshWSToken {
+    if (self.refreshingToken || !self.loggedIn) {
+        return;
+    }
+    self.refreshingToken = YES;
+    [self postAction:@"refresh_ws_token" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        self.refreshingToken = NO;
+        if (error) {
+            return;
+        }
+        NSDictionary *data = response[@"data"];
+        NSString *token = [data isKindOfClass:[NSDictionary class]] ? ZCStringValue(data[@"ws_token"]) : @"";
+        if (token.length > 0) {
+            self.wsToken = token;
+            self.failCount = 0;
+            self.reconnectDelay = 1;
+            [self.reconnectTimer invalidate];
+            self.reconnectTimer = nil;
+            [self closeSocketQuietly];
+            [self connectWebSocket];
+        }
+    }];
+}
+
+- (void)startPingTimer {
+    [self.pingTimer invalidate];
+    self.pingTimer = [NSTimer timerWithTimeInterval:20.0 target:self selector:@selector(pingTimerFired) userInfo:nil repeats:YES];
+    ZCAddTimerToMainRunLoop(self.pingTimer);
+}
+
+- (void)pingTimerFired {
+    if (!self.socket.isOpen) {
+        return;
+    }
+    if (self.lastPongAt && [[NSDate date] timeIntervalSinceDate:self.lastPongAt] > 60.0) {
+        [self.socket close];
+        return;
+    }
+    NSString *ping = ZCJSONStringFromDictionary(@{@"type": @"ping"});
+    if (ping.length > 0) {
+        [self.socket sendText:ping];
+    }
+}
+
+- (void)flushPendingFrames {
+    if (!self.socket.isOpen) {
+        return;
+    }
+    NSArray *frames = [self.pendingFrames copy];
+    for (NSString *json in frames) {
+        if (![self.socket sendText:json]) {
+            break;
+        }
+        [self.pendingFrames removeObject:json];
+    }
+}
+
+- (void)webSocketDidOpen:(ZCWebSocket *)webSocket {
+    self.failCount = 0;
+    self.reconnectDelay = 1;
+    self.lastPongAt = [NSDate date];
+    [self startPingTimer];
+    [self notifyConnectionChanged];
+    [self flushPendingFrames];
+    NSString *sync = ZCJSONStringFromDictionary(@{
+        @"type": @"sync",
+        @"last_private_id": @(self.lastPrivateMsgID),
+        @"last_group_id": @0
+    });
+    if (sync.length > 0) {
+        [webSocket sendText:sync];
+    }
+}
+
+- (void)webSocket:(ZCWebSocket *)webSocket didReceiveText:(NSString *)text {
+    self.lastPongAt = [NSDate date];
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *message = ZCJSONDictionaryFromData(data);
+    if (!message) {
+        return;
+    }
+    NSString *type = ZCStringValue(message[@"type"]);
+    if ([type isEqualToString:@"message"]) {
+        NSString *chatType = ZCStringValue(message[@"chat_type"]);
+        if ([chatType isEqualToString:@"private"] && [message[@"message"] isKindOfClass:[NSDictionary class]]) {
+            [self handleIncomingMessage:(NSDictionary *)message[@"message"]];
+        }
+    } else if ([type isEqualToString:@"ack"]) {
+        [self handleAck:message];
+    } else if ([type isEqualToString:@"recall"]) {
+        if ([ZCStringValue(message[@"chat_type"]) isEqualToString:@"private"]) {
+            [self handleRecall:message];
+        }
+    } else if ([type isEqualToString:@"friend_added"] || [type isEqualToString:@"friend_removed"]) {
+        [self fetchContactsWithCompletion:nil];
+    } else if ([type isEqualToString:@"session_kicked"] || [type isEqualToString:@"banned"]) {
+        NSString *notice = ZCStringValue(message[@"msg"]);
+        [self notifySessionExpiredWithMessage:(notice.length > 0 ? notice : @"该设备已下线，请重新登录")];
+    } else if ([type isEqualToString:@"error"]) {
+        NSString *notice = ZCStringValue(message[@"msg"]);
+        if (notice.length > 0) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceNoticeNotification
+                                                                object:self
+                                                              userInfo:@{ZCErrorMessageKey: notice}];
+        }
+    }
+}
+
+- (void)webSocket:(ZCWebSocket *)webSocket didFailWithError:(NSError *)error {
+    [self handleSocketDown];
+}
+
+- (void)webSocket:(ZCWebSocket *)webSocket didCloseWithCode:(NSInteger)code reason:(NSString *)reason {
+    [self handleSocketDown];
+}
+
+- (void)handleIncomingMessage:(NSDictionary *)dict {
+    ZCMessage *message = [self messageFromOfficialDictionary:dict];
+    if (message.fromID.length == 0 && message.toID.length == 0) {
+        return;
+    }
+    BOOL outgoing = [message.fromID isEqualToString:self.currentUserID];
+    NSString *peerID = outgoing ? message.toID : message.fromID;
+    if (peerID.length == 0) {
+        return;
+    }
+    if (ZCIsDigits(message.messageID)) {
+        long long mid = [message.messageID longLongValue];
+        if (mid > self.lastPrivateMsgID) {
+            self.lastPrivateMsgID = mid;
+        }
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (!contact) {
+        contact = [[ZCContact alloc] init];
+        contact.userID = peerID;
+        contact.username = outgoing ? peerID : (message.senderName.length > 0 ? message.senderName : peerID);
+        contact.displayName = contact.username;
+        contact.online = NO;
+        self.contactsByID[peerID] = contact;
+    }
+    [self.store upsertMessage:message forPeer:peerID];
+    [self updateContact:contact withMessage:message];
+    if (!outgoing) {
+        if ([peerID isEqualToString:self.activePeerID]) {
+            self.unreadByPeer[peerID] = @0;
+            contact.unreadCount = 0;
+            [self sendMarkReadActionForPeer:peerID];
+        } else {
+            NSInteger count = [self.unreadByPeer[peerID] integerValue] + 1;
+            self.unreadByPeer[peerID] = @(count);
+            contact.unreadCount = count;
+        }
+    } else {
+        contact.unreadCount = [self.unreadByPeer[peerID] integerValue];
+    }
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+}
+
+- (void)handleAck:(NSDictionary *)message {
+    NSInteger seq = [message[@"client_seq"] integerValue];
+    if (seq <= 0) {
+        return;
+    }
+    NSTimer *timer = self.ackTimers[@(seq)];
+    if (timer) {
+        [timer invalidate];
+        [self.ackTimers removeObjectForKey:@(seq)];
+    }
+    NSString *peerID = self.seqPeerMap[@(seq)];
+    if (peerID.length == 0) {
+        for (ZCContact *contact in [self.contactsByID allValues]) {
+            if ([self.store messageForPeer:contact.userID clientSeq:seq]) {
+                peerID = contact.userID;
+                break;
+            }
+        }
+    }
+    if (peerID.length == 0) {
+        return;
+    }
+    [self.seqPeerMap removeObjectForKey:@(seq)];
+    NSString *serverID = ZCStringValue(message[@"msg_id"]);
+    NSDictionary *serverMessageDict = [message[@"message"] isKindOfClass:[NSDictionary class]] ? message[@"message"] : nil;
+    ZCMessage *existing = [self.store messageForPeer:peerID clientSeq:seq];
+    ZCMessage *merged = nil;
+    if (serverMessageDict) {
+        merged = [self messageFromOfficialDictionary:serverMessageDict];
+        merged.clientSeq = seq;
+        merged.pending = NO;
+        merged.failed = NO;
+        if (merged.messageID.length == 0 && serverID.length > 0) {
+            merged.messageID = serverID;
+        }
+        if (merged.fromID.length == 0) merged.fromID = self.currentUserID;
+        if (merged.toID.length == 0) merged.toID = peerID;
+        if (merged.text.length == 0 && existing) merged.text = existing.text;
+    } else if (existing) {
+        merged = existing;
+        if (serverID.length > 0) {
+            merged.messageID = serverID;
+        }
+        merged.pending = NO;
+        merged.failed = NO;
+    }
+    if (!merged) {
+        return;
+    }
+    ZCMessage *stored = [self.store upsertMessage:merged forPeer:peerID];
+    ZCContact *contact = self.contactsByID[peerID];
+    if (contact) {
+        [self updateContact:contact withMessage:stored];
+    }
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+}
+
+- (void)handleRecall:(NSDictionary *)message {
+    NSString *msgID = ZCStringValue(message[@"msg_id"]);
+    if (msgID.length == 0) {
+        return;
+    }
+    NSString *peerID = [self.store markMessageRecalledWithID:msgID];
+    if (peerID.length == 0) {
+        return;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (contact) {
+        ZCMessage *last = [self.store lastMessageForPeer:peerID];
+        if (last && [last.messageID isEqualToString:msgID]) {
+            contact.lastMessage = [self previewForLastMessage:last];
+            contact.lastTime = last.createdAt;
+        }
+    }
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+}
+
+@end

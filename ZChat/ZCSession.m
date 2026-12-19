@@ -1,0 +1,165 @@
+#import "ZCSession.h"
+
+NSString * const ZCModeOffline = @"offline";
+NSString * const ZCModeOnline = @"online";
+
+static NSString * const kModeKey = @"zc.mode";
+static NSString * const kOfflineUsernameKey = @"zc.offline.username";
+static NSString * const kOfflineUserIDKey = @"zc.offline.uid";
+static NSString * const kOnlineUsernameKey = @"zc.online.username";
+static NSString * const kOnlineUserIDKey = @"zc.online.uid";
+static NSString * const kOnlineRememberKey = @"zc.online.remember";
+static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
+
+@implementation ZCSession
+
++ (instancetype)sharedSession {
+    static ZCSession *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[ZCSession alloc] init];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        [[NSHTTPCookieStorage sharedHTTPCookieStorage] setCookieAcceptPolicy:NSHTTPCookieAcceptPolicyAlways];
+    }
+    return self;
+}
+
+- (NSString *)mode {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:kModeKey];
+}
+
+- (NSString *)offlineUsername {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:kOfflineUsernameKey];
+}
+
+- (NSString *)offlineUserID {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:kOfflineUserIDKey];
+}
+
+- (NSString *)onlineUsername {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:kOnlineUsernameKey];
+}
+
+- (NSString *)onlineUserID {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:kOnlineUserIDKey];
+}
+
+- (BOOL)onlineRemember {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:kOnlineRememberKey] == nil) {
+        return YES;
+    }
+    return [defaults boolForKey:kOnlineRememberKey];
+}
+
+- (void)saveOfflineUsername:(NSString *)username userID:(NSString *)userID {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:ZCModeOffline forKey:kModeKey];
+    [defaults setObject:username ?: @"" forKey:kOfflineUsernameKey];
+    [defaults setObject:userID ?: @"" forKey:kOfflineUserIDKey];
+    [defaults synchronize];
+}
+
+- (void)saveOnlineUsername:(NSString *)username userID:(NSString *)userID remember:(BOOL)remember {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:ZCModeOnline forKey:kModeKey];
+    [defaults setObject:username ?: @"" forKey:kOnlineUsernameKey];
+    [defaults setObject:userID ?: @"" forKey:kOnlineUserIDKey];
+    [defaults setBool:remember forKey:kOnlineRememberKey];
+    [defaults synchronize];
+}
+
+- (NSArray *)officialCookies {
+    NSMutableArray *result = [NSMutableArray array];
+    NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    for (NSHTTPCookie *cookie in [storage cookies]) {
+        NSString *domain = cookie.domain.lowercaseString ?: @"";
+        if ([domain hasSuffix:@"appdoge.cn"]) {
+            [result addObject:cookie];
+        }
+    }
+    return result;
+}
+
+- (void)saveOfficialCookies {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![self onlineRemember]) {
+        [defaults removeObjectForKey:kOnlineCookiesKey];
+        [defaults synchronize];
+        return;
+    }
+    NSArray *cookies = [self officialCookies];
+    NSMutableArray *properties = [NSMutableArray arrayWithCapacity:cookies.count];
+    for (NSHTTPCookie *cookie in cookies) {
+        NSDictionary *props = [cookie properties];
+        NSMutableDictionary *safe = [NSMutableDictionary dictionaryWithCapacity:props.count];
+        for (id key in props) {
+            id value = props[key];
+            if ([value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]] ||
+                [value isKindOfClass:[NSDate class]] || [value isKindOfClass:[NSData class]]) {
+                safe[key] = value;
+            } else if ([value isKindOfClass:[NSURL class]]) {
+                safe[key] = [(NSURL *)value absoluteString];
+            }
+        }
+        if (safe.count > 0) {
+            [properties addObject:safe];
+        }
+    }
+    [defaults setObject:properties forKey:kOnlineCookiesKey];
+    [defaults synchronize];
+}
+
+- (void)restoreOfficialCookies {
+    NSArray *propertiesList = [[NSUserDefaults standardUserDefaults] arrayForKey:kOnlineCookiesKey];
+    if (propertiesList.count == 0) {
+        return;
+    }
+    NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    for (NSDictionary *props in propertiesList) {
+        if (![props isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:props];
+        if (cookie) {
+            [storage setCookie:cookie];
+        }
+    }
+}
+
+- (BOOL)hasSavedOnlineCookies {
+    NSArray *propertiesList = [[NSUserDefaults standardUserDefaults] arrayForKey:kOnlineCookiesKey];
+    return propertiesList.count > 0;
+}
+
+- (void)clearOfficialCookies {
+    NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    for (NSHTTPCookie *cookie in [[storage cookies] copy]) {
+        NSString *domain = cookie.domain.lowercaseString ?: @"";
+        if ([domain hasSuffix:@"appdoge.cn"]) {
+            [storage deleteCookie:cookie];
+        }
+    }
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kOnlineCookiesKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+- (void)clearSession {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults removeObjectForKey:kModeKey];
+    [defaults removeObjectForKey:kOfflineUsernameKey];
+    [defaults removeObjectForKey:kOfflineUserIDKey];
+    [defaults removeObjectForKey:kOnlineUsernameKey];
+    [defaults removeObjectForKey:kOnlineUserIDKey];
+    [defaults removeObjectForKey:kOnlineRememberKey];
+    [defaults synchronize];
+    [self clearOfficialCookies];
+}
+
+@end

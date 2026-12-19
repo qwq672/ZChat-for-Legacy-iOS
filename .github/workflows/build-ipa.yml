@@ -1,0 +1,77 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      THEOS: ${{ github.workspace }}/.theos-runner
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential fakeroot rsync curl perl zip unzip xz-utils libxml2 ca-certificates
+
+      - name: Install Theos
+        run: |
+          git clone --depth 1 https://github.com/theos/theos "$THEOS"
+          git -C "$THEOS" submodule update --init --recursive
+          mkdir -p "$THEOS/toolchain/linux" "$THEOS/sdks"
+          echo "$THEOS/toolchain/linux/iphone/bin" >> "$GITHUB_PATH"
+
+      - name: Install iOS toolchain
+        run: |
+          curl -fsSL -o /tmp/iostoolchain.tar.xz \
+            https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          tar -xJf /tmp/iostoolchain.tar.xz -C "$THEOS/toolchain/"
+          test -x "$THEOS/toolchain/linux/iphone/bin/clang"
+          test -x "$THEOS/toolchain/linux/iphone/bin/ldid"
+
+      - name: Install iPhoneOS 10.3 SDK
+        run: |
+          git clone --depth 1 --filter=blob:none --no-checkout \
+            https://github.com/xybp888/iOS-SDKs /tmp/iossdks
+          cd /tmp/iossdks
+          git sparse-checkout init --cone
+          git sparse-checkout set iPhoneOS10.3.sdk
+          git checkout master
+          cp -a iPhoneOS10.3.sdk "$THEOS/sdks/"
+
+          # xybp888's SDK exports armv7 objc_msgSend_stret; theos/sdks'
+          # libsystem_c.tbd additionally provides _memset needed by this toolchain.
+          curl -fsSL \
+            https://raw.githubusercontent.com/theos/sdks/master/iPhoneOS10.3.sdk/usr/lib/system/libsystem_c.tbd \
+            -o "$THEOS/sdks/iPhoneOS10.3.sdk/usr/lib/system/libsystem_c.tbd"
+          grep -q "_memset," "$THEOS/sdks/iPhoneOS10.3.sdk/usr/lib/system/libsystem_c.tbd"
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x scripts/build-ipa.sh
+          ./scripts/build-ipa.sh
+
+      - name: Verify IPA
+        run: |
+          unzip -t build/ZChat-1.0-unsigned.ipa
+          file ZChat/.theos/obj/debug/ZChat.app/ZChat
+          sha256sum build/ZChat-1.0-unsigned.ipa > build/ZChat-1.0-unsigned.ipa.sha256
+          cat build/ZChat-1.0-unsigned.ipa.sha256
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZChat-unsigned-ipa
+          path: |
+            build/ZChat-1.0-unsigned.ipa
+            build/ZChat-1.0-unsigned.ipa.sha256
+          if-no-files-found: error
