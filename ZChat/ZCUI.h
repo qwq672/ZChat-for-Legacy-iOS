@@ -28,6 +28,8 @@ unsigned int ZCShadedHex(unsigned int hex, NSInteger delta);
 UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height);
 // iOS 5/6 拟物「凹槽」输入框背景：圆角矩形 + 描边 + 顶部内阴影，可拉伸；深色模式自动适配
 UIImage *ZCInsetFieldBackgroundImage(void);
+// iOS 5/6 兼容的图标染色（iOS 7+ 的 imageWithRenderingMode 不可用时的替代）
+UIImage *ZCTintedImage(UIImage *image, UIColor *color);
 
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar);
 void ZCApplyTabBarAppearance(UITabBar *tabBar);

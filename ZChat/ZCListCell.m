@@ -48,14 +48,14 @@
         _avatarLabel.textColor = [UIColor whiteColor];
         _avatarLabel.font = [UIFont boldSystemFontOfSize:15.0];
         _avatarLabel.textAlignment = NSTextAlignmentCenter;
-        _avatarLabel.layer.cornerRadius = ZCIsFlatStyle() ? 20.0 : 8.0;
+        _avatarLabel.layer.cornerRadius = 20.0;
         _avatarLabel.layer.masksToBounds = YES;
         [self.contentView addSubview:_avatarLabel];
 
         _avatarImageView = [[UIImageView alloc] init];
         _avatarImageView.backgroundColor = [UIColor clearColor];
         _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
-        _avatarImageView.layer.cornerRadius = ZCIsFlatStyle() ? 20.0 : 8.0;
+        _avatarImageView.layer.cornerRadius = 20.0;
         _avatarImageView.layer.masksToBounds = YES;
         _avatarImageView.hidden = YES;
         [self.contentView addSubview:_avatarImageView];

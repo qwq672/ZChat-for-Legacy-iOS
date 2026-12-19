@@ -203,6 +203,24 @@ UIImage *ZCInsetFieldBackgroundImage(void) {
     return image;
 }
 
+UIImage *ZCTintedImage(UIImage *image, UIColor *color) {
+    if (!image || !color) {
+        return image;
+    }
+    UIGraphicsBeginImageContextWithOptions(image.size, NO, image.scale);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGRect rect = CGRectMake(0, 0, image.size.width, image.size.height);
+    CGContextTranslateCTM(context, 0, image.size.height);
+    CGContextScaleCTM(context, 1.0, -1.0);
+    CGContextDrawImage(context, rect, image.CGImage);
+    CGContextSetBlendMode(context, kCGBlendModeSourceIn);
+    [color setFill];
+    CGContextFillRect(context, rect);
+    UIImage *tinted = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return tinted ?: image;
+}
+
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     if (!bar) {
         return;

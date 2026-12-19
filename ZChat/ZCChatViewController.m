@@ -127,9 +127,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.imageButton.layer.cornerRadius = 6.0;
     self.imageButton.layer.borderWidth = 0.5;
     self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
-    self.imageButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
-    [self.imageButton setTitle:@"图片" forState:UIControlStateNormal];
-    [self.imageButton setTitleColor:ZCTextColor() forState:UIControlStateNormal];
+    self.imageButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.imageButton.imageEdgeInsets = UIEdgeInsetsMake(4.0, 4.0, 4.0, 4.0);
     [self.imageButton addTarget:self action:@selector(imageButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.inputBar addSubview:self.imageButton];
 
@@ -180,7 +179,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.bannerLabel.textColor = ZCBannerTextColor();
     self.inputTopLine.backgroundColor = ZCSeparatorColor();
     self.textField.textColor = ZCTextColor();
-    [self.imageButton setTitleColor:ZCTextColor() forState:UIControlStateNormal];
+
+    // 相机图标：资源是纯黑 + alpha，按主题染色后使用（兼容 iOS 5/6）
+    UIImage *camera = [UIImage imageNamed:@"tab_camera"];
+    [self.imageButton setImage:ZCTintedImage(camera, ZCTextColor()) forState:UIControlStateNormal];
 
     if (ZCIsFlatStyle()) {
         self.inputBar.backgroundColor = ZCInputBarColor();
