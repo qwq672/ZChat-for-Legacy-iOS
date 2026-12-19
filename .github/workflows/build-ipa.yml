@@ -21,7 +21,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential fakeroot rsync curl perl zip unzip xz-utils libxml2 ca-certificates
+            build-essential fakeroot rsync curl perl zip unzip xz-utils ca-certificates
 
       - name: Install Theos
         run: |
