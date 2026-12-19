@@ -1,5 +1,6 @@
 #import "ZCJuboViewController.h"
 #import "ZCJuboPost.h"
+#import "ZCJuboComposeViewController.h"
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
@@ -9,7 +10,6 @@
 static const CGFloat kJuboMargin = 12.0;
 static const CGFloat kJuboAvatarSide = 40.0;
 static const CGFloat kJuboGap = 8.0;
-static const CGFloat kJuboComposePanelHeight = 220.0;
 
 typedef struct {
     CGRect avatarFrame;
@@ -250,7 +250,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
 @end
 
-@interface ZCJuboViewController () <UITableViewDataSource, UITableViewDelegate, ZCJuboCellDelegate, UIActionSheetDelegate, UITextViewDelegate, UIGestureRecognizerDelegate>
+@interface ZCJuboViewController () <UITableViewDataSource, UITableViewDelegate, ZCJuboCellDelegate, UIActionSheetDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray *posts;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -262,15 +262,6 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @property (nonatomic, assign) BOOL loadedOnce;
 @property (nonatomic, copy) NSString *minID;
 @property (nonatomic, copy) NSString *pendingDeleteID;
-
-@property (nonatomic, strong) UIView *composeOverlay;
-@property (nonatomic, strong) UIView *composePanel;
-@property (nonatomic, strong) UITextView *composeTextView;
-@property (nonatomic, strong) UILabel *placeholderLabel;
-@property (nonatomic, strong) UIBarButtonItem *publishButton;
-@property (nonatomic, assign) CGFloat keyboardHeight;
-@property (nonatomic, assign) BOOL composing;
-@property (nonatomic, assign) BOOL publishing;
 @end
 
 @implementation ZCJuboViewController
@@ -319,19 +310,10 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     [self.view addSubview:self.emptyLabel];
 
     [self setupFooterView];
-    [self setupComposePanel];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(applyTheme)
                                                  name:ZCThemeDidChangeNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(keyboardWillShow:)
-                                                 name:UIKeyboardWillShowNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(keyboardWillHide:)
-                                                 name:UIKeyboardWillHideNotification
                                                object:nil];
 
     [self applyTheme];
@@ -352,7 +334,6 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.emptyLabel.frame = CGRectMake(24.0, self.view.bounds.size.height / 2.0 - 20.0,
                                        self.view.bounds.size.width - 48.0, 40.0);
     [self layoutFooterView];
-    [self layoutComposePanelAnimated:NO];
 }
 
 #pragma mark - Theme
@@ -362,13 +343,6 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.separatorColor = ZCSeparatorColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
-    self.composePanel.backgroundColor = ZCSurfaceColor();
-    self.composeTextView.backgroundColor = ZCSurfaceColor();
-    self.composeTextView.textColor = ZCTextColor();
-    self.composeTextView.layer.borderColor = ZCSeparatorColor().CGColor;
-    UIView *hairline = [self.composePanel viewWithTag:9101];
-    hairline.backgroundColor = ZCSeparatorColor();
-    self.placeholderLabel.textColor = ZCMutedTextColor();
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     ZCApplyTabBarAppearance(self.tabBarController.tabBar);
     [self.tableView reloadData];
@@ -470,193 +444,22 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
 #pragma mark - Compose
 
-- (void)setupComposePanel {
-    self.composeOverlay = [[UIView alloc] initWithFrame:self.view.bounds];
-    self.composeOverlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.composeOverlay.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.35];
-    self.composeOverlay.hidden = YES;
-    UITapGestureRecognizer *dismissTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeCompose)];
-    dismissTap.delegate = self;
-    [self.composeOverlay addGestureRecognizer:dismissTap];
-    [self.view addSubview:self.composeOverlay];
-
-    self.composePanel = [[UIView alloc] initWithFrame:CGRectMake(0, self.view.bounds.size.height, self.view.bounds.size.width, kJuboComposePanelHeight)];
-    self.composePanel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    self.composePanel.backgroundColor = ZCSurfaceColor();
-    [self.composeOverlay addSubview:self.composePanel];
-
-    UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44.0)];
-    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    UIBarButtonItem *cancel = [[UIBarButtonItem alloc] initWithTitle:@"取消"
-                                                               style:UIBarButtonItemStyleBordered
-                                                              target:self
-                                                              action:@selector(closeCompose)];
-    UIBarButtonItem *spacer = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
-                                                                             target:nil
-                                                                             action:nil];
-    UIBarButtonItem *title = [[UIBarButtonItem alloc] initWithTitle:@"发巨博"
-                                                              style:UIBarButtonItemStylePlain
-                                                             target:nil
-                                                             action:nil];
-    UIBarButtonItem *publish = [[UIBarButtonItem alloc] initWithTitle:@"发布"
-                                                                style:UIBarButtonItemStyleDone
-                                                               target:self
-                                                               action:@selector(publishTapped)];
-    self.publishButton = publish;
-    [bar setItems:@[cancel, spacer, title, spacer, publish] animated:NO];
-    [self.composePanel addSubview:bar];
-
-    // 面板顶部分隔线，iOS 6 下增强拟物层次
-    UIView *hairline = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 1.0)];
-    hairline.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    hairline.backgroundColor = ZCSeparatorColor();
-    hairline.tag = 9101;
-    [self.composePanel addSubview:hairline];
-
-    self.composeTextView = [[UITextView alloc] initWithFrame:CGRectMake(10.0, 48.0, self.view.bounds.size.width - 20.0, kJuboComposePanelHeight - 58.0)];
-    self.composeTextView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.composeTextView.backgroundColor = ZCSurfaceColor();
-    self.composeTextView.textColor = ZCTextColor();
-    self.composeTextView.font = [UIFont systemFontOfSize:15.0];
-    if (!ZCIsFlatStyle()) {
-        // iOS 6：输入框加描边和圆角，贴近经典拟物输入框样式
-        self.composeTextView.layer.cornerRadius = 6.0;
-        self.composeTextView.layer.borderWidth = 1.0;
-        self.composeTextView.layer.borderColor = ZCSeparatorColor().CGColor;
-        self.composeTextView.clipsToBounds = YES;
-    }
-    self.composeTextView.delegate = self;
-    [self.composePanel addSubview:self.composeTextView];
-
-    self.placeholderLabel = [[UILabel alloc] initWithFrame:CGRectMake(6.0, 6.0, self.composeTextView.bounds.size.width - 12.0, 24.0)];
-    self.placeholderLabel.backgroundColor = [UIColor clearColor];
-    self.placeholderLabel.textColor = ZCMutedTextColor();
-    self.placeholderLabel.font = [UIFont systemFontOfSize:15.0];
-    self.placeholderLabel.text = @"写点什么…";
-    [self.composeTextView addSubview:self.placeholderLabel];
-}
-
 - (void)composeTapped {
-    self.composeTextView.text = @"";
-    self.placeholderLabel.hidden = NO;
-    self.publishing = NO;
-    self.publishButton.enabled = YES;
-    self.composing = YES;
-    self.composeOverlay.hidden = NO;
-    [self layoutComposePanelAnimated:YES];
-    [self.composeTextView becomeFirstResponder];
-}
-
-- (void)closeCompose {
-    if (self.publishing) return; // 发布中不允许关闭，避免状态错乱
-    [self.composeTextView resignFirstResponder];
-    self.composing = NO;
-    self.keyboardHeight = 0;
-    [UIView animateWithDuration:0.2 animations:^{
-        self.composePanel.frame = CGRectMake(0, self.view.bounds.size.height, self.view.bounds.size.width, kJuboComposePanelHeight);
-    } completion:^(BOOL finished) {
-        if (!self.composing) {
-            self.composeOverlay.hidden = YES;
-        }
-    }];
-}
-
-- (void)forceCloseCompose {
-    self.publishing = NO;
-    self.publishButton.enabled = YES;
-    [self.composeTextView resignFirstResponder];
-    self.composing = NO;
-    self.keyboardHeight = 0;
-    [UIView animateWithDuration:0.2 animations:^{
-        self.composePanel.frame = CGRectMake(0, self.view.bounds.size.height, self.view.bounds.size.width, kJuboComposePanelHeight);
-    } completion:^(BOOL finished) {
-        if (!self.composing) {
-            self.composeOverlay.hidden = YES;
-        }
-    }];
-}
-
-- (void)publishTapped {
-    if (self.publishing) return; // 防止连点造成重复发布
-    NSString *text = [self.composeTextView.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (text.length == 0) {
-        [ZCHUD showToastWithText:@"写点什么再发布"];
-        return;
-    }
-    id<ZCChatService> service = [ZCChatClient sharedClient].service;
-    if (!service) {
-        ZCShowAlert(@"无法发布", @"当前未连接，请稍后重试");
-        return;
-    }
-    self.publishing = YES;
-    self.publishButton.enabled = NO;
-    [self.composeTextView resignFirstResponder];
-    [ZCHUD showWithText:@"发布中…"];
+    ZCJuboComposeViewController *compose = [[ZCJuboComposeViewController alloc] init];
     __weak ZCJuboViewController *weakSelf = self;
-    [service postJuboContent:text completion:^(NSError *error) {
+    compose.completion = ^(BOOL published) {
         ZCJuboViewController *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (error) {
-            strongSelf.publishing = NO;
-            strongSelf.publishButton.enabled = YES;
-            [ZCHUD hide];
-            ZCShowAlert(@"发布失败", error.localizedDescription ?: @"请稍后重试");
-            return;
+        if (strongSelf && published) {
+            [strongSelf reloadJubo];
         }
-        [strongSelf forceCloseCompose];
-        [ZCHUD showToastWithText:@"已发布"];
-        [strongSelf reloadJubo];
-    }];
-}
-
-#pragma mark - Keyboard
-
-- (void)keyboardWillShow:(NSNotification *)notification {
-    if (!self.composing) return;
-    CGRect keyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-    keyboardFrame = [self.view convertRect:keyboardFrame fromView:nil];
-    self.keyboardHeight = MAX(0.0, self.view.bounds.size.height - CGRectGetMinY(keyboardFrame));
-    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    [UIView animateWithDuration:duration animations:^{
-        [self layoutComposePanelAnimated:NO];
-    }];
-}
-
-- (void)keyboardWillHide:(NSNotification *)notification {
-    if (!self.composing) return;
-    self.keyboardHeight = 0;
-}
-
-- (void)layoutComposePanelAnimated:(BOOL)animated {
-    if (!self.composing) return;
-    self.composeOverlay.frame = self.view.bounds;
-    CGFloat y = self.view.bounds.size.height - kJuboComposePanelHeight - self.keyboardHeight;
-    CGRect target = CGRectMake(0, y, self.view.bounds.size.width, kJuboComposePanelHeight);
-    if (animated) {
-        [UIView animateWithDuration:0.25 animations:^{
-            self.composePanel.frame = target;
-        }];
+    };
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:compose];
+    ZCApplyNavigationBarAppearance(navigation.navigationBar);
+    if ([self respondsToSelector:@selector(presentViewController:animated:completion:)]) {
+        [self presentViewController:navigation animated:YES completion:nil];
     } else {
-        self.composePanel.frame = target;
+        [self presentModalViewController:navigation animated:YES];
     }
-}
-
-#pragma mark - UITextViewDelegate
-
-- (void)textViewDidChange:(UITextView *)textView {
-    self.placeholderLabel.hidden = textView.text.length > 0;
-}
-
-#pragma mark - UIGestureRecognizerDelegate
-
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer.view == self.composeOverlay) {
-        if (self.publishing) return NO; // 发布中禁止点空白处关闭
-        if ([touch.view isDescendantOfView:self.composePanel]) {
-            return NO;
-        }
-    }
-    return YES;
 }
 
 #pragma mark - Delete

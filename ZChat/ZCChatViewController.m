@@ -134,16 +134,6 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.inputBar addSubview:self.imageButton];
 
     self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    if (ZCIsFlatStyle()) {
-        self.sendButton.backgroundColor = ZCPrimaryBlueColor();
-    } else {
-        // iOS 6：发送按钮用带高光的渐变背景，拟物玻璃质感
-        UIImage *glossy = ZCGlossyGradientImage(ZCShadedHex(0x2E7CF6, 36), ZCShadedHex(0x2E7CF6, -24), 32.0);
-        [self.sendButton setBackgroundImage:glossy forState:UIControlStateNormal];
-        self.sendButton.layer.borderWidth = 0.5;
-        self.sendButton.layer.borderColor = [ZCColorFromHex(ZCShadedHex(0x2E7CF6, -48)) CGColor];
-        self.sendButton.layer.masksToBounds = YES;
-    }
     self.sendButton.layer.cornerRadius = 6.0;
     self.sendButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
     [self.sendButton setTitle:@"发送" forState:UIControlStateNormal];
@@ -188,15 +178,60 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     self.bannerView.backgroundColor = ZCBannerBackgroundColor();
     self.bannerLabel.textColor = ZCBannerTextColor();
-    self.inputBar.backgroundColor = ZCInputBarColor();
     self.inputTopLine.backgroundColor = ZCSeparatorColor();
-    self.textField.backgroundColor = ZCSurfaceColor();
     self.textField.textColor = ZCTextColor();
-    self.textField.layer.borderColor = ZCSeparatorColor().CGColor;
-    self.imageButton.backgroundColor = ZCSurfaceColor();
-    self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
     [self.imageButton setTitleColor:ZCTextColor() forState:UIControlStateNormal];
-    self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+
+    if (ZCIsFlatStyle()) {
+        self.inputBar.backgroundColor = ZCInputBarColor();
+        self.textField.background = nil;
+        self.textField.backgroundColor = ZCSurfaceColor();
+        self.textField.layer.borderWidth = 0.5;
+        self.textField.layer.borderColor = ZCSeparatorColor().CGColor;
+        self.imageButton.backgroundColor = ZCSurfaceColor();
+        [self.imageButton setBackgroundImage:nil forState:UIControlStateNormal];
+        self.imageButton.layer.borderWidth = 0.5;
+        self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
+        [self.sendButton setBackgroundImage:nil forState:UIControlStateNormal];
+        self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+        self.sendButton.layer.borderWidth = 0.0;
+        self.sendButton.titleLabel.shadowColor = nil;
+    } else {
+        // iOS 5/6：输入栏整体拟物化，深色模式换一组暗色参数
+        BOOL dark = ZCIsDarkModeEnabled();
+
+        // 底条：浅灰蓝金属渐变 / 深色近黑渐变
+        UIImage *barImage = ZCGlossyGradientImage(dark ? 0x2C2C30 : 0xF5F7FA,
+                                                  dark ? 0x131316 : 0xD9DEE6,
+                                                  46.0);
+        self.inputBar.backgroundColor = [UIColor colorWithPatternImage:barImage];
+
+        // 输入框：凹槽样式（描边 + 顶部内阴影）
+        self.textField.backgroundColor = [UIColor clearColor];
+        self.textField.layer.borderWidth = 0.0;
+        self.textField.background = ZCInsetFieldBackgroundImage();
+
+        // 图片按钮：浅色/暗色玻璃质感次要按钮
+        UIImage *imageButtonBg = ZCGlossyGradientImage(dark ? 0x3A3A3E : 0xFFFFFF,
+                                                       dark ? 0x1E1E22 : 0xE2E6EC,
+                                                       30.0);
+        self.imageButton.backgroundColor = [UIColor clearColor];
+        [self.imageButton setBackgroundImage:imageButtonBg forState:UIControlStateNormal];
+        self.imageButton.layer.borderWidth = 0.5;
+        self.imageButton.layer.borderColor = ZCColorFromHex(dark ? 0x44444A : 0xB9BEC7).CGColor;
+        self.imageButton.layer.masksToBounds = YES;
+
+        // 发送按钮：玻璃蓝渐变 + 文字刻痕阴影，深色模式用亮一档的蓝
+        unsigned int sendBase = dark ? 0x4A9BFF : 0x2E7CF6;
+        UIImage *sendBg = ZCGlossyGradientImage(ZCShadedHex(sendBase, 36), ZCShadedHex(sendBase, -24), 32.0);
+        self.sendButton.backgroundColor = [UIColor clearColor];
+        [self.sendButton setBackgroundImage:sendBg forState:UIControlStateNormal];
+        self.sendButton.layer.borderWidth = 0.5;
+        self.sendButton.layer.borderColor = ZCColorFromHex(ZCShadedHex(sendBase, -48)).CGColor;
+        self.sendButton.layer.masksToBounds = YES;
+        self.sendButton.titleLabel.shadowColor = [UIColor colorWithWhite:0.0 alpha:0.35];
+        self.sendButton.titleLabel.shadowOffset = CGSizeMake(0.0, -1.0);
+    }
     [self.tableView reloadData];
 }
 

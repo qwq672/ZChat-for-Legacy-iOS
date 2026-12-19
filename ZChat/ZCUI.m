@@ -158,6 +158,51 @@ UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFl
     return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
 }
 
+UIImage *ZCInsetFieldBackgroundImage(void) {
+    BOOL dark = ZCIsDarkModeEnabled();
+    CGFloat radius = 6.0;
+    CGSize size = CGSizeMake(24.0, 40.0);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 1.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGRect rect = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+
+    // 底色：浅色纯白，深色近黑
+    [ZCColorFromHex(dark ? 0x1C1C1E : 0xFFFFFF) setFill];
+    [path fill];
+
+    // 顶部内阴影：iOS 6 输入框「嵌进去」的关键
+    CGContextSaveGState(context);
+    [path addClip];
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    UIColor *shadowTop = [UIColor colorWithWhite:0.0 alpha:dark ? 0.45 : 0.16];
+    UIColor *shadowBottom = [UIColor colorWithWhite:0.0 alpha:0.0];
+    NSArray *colors = @[(__bridge id)shadowTop.CGColor, (__bridge id)shadowBottom.CGColor];
+    CGFloat locations[2] = {0.0, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
+    if (gradient) {
+        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(0, 6.0), 0);
+        CGGradientRelease(gradient);
+    }
+    CGColorSpaceRelease(colorSpace);
+    CGContextRestoreGState(context);
+
+    // 描边
+    [ZCColorFromHex(dark ? 0x3A3A3C : 0xB9BEC7) setStroke];
+    path.lineWidth = 1.0;
+    [path stroke];
+
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) {
+        return nil;
+    }
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:)]) {
+        return [image resizableImageWithCapInsets:UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0)];
+    }
+    return image;
+}
+
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     if (!bar) {
         return;

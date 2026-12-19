@@ -26,6 +26,8 @@ UIColor *ZCBubbleRecalledColor(void);
 // iOS 6 拟物风格：带高光、顶部亮线、底部暗线的纵向渐变图（可用于导航栏、标签栏、按钮背景）
 unsigned int ZCShadedHex(unsigned int hex, NSInteger delta);
 UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height);
+// iOS 5/6 拟物「凹槽」输入框背景：圆角矩形 + 描边 + 顶部内阴影，可拉伸；深色模式自动适配
+UIImage *ZCInsetFieldBackgroundImage(void);
 
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar);
 void ZCApplyTabBarAppearance(UITabBar *tabBar);
