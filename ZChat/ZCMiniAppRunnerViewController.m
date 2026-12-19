@@ -67,30 +67,13 @@
         ZCShowAlert(@"无法打开", @"小程序数据不完整");
         return;
     }
+    // 直接加载服务端托管入口：单文件/多文件小程序都能跑，
+    // 页面自带 iOS 6 兼容 polyfill（与 AppDoge 小程序运行页同一入口）
     [self.spinner startAnimating];
     [service touchMiniAppWithRID:rid];
-    __weak ZCMiniAppRunnerViewController *weakSelf = self;
-    [service fetchMiniAppDetailWithRID:rid completion:^(NSDictionary *detail, NSError *error) {
-        ZCMiniAppRunnerViewController *strongSelf = weakSelf;
-        if (!strongSelf) return;
-        [strongSelf.spinner stopAnimating];
-        if (error) {
-            ZCShowAlert(@"打开失败", error.localizedDescription ?: @"请稍后重试");
-            return;
-        }
-        NSString *name = ZCStringValue(detail[@"name"]);
-        if (name.length > 0) {
-            strongSelf.title = name;
-        }
-        NSString *html = ZCStringValue(detail[@"html"]);
-        if (html.length == 0) {
-            // 多文件小程序暂不支持，引导到网页端
-            ZCShowAlert(@"暂不支持", @"这个小程序由多个文件组成，请在网页端打开");
-            return;
-        }
-        strongSelf.loadedOnce = YES;
-        [strongSelf.webView loadHTMLString:html baseURL:nil];
-    }];
+    self.loadedOnce = YES;
+    NSString *urlString = [NSString stringWithFormat:@"https://zchat.appdoge.cn/miniapp.php?rid=%@", rid];
+    [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:urlString]]];
 }
 
 #pragma mark - 更多
@@ -99,6 +82,7 @@
     UIActionSheet *sheet = [[UIActionSheet alloc] init];
     sheet.delegate = self;
     [sheet addButtonWithTitle:@"刷新"];
+    [sheet addButtonWithTitle:@"在浏览器打开"];
     if (self.isMine) {
         [sheet addButtonWithTitle:@"删除"];
         sheet.destructiveButtonIndex = sheet.numberOfButtons - 1;
@@ -119,6 +103,13 @@
             [self.webView reload];
         } else {
             [self loadApp];
+        }
+    } else if ([title isEqualToString:@"在浏览器打开"]) {
+        // AppDoge 免登录落地页，Safari 里可直接运行
+        NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
+        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://appdoge.cn/mini/%@", rid]];
+        if (url && ![[UIApplication sharedApplication] openURL:url]) {
+            ZCShowAlert(@"无法打开", @"请检查网络后重试");
         }
     } else if ([title isEqualToString:@"举报"]) {
         UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"举报小程序"
