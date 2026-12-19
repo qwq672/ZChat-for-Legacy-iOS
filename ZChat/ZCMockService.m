@@ -24,6 +24,8 @@
 @property (nonatomic, assign) NSInteger seqCounter;
 @property (nonatomic, assign) BOOL queuedServerMessage;
 @property (nonatomic, strong) NSMutableArray *juboPosts;
+@property (nonatomic, assign) BOOL mockCheckinToday;
+@property (nonatomic, assign) NSInteger mockCheckinStreak;
 @end
 
 @implementation ZCMockService
@@ -971,6 +973,56 @@
     // 本地演示模式：直接在本地标记撤回
     [self.store markMessageRecalledWithID:messageID];
     [self notifyMessagesChangedForPeer:peerID];
+    if (completion) completion(nil);
+}
+
+#pragma mark - Z积分与签到（演示数据）
+
+- (NSInteger)zPointsBalance { return 120; }
+- (BOOL)checkinToday { return _mockCheckinToday; }
+- (NSInteger)checkinStreak { return _mockCheckinStreak; }
+- (NSInteger)checkinGain { return 5; }
+
+- (void)checkinWithCompletion:(ZCCheckinCompletion)completion {
+    if (_mockCheckinToday) {
+        if (completion) completion(0, _mockCheckinStreak, ZCMakeError(ZCChatServiceErrorInvalidInput, @"今天已经签到过了"));
+        return;
+    }
+    _mockCheckinToday = YES;
+    _mockCheckinStreak += 1;
+    if (completion) completion(5, _mockCheckinStreak, nil);
+}
+
+- (void)fetchPointHistoryWithCompletion:(ZCPointHistoryCompletion)completion {
+    NSArray *items = @[
+        @{@"reason": @"每日签到", @"delta": @5},
+        @{@"reason": @"新人礼包", @"delta": @50}
+    ];
+    if (completion) completion(items, nil);
+}
+
+- (void)redeemCode:(NSString *)code completion:(ZCRedeemCompletion)completion {
+    if (completion) completion(0, ZCMakeError(ZCChatServiceErrorInvalidInput, @"演示模式不支持兑换"));
+}
+
+#pragma mark - 小程序（演示数据为空）
+
+- (void)fetchMiniAppsWithCompletion:(ZCMiniAppsCompletion)completion {
+    if (completion) completion(@[], @[], nil);
+}
+
+- (void)fetchMiniAppDetailWithRID:(NSString *)rid completion:(ZCMiniAppDetailCompletion)completion {
+    if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"小程序不存在"));
+}
+
+- (void)touchMiniAppWithRID:(NSString *)rid {
+}
+
+- (void)reportMiniAppWithRID:(NSString *)rid reason:(NSString *)reason completion:(ZCErrorCompletion)completion {
+    if (completion) completion(nil);
+}
+
+- (void)deleteMiniAppWithID:(NSString *)appID completion:(ZCErrorCompletion)completion {
     if (completion) completion(nil);
 }
 

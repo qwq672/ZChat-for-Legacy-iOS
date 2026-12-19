@@ -7,6 +7,7 @@
 #import "ZCListCell.h"
 #import "ZCChatViewController.h"
 #import "ZCFriendInfoViewController.h"
+#import "ZCPointsViewController.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
@@ -414,7 +415,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
     if (section == 1) return 1;
-    if (section == 2) return 2;
+    if (section == 2) return 3;
     if (section == 3) return 2;
     return 1;
 }
@@ -481,6 +482,10 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                           action:@selector(darkModeSwitchChanged:)];
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
+            [cell configureWithTitle:@"Z积分"
+                               value:[NSString stringWithFormat:@"%ld", (long)service.zPointsBalance]
+                         showChevron:YES];
+        } else if (indexPath.row == 1) {
             unsigned long long size = [[ZCImageLoader sharedLoader] cacheSizeOnDisk];
             [cell configureWithTitle:@"清空缓存" value:ZCFormatByteSize(size) showChevron:YES];
         } else {
@@ -511,6 +516,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         return;
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
+            ZCPointsViewController *points = [[ZCPointsViewController alloc] init];
+            [self.navigationController pushViewController:points animated:YES];
+        } else if (indexPath.row == 1) {
             [self clearCacheTapped];
         } else {
             ZCAboutViewController *about = [[ZCAboutViewController alloc] init];

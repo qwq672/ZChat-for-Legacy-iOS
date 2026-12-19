@@ -39,6 +39,11 @@ typedef void (^ZCGroupMembersCompletion)(NSArray *members, NSError *error);
 typedef void (^ZCGroupCompletion)(ZCContact *group, NSError *error);
 typedef void (^ZCGroupsCompletion)(NSArray *groups, NSError *error);
 typedef void (^ZCJuboCompletion)(NSArray *posts, BOOL hasMore, NSError *error);
+typedef void (^ZCCheckinCompletion)(NSInteger gain, NSInteger streak, NSError *error);
+typedef void (^ZCPointHistoryCompletion)(NSArray *items, NSError *error);
+typedef void (^ZCRedeemCompletion)(NSInteger credit, NSError *error);
+typedef void (^ZCMiniAppsCompletion)(NSArray *mine, NSArray *all, NSError *error);
+typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -50,6 +55,12 @@ typedef void (^ZCJuboCompletion)(NSArray *posts, BOOL hasMore, NSError *error);
 @property (nonatomic, copy, readonly) NSString *officialAvatar;
 @property (nonatomic, assign, readonly) BOOL connected;
 @property (nonatomic, strong, readonly) NSArray *contacts;
+
+// Z积分（来自 get_initial_data，签到/兑换后本地同步更新）
+@property (nonatomic, assign, readonly) NSInteger zPointsBalance;
+@property (nonatomic, assign, readonly) BOOL checkinToday;
+@property (nonatomic, assign, readonly) NSInteger checkinStreak;
+@property (nonatomic, assign, readonly) NSInteger checkinGain;
 
 - (void)loginWithUsername:(NSString *)username
                  password:(NSString *)password
@@ -106,5 +117,17 @@ typedef void (^ZCJuboCompletion)(NSArray *posts, BOOL hasMore, NSError *error);
 - (void)setActivePeerID:(NSString *)peerID;
 // 撤回消息：自己的消息可撤；群主/管理员可撤群内他人消息（与服务端规则一致）
 - (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion;
+
+// Z积分与签到
+- (void)checkinWithCompletion:(ZCCheckinCompletion)completion;
+- (void)fetchPointHistoryWithCompletion:(ZCPointHistoryCompletion)completion;
+- (void)redeemCode:(NSString *)code completion:(ZCRedeemCompletion)completion;
+
+// 小程序
+- (void)fetchMiniAppsWithCompletion:(ZCMiniAppsCompletion)completion;
+- (void)fetchMiniAppDetailWithRID:(NSString *)rid completion:(ZCMiniAppDetailCompletion)completion;
+- (void)touchMiniAppWithRID:(NSString *)rid;
+- (void)reportMiniAppWithRID:(NSString *)rid reason:(NSString *)reason completion:(ZCErrorCompletion)completion;
+- (void)deleteMiniAppWithID:(NSString *)appID completion:(ZCErrorCompletion)completion;
 
 @end

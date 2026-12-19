@@ -76,6 +76,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, copy, readwrite) NSString *officialUsername;
 @property (nonatomic, copy, readwrite) NSString *officialAvatar;
 @property (nonatomic, strong, readwrite) NSArray *contacts;
+@property (nonatomic, assign, readwrite) NSInteger zPointsBalance;
+@property (nonatomic, assign, readwrite) BOOL checkinToday;
+@property (nonatomic, assign, readwrite) NSInteger checkinStreak;
+@property (nonatomic, assign, readwrite) NSInteger checkinGain;
 
 @property (nonatomic, strong) ZCStore *store;
 @property (nonatomic, copy) NSString *storeAccountKey;
@@ -547,6 +551,19 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.officialAvatar = ZCStringValue(data[@"officialAvatar"]);
     if (data[@"userAvatar"] != nil) {
         self.currentUserAvatar = ZCStringValue(data[@"userAvatar"]);
+    }
+    // Z积分与签到状态
+    if (data[@"dogeBalance"] != nil) {
+        self.zPointsBalance = [data[@"dogeBalance"] integerValue];
+    }
+    if (data[@"checkinToday"] != nil) {
+        self.checkinToday = [data[@"checkinToday"] boolValue];
+    }
+    if (data[@"checkinStreak"] != nil) {
+        self.checkinStreak = [data[@"checkinStreak"] integerValue];
+    }
+    if (data[@"checkinGain"] != nil) {
+        self.checkinGain = [data[@"checkinGain"] integerValue];
     }
     [self.avatarsByUserID removeAllObjects];
     if (self.currentUserID.length > 0 && self.currentUserAvatar.length > 0) {
@@ -2322,6 +2339,174 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     [self sortContactsAndNotify:YES];
     [self notifyMessagesChangedForPeer:peerID];
+}
+
+#pragma mark - Z积分与签到
+
+- (void)checkinWithCompletion:(ZCCheckinCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(0, 0, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    __weak ZCRemoteService *weakSelf = self;
+    [self postAction:@"checkin" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        ZCRemoteService *strongSelf = weakSelf;
+        if (error) {
+            if (completion) completion(0, 0, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSInteger gain = [data[@"gain"] integerValue];
+        NSInteger streak = [data[@"streak"] integerValue];
+        if (strongSelf) {
+            if (data[@"balance"] != nil) strongSelf.zPointsBalance = [data[@"balance"] integerValue];
+            strongSelf.checkinToday = YES;
+            strongSelf.checkinStreak = streak;
+            if (gain > 0) strongSelf.checkinGain = gain;
+        }
+        if (completion) completion(gain, streak, nil);
+    }];
+}
+
+- (void)fetchPointHistoryWithCompletion:(ZCPointHistoryCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"get_point_history" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *items = [data[@"items"] isKindOfClass:[NSArray class]] ? data[@"items"] : @[];
+        if (completion) completion(items, nil);
+    }];
+}
+
+- (void)redeemCode:(NSString *)code completion:(ZCRedeemCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(0, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmed = [code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        if (completion) completion(0, ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入兑换码"));
+        return;
+    }
+    __weak ZCRemoteService *weakSelf = self;
+    [self postAction:@"redeem_code" params:@{@"code": trimmed} completion:^(NSDictionary *response, NSError *error) {
+        ZCRemoteService *strongSelf = weakSelf;
+        if (error) {
+            if (completion) completion(0, error);
+            return;
+        }
+        if (![response[@"success"] boolValue]) {
+            NSString *msg = ZCStringValue(response[@"msg"]);
+            if (completion) completion(0, ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"兑换失败"));
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        if (strongSelf && data[@"balance"] != nil) {
+            strongSelf.zPointsBalance = [data[@"balance"] integerValue];
+        }
+        if (completion) completion([data[@"credit"] integerValue], nil);
+    }];
+}
+
+#pragma mark - 小程序
+
+- (void)fetchMiniAppsWithCompletion:(ZCMiniAppsCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"miniapps_list" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, nil, error);
+            return;
+        }
+        if (![response[@"success"] boolValue]) {
+            NSString *msg = ZCStringValue(response[@"msg"]);
+            if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"加载失败"));
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *mine = [data[@"mine"] isKindOfClass:[NSArray class]] ? data[@"mine"] : @[];
+        NSArray *all = [data[@"all"] isKindOfClass:[NSArray class]] ? data[@"all"] : @[];
+        if (completion) completion(mine, all, nil);
+    }];
+}
+
+- (void)fetchMiniAppDetailWithRID:(NSString *)rid completion:(ZCMiniAppDetailCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (rid.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"小程序不存在"));
+        return;
+    }
+    [self postAction:@"miniapp_detail" params:@{@"rid": rid} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        if (![response[@"success"] boolValue]) {
+            NSString *msg = ZCStringValue(response[@"msg"]);
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"打开失败"));
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        if (completion) completion(data, nil);
+    }];
+}
+
+- (void)touchMiniAppWithRID:(NSString *)rid {
+    if (!self.loggedIn || rid.length == 0) return;
+    [self postAction:@"miniapp_touch" params:@{@"rid": rid} completion:nil];
+}
+
+- (void)reportMiniAppWithRID:(NSString *)rid reason:(NSString *)reason completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmed = [reason stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length > 200) {
+        trimmed = [trimmed substringToIndex:200];
+    }
+    [self postAction:@"miniapp_report" params:@{@"rid": rid ?: @"", @"reason": trimmed ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        if (![response[@"success"] boolValue]) {
+            NSString *msg = ZCStringValue(response[@"msg"]);
+            if (completion) completion(ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"举报失败"));
+            return;
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)deleteMiniAppWithID:(NSString *)appID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"miniapp_delete" params:@{@"id": appID ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        if (![response[@"success"] boolValue]) {
+            NSString *msg = ZCStringValue(response[@"msg"]);
+            if (completion) completion(ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"删除失败"));
+            return;
+        }
+        if (completion) completion(nil);
+    }];
 }
 
 - (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {

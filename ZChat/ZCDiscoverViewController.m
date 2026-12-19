@@ -6,6 +6,7 @@
 #import "ZCListCell.h"
 #import "ZCGroupInfoViewController.h"
 #import "ZCJuboViewController.h"
+#import "ZCMiniAppsViewController.h"
 
 @interface ZCDiscoverGroupsViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -141,7 +142,7 @@
     self.rows = @[
         @{@"title": @"发现群聊", @"right": @"", @"chevron": @YES, @"action": @"groups"},
         @{@"title": @"巨博", @"right": @"", @"chevron": @YES, @"action": @"jubo"},
-        @{@"title": @"小程序", @"right": @"敬请期待", @"chevron": @NO, @"action": @"miniapp"}
+        @{@"title": @"小程序", @"right": @"", @"chevron": @YES, @"action": @"miniapp"}
     ];
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -208,6 +209,9 @@
     } else if ([action isEqualToString:@"jubo"]) {
         ZCJuboViewController *jubo = [[ZCJuboViewController alloc] init];
         [self.navigationController pushViewController:jubo animated:YES];
+    } else if ([action isEqualToString:@"miniapp"]) {
+        ZCMiniAppsViewController *miniApps = [[ZCMiniAppsViewController alloc] init];
+        [self.navigationController pushViewController:miniApps animated:YES];
     } else {
         ZCShowAlert(@"敬请期待", [NSString stringWithFormat:@"%@功能将在后续版本支持", row[@"title"]]);
     }
