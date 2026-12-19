@@ -32,7 +32,6 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 @property (nonatomic, strong) NSCache *memoryCache;
 @property (nonatomic, strong) NSMutableDictionary *pendingRequests;
 @property (nonatomic, copy) NSString *cacheDirectory;
-@property (nonatomic, strong) dispatch_queue_t workQueue;
 @end
 
 @implementation ZCImageLoader
@@ -52,7 +51,6 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         _memoryCache = [[NSCache alloc] init];
         _memoryCache.countLimit = 80;
         _pendingRequests = [NSMutableDictionary dictionary];
-        _workQueue = dispatch_queue_create("com.zchat.image-loader", DISPATCH_QUEUE_CONCURRENT);
         NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *cacheRoot = caches.count > 0 ? caches[0] : NSTemporaryDirectory();
         _cacheDirectory = [[cacheRoot stringByAppendingPathComponent:@"ZChatImages"] copy];
@@ -169,7 +167,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     }
 
     if ([ZCImageLoader isDataURLString:trimmed]) {
-        dispatch_async(self.workQueue, ^{
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             UIImage *image = nil;
             NSRange comma = [trimmed rangeOfString:@"base64,"];
             if (comma.location != NSNotFound) {
@@ -182,7 +180,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         return;
     }
     if ([self isLocalFilePath:trimmed]) {
-        dispatch_async(self.workQueue, ^{
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             NSData *data = [NSData dataWithContentsOfFile:trimmed];
             UIImage *image = ZCDecodeThumbnail(data, maxPixelSize);
             [self finishKey:key image:image];
@@ -193,7 +191,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     // Remote image: serve from disk cache when available.
     NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
     if (diskData.length > 0) {
-        dispatch_async(self.workQueue, ^{
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
             if (image) {
                 [self finishKey:key image:image];
@@ -268,7 +266,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 
 - (void)cacheAndDecodeData:(NSData *)data key:(NSString *)key maxPixelSize:(CGFloat)maxPixelSize {
     NSData *copied = [data copy];
-    dispatch_async(self.workQueue, ^{
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         UIImage *image = ZCDecodeThumbnail(copied, maxPixelSize);
         if (image) {
             [copied writeToFile:[self diskPathForKey:key] atomically:YES];

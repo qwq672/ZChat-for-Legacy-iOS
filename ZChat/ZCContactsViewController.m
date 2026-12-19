@@ -180,7 +180,6 @@
     self.tableView.rowHeight = 68.0;
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    [self.tableView registerClass:[ZCContactCell class] forCellReuseIdentifier:@"ZCContactCell"];
     [self.view addSubview:self.tableView];
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 34.0)];
@@ -369,7 +368,10 @@
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    ZCContactCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCContactCell" forIndexPath:indexPath];
+    ZCContactCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCContactCell"];
+    if (!cell) {
+        cell = [[ZCContactCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCContactCell"];
+    }
     ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
     [cell configureWithContact:contact];
     return cell;

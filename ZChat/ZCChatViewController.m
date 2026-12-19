@@ -74,7 +74,6 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.allowsSelection = NO;
-    [self.tableView registerClass:[ZCMessageCell class] forCellReuseIdentifier:@"ZCMessageCell"];
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tableViewTapped:)];
     tap.cancelsTouchesInView = NO;
     [self.tableView addGestureRecognizer:tap];
@@ -642,7 +641,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    ZCMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMessageCell" forIndexPath:indexPath];
+    ZCMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMessageCell"];
+    if (!cell) {
+        cell = [[ZCMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCMessageCell"];
+    }
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
     id<ZCChatService> service = [self service];
     NSString *currentUserID = service.currentUserID;
