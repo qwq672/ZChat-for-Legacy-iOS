@@ -46,7 +46,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
         contentFrame = CGRectMake(bubbleX + 4.0, top + 4.0, ZCImageBubbleSide, ZCImageBubbleSide);
     } else {
-        UIFont *font = [UIFont systemFontOfSize:15.0];
+        BOOL emoji = !recalled && [message.msgType isEqualToString:@"emoji"];
+        UIFont *font = [UIFont systemFontOfSize:emoji ? 24.0 : 15.0];
         CGFloat maxTextWidth = MAX(40.0, maxBubbleWidth - 20.0);
         NSString *text = [message displayText];
         if (text.length == 0) {
@@ -234,8 +235,21 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         _timeLabel.font = [UIFont systemFontOfSize:10.0];
         _timeLabel.textColor = ZCMutedTextColor();
         [self.contentView addSubview:_timeLabel];
+
+        UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+        longPress.minimumPressDuration = 0.5;
+        [self.contentView addGestureRecognizer:longPress];
     }
     return self;
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) {
+        return;
+    }
+    if ([self.actionDelegate respondsToSelector:@selector(messageCellDidLongPress:)]) {
+        [self.actionDelegate messageCellDidLongPress:self];
+    }
 }
 
 - (void)prepareForReuse {
@@ -361,6 +375,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.imageSpinner.hidden = YES;
         self.imageHintLabel.hidden = YES;
         self.messageLabel.text = [message displayText];
+        self.messageLabel.font = [UIFont systemFontOfSize:[message.msgType isEqualToString:@"emoji"] && !message.recalled ? 24.0 : 15.0];
         if (message.recalled) {
             self.messageLabel.textColor = ZCMutedTextColor();
         } else {

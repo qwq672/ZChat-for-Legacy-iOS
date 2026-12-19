@@ -2324,6 +2324,42 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     [self notifyMessagesChangedForPeer:peerID];
 }
 
+- (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *msgID = ZCStringValue(messageID);
+    if (msgID.length == 0 || [msgID longLongValue] <= 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"消息尚未同步，请稍后再试"));
+        return;
+    }
+    BOOL isGroup = ZCIsGroupChatKey(peerID);
+    NSMutableDictionary *frame = [NSMutableDictionary dictionary];
+    frame[@"type"] = isGroup ? @"recall_group" : @"recall_private";
+    frame[@"msg_id"] = @([msgID longLongValue]);
+    if (isGroup) {
+        frame[@"group_id"] = @([ZCChatIDFromKey(peerID) longLongValue]);
+    }
+    [self sendWebSocketFrameOrQueue:frame];
+
+    // 乐观更新：本地立即标记撤回，服务端 recall 推送到达后是幂等合并
+    NSString *changedPeer = [self.store markMessageRecalledWithID:msgID];
+    if (changedPeer.length > 0) {
+        ZCContact *contact = self.contactsByID[changedPeer];
+        if (contact) {
+            ZCMessage *last = [self.store lastMessageForPeer:changedPeer];
+            if (last && [last.messageID isEqualToString:msgID]) {
+                contact.lastMessage = [self previewForLastMessage:last peerID:contact.userID];
+                contact.lastTime = last.createdAt;
+            }
+        }
+        [self sortContactsAndNotify:YES];
+        [self notifyMessagesChangedForPeer:changedPeer];
+    }
+    if (completion) completion(nil);
+}
+
 - (void)handleRecall:(NSDictionary *)message {
     NSString *msgID = ZCStringValue(message[@"msg_id"]);
     if (msgID.length == 0) {

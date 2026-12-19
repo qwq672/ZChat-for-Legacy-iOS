@@ -967,4 +967,11 @@
     _activePeerID = [peerID copy];
 }
 
+- (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    // 本地演示模式：直接在本地标记撤回
+    [self.store markMessageRecalledWithID:messageID];
+    [self notifyMessagesChangedForPeer:peerID];
+    if (completion) completion(nil);
+}
+
 @end

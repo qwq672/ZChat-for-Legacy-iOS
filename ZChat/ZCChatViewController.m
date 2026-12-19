@@ -12,6 +12,7 @@
 static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
 static const NSInteger kZCActionSheetTagAvatarSource = 3;
+static const NSInteger kZCActionSheetTagMessage = 4;
 
 typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCPickerPurposeSendImage = 0,
@@ -19,7 +20,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCPickerPurposeGroupAvatar
 };
 
-@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate>
+@property (nonatomic, strong) ZCMessage *pendingActionMessage;
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, copy) NSString *peerName;
 @property (nonatomic, strong) UITableView *tableView;
@@ -535,6 +537,14 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet.tag == kZCActionSheetTagMessage) {
+        if (buttonIndex != actionSheet.cancelButtonIndex) {
+            [self handleMessageActionWithTitle:[actionSheet buttonTitleAtIndex:buttonIndex]];
+        } else {
+            self.pendingActionMessage = nil;
+        }
+        return;
+    }
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
     if (actionSheet.tag == kZCActionSheetTagMore) {
         if ([title isEqualToString:@"修改我的头像"]) {
@@ -778,12 +788,121 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             avatarName = message.senderName.length > 0 ? message.senderName : (self.peerName.length > 0 ? self.peerName : self.peerID);
         }
     }
+    cell.actionDelegate = self;
     [cell configureWithMessage:message
                       outgoing:outgoing
                        isGroup:isGroup
                     avatarPath:avatarPath
                     avatarName:avatarName];
     return cell;
+}
+
+#pragma mark - Message actions
+
+- (void)messageCellDidLongPress:(ZCMessageCell *)cell {
+    NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
+    if (!indexPath || (NSUInteger)indexPath.row >= self.messages.count) {
+        return;
+    }
+    ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    if (message.recalled || message.pending) {
+        return;
+    }
+    self.pendingActionMessage = message;
+
+    id<ZCChatService> service = [self service];
+    NSString *currentUserID = service.currentUserID;
+    BOOL outgoing = [message isOutgoingForUser:currentUserID];
+    BOOL isGroup = ZCIsGroupChatKey(self.peerID);
+
+    // 撤回规则与服务端一致：自己的消息可撤；群主/管理员可撤群内他人消息
+    BOOL canRecall = outgoing;
+    if (!canRecall && isGroup) {
+        for (ZCContact *contact in service.contacts) {
+            if ([contact.userID isEqualToString:self.peerID] &&
+                ([contact.role isEqualToString:@"owner"] || [contact.role isEqualToString:@"admin"])) {
+                canRecall = YES;
+                break;
+            }
+        }
+    }
+    BOOL canCopy = ([message.msgType isEqualToString:@"text"] || [message.msgType isEqualToString:@"emoji"]) &&
+                   [message.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0;
+    BOOL isImage = [message.msgType isEqualToString:@"image"];
+
+    NSMutableArray *buttons = [NSMutableArray array];
+    if (canCopy) [buttons addObject:@"复制"];
+    if (isImage) [buttons addObject:@"保存图片"];
+    if (buttons.count == 0 && !canRecall) {
+        return;
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] init];
+    sheet.delegate = self;
+    sheet.tag = kZCActionSheetTagMessage;
+    for (NSString *title in buttons) {
+        [sheet addButtonWithTitle:title];
+    }
+    if (canRecall) {
+        [sheet addButtonWithTitle:@"撤回"];
+        sheet.destructiveButtonIndex = sheet.numberOfButtons - 1;
+    }
+    [sheet addButtonWithTitle:@"取消"];
+    sheet.cancelButtonIndex = sheet.numberOfButtons - 1;
+    [sheet showInView:self.view];
+}
+
+- (void)handleMessageActionWithTitle:(NSString *)title {
+    ZCMessage *message = self.pendingActionMessage;
+    self.pendingActionMessage = nil;
+    if (!message || title.length == 0) {
+        return;
+    }
+    if ([title isEqualToString:@"复制"]) {
+        [UIPasteboard generalPasteboard].string = message.text ?: @"";
+        [ZCHUD showToastWithText:@"已复制"];
+        return;
+    }
+    if ([title isEqualToString:@"保存图片"]) {
+        [self saveMessageImageToLibrary:message];
+        return;
+    }
+    if ([title isEqualToString:@"撤回"]) {
+        id<ZCChatService> service = [self service];
+        if (!service) return;
+        [service recallMessageWithID:message.messageID peerID:self.peerID completion:^(NSError *error) {
+            if (error) {
+                ZCShowAlert(@"撤回失败", error.localizedDescription ?: @"请稍后重试");
+                return;
+            }
+            [ZCHUD showToastWithText:@"已撤回"];
+        }];
+    }
+}
+
+- (void)saveMessageImageToLibrary:(ZCMessage *)message {
+    NSString *content = message.text ?: @"";
+    if (content.length == 0) {
+        [ZCHUD showToastWithText:@"图片不可用"];
+        return;
+    }
+    [ZCHUD showWithText:@"正在保存…"];
+    [[ZCImageLoader sharedLoader] loadImageForContent:content maxPixelSize:1600.0 completion:^(UIImage *image) {
+        if (!image) {
+            [ZCHUD hide];
+            ZCShowAlert(@"保存失败", @"图片加载失败，请稍后重试");
+            return;
+        }
+        UIImageWriteToSavedPhotosAlbum(image, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+    }];
+}
+
+- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
+    if (error) {
+        [ZCHUD hide];
+        ZCShowAlert(@"保存失败", error.localizedDescription ?: @"请稍后重试");
+    } else {
+        [ZCHUD showToastWithText:@"已保存到相册"];
+    }
 }
 
 @end

@@ -104,5 +104,7 @@ typedef void (^ZCJuboCompletion)(NSArray *posts, BOOL hasMore, NSError *error);
 - (void)markReadWithPeer:(NSString *)peerID;
 - (NSInteger)unreadCountForPeer:(NSString *)peerID;
 - (void)setActivePeerID:(NSString *)peerID;
+// 撤回消息：自己的消息可撤；群主/管理员可撤群内他人消息（与服务端规则一致）
+- (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion;
 
 @end

@@ -308,6 +308,11 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
     if ([msgType isEqualToString:@"voice"]) {
         return @"[语音]";
     }
+    if ([msgType isEqualToString:@"emoji"]) {
+        // 表情消息直接预览原文，不再显示 [emoji]
+        NSString *emojiPreview = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        return emojiPreview.length > 0 ? emojiPreview : @"[表情]";
+    }
     if (msgType.length > 0 && ![msgType isEqualToString:@"text"] && ![msgType isEqualToString:@"system"]) {
         return [NSString stringWithFormat:@"[%@]", msgType];
     }

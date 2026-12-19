@@ -1,7 +1,15 @@
 #import <UIKit/UIKit.h>
 #import "ZCMessage.h"
 
+@class ZCMessageCell;
+
+@protocol ZCMessageCellActionDelegate <NSObject>
+- (void)messageCellDidLongPress:(ZCMessageCell *)cell;
+@end
+
 @interface ZCMessageCell : UITableViewCell
+
+@property (nonatomic, weak) id<ZCMessageCellActionDelegate> actionDelegate;
 
 + (CGFloat)cellHeightForMessage:(ZCMessage *)message
                           width:(CGFloat)width

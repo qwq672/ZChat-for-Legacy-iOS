@@ -31,6 +31,10 @@
                                                                               style:UIBarButtonItemStyleBordered
                                                                              target:self
                                                                              action:@selector(closeTapped)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"保存"
+                                                                             style:UIBarButtonItemStyleBordered
+                                                                            target:self
+                                                                            action:@selector(saveTapped)];
 
     self.imageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
     self.imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -81,6 +85,23 @@
             strongSelf.hintLabel.text = @"图片加载失败";
         }
     }];
+}
+
+- (void)saveTapped {
+    UIImage *image = self.imageView.image;
+    if (!image) {
+        [ZCHUD showToastWithText:@"图片还没加载好"];
+        return;
+    }
+    UIImageWriteToSavedPhotosAlbum(image, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+}
+
+- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
+    if (error) {
+        ZCShowAlert(@"保存失败", error.localizedDescription ?: @"请稍后重试");
+    } else {
+        [ZCHUD showToastWithText:@"已保存到相册"];
+    }
 }
 
 - (void)closeTapped {
