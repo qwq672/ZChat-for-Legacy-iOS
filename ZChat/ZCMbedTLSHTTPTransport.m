@@ -15,6 +15,12 @@
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/error.h"
 
+// MBEDTLS_NET_C is disabled (we use our own sockets); reuse the same
+// numeric error codes so mbedtls_strerror stays meaningful.
+#define ZC_ZC_MBEDTLS_ERR_NET_RECV_FAILED  (-0x004C)
+#define ZC_ZC_MBEDTLS_ERR_NET_SEND_FAILED  (-0x004E)
+#define ZC_ZC_MBEDTLS_ERR_NET_CONN_RESET   (-0x0050)
+
 static const NSTimeInterval ZCMbedTLSConnectTimeout = 20.0;
 static const NSTimeInterval ZCMbedTLSIOTimeout = 45.0;
 static const NSInteger ZCMbedTLSMaxRedirects = 5;
@@ -72,10 +78,10 @@ static int ZCMbedBIORecv(void *ctx, unsigned char *buf, size_t len) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             return MBEDTLS_ERR_SSL_TIMEOUT;
         }
-        return MBEDTLS_ERR_NET_RECV_FAILED;
+        return ZC_MBEDTLS_ERR_NET_RECV_FAILED;
     }
     if (ret == 0) {
-        return MBEDTLS_ERR_NET_CONN_RESET;
+        return ZC_MBEDTLS_ERR_NET_CONN_RESET;
     }
     return (int)ret;
 }
@@ -88,9 +94,9 @@ static int ZCMbedBIOSend(void *ctx, const unsigned char *buf, size_t len) {
             return MBEDTLS_ERR_SSL_TIMEOUT;
         }
         if (errno == EPIPE) {
-            return MBEDTLS_ERR_NET_CONN_RESET;
+            return ZC_MBEDTLS_ERR_NET_CONN_RESET;
         }
-        return MBEDTLS_ERR_NET_SEND_FAILED;
+        return ZC_MBEDTLS_ERR_NET_SEND_FAILED;
     }
     return (int)ret;
 }
@@ -188,7 +194,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
 #pragma mark - Transport
 
 @interface ZCMbedTLSHTTPTransport ()
-@property (nonatomic, strong) dispatch_queue_t workQueue;
+@property (nonatomic, assign) dispatch_queue_t workQueue;
 @end
 
 @implementation ZCMbedTLSHTTPTransport
@@ -208,6 +214,14 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         _workQueue = dispatch_queue_create("com.qwq672.zchat.mbedtls", DISPATCH_QUEUE_CONCURRENT);
     }
     return self;
+}
+
+- (void)dealloc {
+    if (_workQueue) {
+        dispatch_release(_workQueue);
+        _workQueue = NULL;
+    }
+    [super dealloc];
 }
 
 + (NSString *)caBundlePath {
