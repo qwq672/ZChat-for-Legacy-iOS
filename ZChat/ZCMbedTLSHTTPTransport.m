@@ -90,13 +90,47 @@ static NSError *ZCMbedTLSErrorFromCode(ZCMbedTLSErrorCode code, int mbedCode, NS
 
 #pragma mark - TLS session context
 
-typedef struct {
+// A live TLS connection that can be returned to the keep-alive pool.
+@interface ZCMbedTLSConnection : NSObject {
+@public
     int fd;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctrDrbg;
-} ZCMbedTLSSession;
+    BOOL tlsReady;
+}
+@property (nonatomic, strong) NSDate *lastUsed;
+@end
+
+@implementation ZCMbedTLSConnection
+
+- (void)initialize {
+    fd = -1;
+    tlsReady = NO;
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&ctrDrbg);
+}
+
+- (void)teardown {
+    tlsReady = NO;
+    if (fd >= 0) {
+        close(fd);
+        fd = -1;
+    }
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    mbedtls_entropy_free(&entropy);
+    mbedtls_ctr_drbg_free(&ctrDrbg);
+}
+
+- (void)dealloc {
+    [self teardown];
+}
+
+@end
 
 // The CA bundle is parsed ONCE and shared by all sessions. Parsing ~140
 // root certificates costs several seconds of CPU on legacy ARM chips —
@@ -155,24 +189,12 @@ static int ZCMbedBIOSend(void *ctx, const unsigned char *buf, size_t len) {
     return (int)ret;
 }
 
-static void ZCMbedTLSSessionInit(ZCMbedTLSSession *session) {
-    memset(session, 0, sizeof(*session));
-    session->fd = -1;
-    mbedtls_ssl_init(&session->ssl);
-    mbedtls_ssl_config_init(&session->conf);
-    mbedtls_entropy_init(&session->entropy);
-    mbedtls_ctr_drbg_init(&session->ctrDrbg);
+static void ZCMbedTLSSessionInit(ZCMbedTLSConnection *session) {
+    [session initialize];
 }
 
-static void ZCMbedTLSSessionFree(ZCMbedTLSSession *session) {
-    if (session->fd >= 0) {
-        close(session->fd);
-        session->fd = -1;
-    }
-    mbedtls_ssl_free(&session->ssl);
-    mbedtls_ssl_config_free(&session->conf);
-    mbedtls_entropy_free(&session->entropy);
-    mbedtls_ctr_drbg_free(&session->ctrDrbg);
+static void ZCMbedTLSSessionFree(ZCMbedTLSConnection *session) {
+    [session teardown];
 }
 
 static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error) {
@@ -247,6 +269,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
 
 @interface ZCMbedTLSHTTPTransport ()
 @property (nonatomic, strong) NSOperationQueue *operationQueue;
+@property (nonatomic, strong) NSMutableDictionary *idleConnections;
 @end
 
 @implementation ZCMbedTLSHTTPTransport
@@ -268,8 +291,61 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         // fire at once, starving later requests entirely.
         _operationQueue = [[NSOperationQueue alloc] init];
         _operationQueue.maxConcurrentOperationCount = 4;
+        _idleConnections = [NSMutableDictionary dictionary];
     }
     return self;
+}
+
+#pragma mark - Keep-alive pool
+
+static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
+    return [NSString stringWithFormat:@"%@:%lu", [host lowercaseString], (unsigned long)port];
+}
+
+- (ZCMbedTLSConnection *)takeIdleConnectionForHost:(NSString *)host port:(NSUInteger)port {
+    NSString *key = ZCConnectionKey(host, port);
+    ZCMbedTLSConnection *connection = nil;
+    @synchronized (self.idleConnections) {
+        NSMutableArray *connections = self.idleConnections[key];
+        while (connections.count > 0 && connection == nil) {
+            ZCMbedTLSConnection *candidate = connections.lastObject;
+            [connections removeLastObject];
+            if ([[NSDate date] timeIntervalSinceDate:candidate.lastUsed] <= 25.0) {
+                connection = candidate;
+            }
+            // Expired candidates are released and torn down on scope exit.
+        }
+        if (connections.count == 0) {
+            [self.idleConnections removeObjectForKey:key];
+        }
+    }
+    return connection;
+}
+
+- (void)returnIdleConnection:(ZCMbedTLSConnection *)session host:(NSString *)host port:(NSUInteger)port {
+    session.lastUsed = [NSDate date];
+    NSString *key = ZCConnectionKey(host, port);
+    @synchronized (self.idleConnections) {
+        NSUInteger total = 0;
+        for (NSArray *connections in self.idleConnections.allValues) {
+            total += connections.count;
+        }
+        if (total >= 6) {
+            return; // Pool full: connection is released (and torn down) here.
+        }
+        NSMutableArray *connections = self.idleConnections[key];
+        if (!connections) {
+            connections = [NSMutableArray array];
+            self.idleConnections[key] = connections;
+        }
+        // Four worker threads can legitimately finish four requests for the
+        // same host together; retain all of them for the next image batch.
+        if (connections.count >= 4) {
+            [connections[0] teardown];
+            [connections removeObjectAtIndex:0];
+        }
+        [connections addObject:session];
+    }
 }
 
 + (NSString *)caBundlePath {
@@ -350,41 +426,63 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         return;
     }
 
-    ZCMbedTLSSession session;
-    ZCMbedTLSSessionInit(&session);
+    NSString *method = request.HTTPMethod.length > 0 ? request.HTTPMethod : @"GET";
+    // Only GET participates in keep-alive reuse: replaying a POST after an
+    // idle-connection race could duplicate non-idempotent actions.
+    BOOL reusable = [method isEqualToString:@"GET"];
 
-    NSError *connectError = nil;
-    session.fd = ZCMbedConnectSocket(host, port, &connectError);
-    if (session.fd < 0) {
-        ZCMbedTLSSessionFree(&session);
-        if (outError) {
-            *outError = connectError;
-        }
-        return;
+    ZCMbedTLSConnection *session = reusable ? [self takeIdleConnectionForHost:host port:port] : nil;
+    BOOL reused = (session != nil);
+    if (!session) {
+        session = [[ZCMbedTLSConnection alloc] init];
+        ZCMbedTLSSessionInit(session);
     }
+    [debug appendString:reused ? @"reuse " : @"fresh "];
 
     NSError *tlsError = nil;
-    BOOL tlsOK = [self setupTLS:&session host:host error:&tlsError];
-    if (!tlsOK) {
-        ZCMbedTLSSessionFree(&session);
+    BOOL connected = [self ensureConnected:session host:host port:port error:&tlsError];
+    if (!connected && reused) {
+        ZCMbedTLSSessionFree(session);
+        session = [[ZCMbedTLSConnection alloc] init];
+        ZCMbedTLSSessionInit(session);
+        reused = NO;
+        connected = [self ensureConnected:session host:host port:port error:&tlsError];
+    }
+    if (!connected) {
+        ZCMbedTLSSessionFree(session);
         if (outError) {
             *outError = tlsError;
         }
         return;
     }
 
-    NSData *requestData = [self buildRequestData:request url:url host:host port:port];
+    NSData *requestData = [self buildRequestData:request url:url host:host port:port keepAlive:reusable];
     [debug appendFormat:@"req=%luB ", (unsigned long)requestData.length];
     NSError *ioError = nil;
-    BOOL sent = [self tlsWriteAll:&session data:requestData error:&ioError];
+    BOOL sent = [self tlsWriteAll:session data:requestData error:&ioError];
+    BOOL messageComplete = NO;
+    BOOL peerClosed = NO;
     NSData *rawResponse = nil;
     if (sent) {
-        rawResponse = [self tlsReadAll:&session error:&ioError];
+        rawResponse = [self tlsReadResponse:session reusable:reusable complete:&messageComplete peerClosed:&peerClosed error:&ioError];
     }
-    mbedtls_ssl_close_notify(&session.ssl);
-    ZCMbedTLSSessionFree(&session);
+
+    if ((!sent || rawResponse == nil || rawResponse.length == 0) && reused) {
+        // The idle connection had already been closed by the server:
+        // safe to retry a GET once on a fresh connection.
+        ZCMbedTLSSessionFree(session);
+        [debug appendString:@"retry-fresh "];
+        [self performRequestInternal:request
+                          redirects:redirectsLeft
+                               data:outData
+                           response:outResponse
+                              error:outError
+                              debug:debug];
+        return;
+    }
 
     if (!sent || rawResponse == nil) {
+        ZCMbedTLSSessionFree(session);
         [debug appendFormat:@"ioerr=%@ ", ioError.localizedDescription ?: @"?"];
         if (outError) {
             *outError = ioError;
@@ -405,11 +503,23 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                                     error:&parseError
                                     debug:debug];
     if (!parsed) {
+        ZCMbedTLSSessionFree(session);
         [debug appendFormat:@"head=%@ ", ZCEscapeDebugBytes(rawResponse, 240)];
         if (outError) {
             *outError = parseError;
         }
         return;
+    }
+
+    // Return the connection to the keep-alive pool only when the message
+    // boundary was cleanly detected and the server did not ask to close.
+    NSString *connectionHeader = [[self headerValue:@"Connection" inHeaders:response.allHeaderFields] lowercaseString];
+    BOOL serverWantsClose = connectionHeader.length > 0 && [connectionHeader rangeOfString:@"close"].location != NSNotFound;
+    if (reusable && messageComplete && !serverWantsClose && !peerClosed) {
+        [self returnIdleConnection:session host:host port:port];
+    } else {
+        mbedtls_ssl_close_notify(&session->ssl);
+        ZCMbedTLSSessionFree(session);
     }
 
     [self storeCookiesFromSetCookieLines:setCookies url:url];
@@ -461,7 +571,18 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     }
 }
 
-- (BOOL)setupTLS:(ZCMbedTLSSession *)session host:(NSString *)host error:(NSError **)error {
+- (BOOL)ensureConnected:(ZCMbedTLSConnection *)session host:(NSString *)host port:(NSUInteger)port error:(NSError **)error {
+    if (session->tlsReady) {
+        return YES;
+    }
+    session->fd = ZCMbedConnectSocket(host, port, error);
+    if (session->fd < 0) {
+        return NO;
+    }
+    return [self setupTLS:session host:host error:error];
+}
+
+- (BOOL)setupTLS:(ZCMbedTLSConnection *)session host:(NSString *)host error:(NSError **)error {
     static const char *pers = "zchat_mbedtls";
     int ret = mbedtls_ctr_drbg_seed(&session->ctrDrbg,
                                     mbedtls_entropy_func,
@@ -534,10 +655,11 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         }
         return NO;
     }
+    session->tlsReady = YES;
     return YES;
 }
 
-- (NSData *)buildRequestData:(NSURLRequest *)request url:(NSURL *)url host:(NSString *)host port:(NSUInteger)port {
+- (NSData *)buildRequestData:(NSURLRequest *)request url:(NSURL *)url host:(NSString *)host port:(NSUInteger)port keepAlive:(BOOL)keepAlive {
     NSMutableString *head = [NSMutableString string];
     NSString *method = request.HTTPMethod.length > 0 ? request.HTTPMethod : @"GET";
     NSString *path = url.path.length > 0 ? url.path : @"/";
@@ -550,7 +672,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     } else {
         [head appendFormat:@"Host: %@:%lu\r\n", host, (unsigned long)port];
     }
-    [head appendString:@"Connection: close\r\n"];
+    [head appendString:keepAlive ? @"Connection: keep-alive\r\n" : @"Connection: close\r\n"];
     [head appendString:@"Accept: */*\r\n"];
 
     NSDictionary *headers = request.allHTTPHeaderFields ?: @{};
@@ -587,7 +709,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     return data;
 }
 
-- (BOOL)tlsWriteAll:(ZCMbedTLSSession *)session data:(NSData *)data error:(NSError **)error {
+- (BOOL)tlsWriteAll:(ZCMbedTLSConnection *)session data:(NSData *)data error:(NSError **)error {
     const unsigned char *bytes = data.bytes;
     size_t total = data.length;
     size_t written = 0;
@@ -612,10 +734,49 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     return YES;
 }
 
-- (NSData *)tlsReadAll:(ZCMbedTLSSession *)session error:(NSError **)error {
+// Reads one HTTP response. In reusable (keep-alive) mode, stops as soon as
+// the message boundary is detected (Content-Length satisfied / last chunk /
+// no-body status) instead of waiting for the server to close the connection.
+- (NSData *)tlsReadResponse:(ZCMbedTLSConnection *)session
+                   reusable:(BOOL)reusable
+                   complete:(BOOL *)outComplete
+                 peerClosed:(BOOL *)outPeerClosed
+                      error:(NSError **)error {
     NSMutableData *data = [NSMutableData data];
     unsigned char buffer[16384];
+    *outComplete = NO;
+    *outPeerClosed = NO;
+
+    NSUInteger headerEnd = NSNotFound;
+    BOOL headersKnown = NO;
+    BOOL chunked = NO;
+    BOOL noBody = NO;
+    long long expectedLength = -1;
+
     for (;;) {
+        if (reusable && headersKnown) {
+            if (noBody) {
+                *outComplete = YES;
+                break;
+            }
+            if (expectedLength >= 0) {
+                if ((long long)(data.length - headerEnd - 4) >= expectedLength) {
+                    *outComplete = YES;
+                    break;
+                }
+            } else if (chunked) {
+                BOOL ok = NO;
+                [self decodeChunkedBody:data.bytes start:headerEnd + 4 total:data.length success:&ok];
+                if (ok) {
+                    *outComplete = YES;
+                    break;
+                }
+            }
+            // No Content-Length and not chunked: close-delimited, must read
+            // to EOF; such connections are never pooled (complete stays NO
+            // until EOF, and the caller checks the Connection header too).
+        }
+
         int ret = mbedtls_ssl_read(&session->ssl, buffer, sizeof(buffer));
         if (ret > 0) {
             if (data.length + (NSUInteger)ret > ZCMbedTLSMaxResponseBytes) {
@@ -625,18 +786,80 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                 return nil;
             }
             [data appendBytes:buffer length:(NSUInteger)ret];
+
+            if (headerEnd == NSNotFound) {
+                const unsigned char *bytes = data.bytes;
+                NSUInteger length = data.length;
+                for (NSUInteger i = 0; i + 3 < length; i++) {
+                    if (bytes[i] == '\r' && bytes[i + 1] == '\n' && bytes[i + 2] == '\r' && bytes[i + 3] == '\n') {
+                        headerEnd = i;
+                        break;
+                    }
+                }
+                if (headerEnd != NSNotFound) {
+                    headersKnown = YES;
+                    NSString *headerText = [[NSString alloc] initWithBytes:bytes
+                                                                    length:headerEnd
+                                                                  encoding:NSISOLatin1StringEncoding];
+                    NSArray *lines = [headerText componentsSeparatedByString:@"\r\n"];
+                    NSInteger statusCode = 0;
+                    if (lines.count > 0) {
+                        NSArray *parts = [lines[0] componentsSeparatedByString:@" "];
+                        if (parts.count >= 2) {
+                            statusCode = [parts[1] integerValue];
+                        }
+                    }
+                    if (statusCode == 204 || statusCode == 304 || (statusCode >= 100 && statusCode < 200)) {
+                        noBody = YES;
+                    }
+                    for (NSUInteger i = 1; i < lines.count; i++) {
+                        NSString *line = lines[i];
+                        NSRange colon = [line rangeOfString:@":"];
+                        if (colon.location == NSNotFound || colon.location == 0) {
+                            continue;
+                        }
+                        NSString *key = [[line substringToIndex:colon.location] lowercaseString];
+                        NSString *value = [[line substringFromIndex:colon.location + 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                        if ([key isEqualToString:@"transfer-encoding"] &&
+                            value.length > 0 && [value rangeOfString:@"chunked" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                            chunked = YES;
+                        } else if ([key isEqualToString:@"content-length"]) {
+                            expectedLength = [value longLongValue];
+                        }
+                    }
+                }
+            }
             continue;
         }
         if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
             continue;
         }
         if (ret == 0 || ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+            *outPeerClosed = YES;
+            if (!reusable) {
+                // Read-to-EOF mode: parser validates completeness afterwards.
+                *outComplete = YES;
+                break;
+            }
+            // Keep-alive mode but the server closed the connection.
+            if (!headersKnown) {
+                break;
+            }
+            if (noBody) {
+                *outComplete = YES;
+            } else if (expectedLength >= 0) {
+                *outComplete = ((long long)(data.length - headerEnd - 4) >= expectedLength);
+            } else if (chunked) {
+                BOOL ok = NO;
+                [self decodeChunkedBody:data.bytes start:headerEnd + 4 total:data.length success:&ok];
+                *outComplete = ok;
+            } else {
+                *outComplete = YES; // close-delimited, EOF is the boundary
+            }
             break;
         }
         if (ret == MBEDTLS_ERR_SSL_TIMEOUT) {
-            // Server indicated "Connection: close"; a timeout after receiving
-            // complete data is handled by the HTTP parser. If we got nothing,
-            // report the timeout.
+            *outPeerClosed = YES;
             if (data.length == 0) {
                 if (error) {
                     *error = ZCMbedTLSError(ZCMbedTLSErrorCodeTimeout, @"网络请求超时，请稍后重试");
@@ -648,6 +871,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         if (data.length > 0) {
             // Partial data followed by a transport error: let the HTTP parser
             // decide whether the message is already complete.
+            *outPeerClosed = YES;
             break;
         }
         if (error) {
@@ -826,8 +1050,23 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         unsigned long long chunkSize = strtoull([sizeToken UTF8String], NULL, 16);
         pos = lineEnd + 2;
         if (chunkSize == 0) {
-            *success = YES;
-            return body;
+            // A zero chunk is followed by an empty trailer (one CRLF) or
+            // trailer fields ending in CRLFCRLF. Do not reuse the socket
+            // until that terminator has actually been consumed; otherwise
+            // its bytes become a prefix to the next HTTP response.
+            if (pos + 2 <= total && bytes[pos] == '\r' && bytes[pos + 1] == '\n') {
+                *success = YES;
+                return body;
+            }
+            for (NSUInteger i = pos; i + 3 < total; i++) {
+                if (bytes[i] == '\r' && bytes[i + 1] == '\n' &&
+                    bytes[i + 2] == '\r' && bytes[i + 3] == '\n') {
+                    *success = YES;
+                    return body;
+                }
+            }
+            *success = NO;
+            return nil;
         }
         if (body.length + chunkSize > ZCMbedTLSMaxResponseBytes || pos + chunkSize + 2 > total) {
             *success = NO;
