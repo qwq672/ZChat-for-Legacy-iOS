@@ -59,6 +59,25 @@ static NSError *ZCMbedTLSError(ZCMbedTLSErrorCode code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message ?: @"网络请求失败"}];
 }
 
+static NSString *ZCEscapeDebugBytes(NSData *data, NSUInteger limit) {
+    const unsigned char *bytes = data.bytes;
+    NSUInteger n = MIN(data.length, limit);
+    NSMutableString *out = [NSMutableString stringWithCapacity:n * 2];
+    for (NSUInteger i = 0; i < n; i++) {
+        unsigned char c = bytes[i];
+        if (c >= 32 && c < 127 && c != '\\') {
+            [out appendFormat:@"%c", c];
+        } else if (c == '\r') {
+            [out appendString:@"\\r"];
+        } else if (c == '\n') {
+            [out appendString:@"\\n"];
+        } else {
+            [out appendFormat:@"\\x%02X", c];
+        }
+    }
+    return out;
+}
+
 static NSError *ZCMbedTLSErrorFromCode(ZCMbedTLSErrorCode code, int mbedCode, NSString *prefix) {
     char buffer[96];
     if (mbedCode != 0) {
@@ -268,6 +287,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     NSURLRequest *capturedRequest = request;
     [self.operationQueue addOperationWithBlock:^{
         NSDate *start = [NSDate date];
+        NSMutableString *debug = [NSMutableString string];
         NSData *data = nil;
         NSHTTPURLResponse *response = nil;
         NSError *error = nil;
@@ -275,9 +295,10 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                           redirects:ZCMbedTLSMaxRedirects
                                data:&data
                            response:&response
-                              error:&error];
+                              error:&error
+                              debug:debug];
         NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:start];
-        [self logRequest:capturedRequest response:response data:data error:error elapsed:elapsed];
+        [self logRequest:capturedRequest response:response data:data error:error elapsed:elapsed debug:debug];
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(data, response, error);
         });
@@ -288,18 +309,19 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
           response:(NSHTTPURLResponse *)response
               data:(NSData *)data
              error:(NSError *)error
-           elapsed:(NSTimeInterval)elapsed {
+           elapsed:(NSTimeInterval)elapsed
+             debug:(NSMutableString *)debug {
     NSString *method = request.HTTPMethod.length > 0 ? request.HTTPMethod : @"GET";
     NSString *urlString = request.URL.absoluteString ?: @"?";
     NSString *line = nil;
     if (error) {
-        line = [NSString stringWithFormat:@"%@ %@ -> ERROR %@ (%ld) %@ [%.1fs]",
+        line = [NSString stringWithFormat:@"%@ %@ -> ERROR %@ (%ld) %@ [%.1fs] {%@}",
                 method, urlString, error.domain, (long)error.code,
-                error.localizedDescription ?: @"", elapsed];
+                error.localizedDescription ?: @"", elapsed, debug];
     } else {
-        line = [NSString stringWithFormat:@"%@ %@ -> %ld, %lu bytes [%.1fs]",
+        line = [NSString stringWithFormat:@"%@ %@ -> %ld, %lu bytes [%.1fs] {%@}",
                 method, urlString, (long)response.statusCode,
-                (unsigned long)data.length, elapsed];
+                (unsigned long)data.length, elapsed, debug];
     }
     [ZCTransportLog appendLine:line];
 }
@@ -308,7 +330,8 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                      redirects:(NSInteger)redirectsLeft
                           data:(NSData **)outData
                       response:(NSHTTPURLResponse **)outResponse
-                         error:(NSError **)outError {
+                         error:(NSError **)outError
+                         debug:(NSMutableString *)debug {
     NSURL *url = request.URL;
     NSString *scheme = [url.scheme lowercaseString];
     if (!url || ![scheme isEqualToString:@"https"]) {
@@ -351,6 +374,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     }
 
     NSData *requestData = [self buildRequestData:request url:url host:host port:port];
+    [debug appendFormat:@"req=%luB ", (unsigned long)requestData.length];
     NSError *ioError = nil;
     BOOL sent = [self tlsWriteAll:&session data:requestData error:&ioError];
     NSData *rawResponse = nil;
@@ -361,11 +385,13 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     ZCMbedTLSSessionFree(&session);
 
     if (!sent || rawResponse == nil) {
+        [debug appendFormat:@"ioerr=%@ ", ioError.localizedDescription ?: @"?"];
         if (outError) {
             *outError = ioError;
         }
         return;
     }
+    [debug appendFormat:@"raw=%luB ", (unsigned long)rawResponse.length];
 
     NSHTTPURLResponse *response = nil;
     NSData *body = nil;
@@ -376,8 +402,10 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                                  response:&response
                                      body:&body
                                 setCookies:&setCookies
-                                    error:&parseError];
+                                    error:&parseError
+                                    debug:debug];
     if (!parsed) {
+        [debug appendFormat:@"head=%@ ", ZCEscapeDebugBytes(rawResponse, 240)];
         if (outError) {
             *outError = parseError;
         }
@@ -414,11 +442,13 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                 [next setHTTPMethod:request.HTTPMethod];
                 [next setHTTPBody:request.HTTPBody];
             }
+            [debug appendFormat:@"-> %ld %@ ", (long)status, location];
             [self performRequestInternal:next
                               redirects:redirectsLeft - 1
                                    data:outData
                                response:outResponse
-                                  error:outError];
+                                  error:outError
+                                  debug:debug];
             return;
         }
     }
@@ -644,7 +674,8 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                  response:(NSHTTPURLResponse **)outResponse
                      body:(NSData **)outBody
                 setCookies:(NSArray **)outSetCookies
-                    error:(NSError **)outError {
+                    error:(NSError **)outError
+                    debug:(NSMutableString *)debug {
     const unsigned char *bytes = raw.bytes;
     NSUInteger length = raw.length;
 
@@ -719,17 +750,21 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     NSUInteger bodyStart = headerEnd + 4;
     NSData *bodyBytes = nil;
     NSString *transferEncoding = [[self headerValue:@"Transfer-Encoding" inHeaders:headers] lowercaseString];
+    NSString *contentLength = [self headerValue:@"Content-Length" inHeaders:headers];
+    [debug appendFormat:@"hdrEnd=%lu TE=%@ CL=%@ ", (unsigned long)headerEnd,
+     transferEncoding.length > 0 ? transferEncoding : @"-",
+     contentLength.length > 0 ? contentLength : @"-"];
     if ([transferEncoding rangeOfString:@"chunked"].location != NSNotFound) {
         BOOL ok = NO;
         bodyBytes = [self decodeChunkedBody:bytes start:bodyStart total:length success:&ok];
         if (!ok) {
+            [debug appendString:@"chunkfail "];
             if (outError) {
                 *outError = ZCMbedTLSError(ZCMbedTLSErrorCodeProtocol, @"服务器响应数据不完整");
             }
             return NO;
         }
     } else {
-        NSString *contentLength = [self headerValue:@"Content-Length" inHeaders:headers];
         if (contentLength.length > 0) {
             long long expected = [contentLength longLongValue];
             if (expected < 0 || (unsigned long long)expected > ZCMbedTLSMaxResponseBytes) {
@@ -740,6 +775,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
             }
             NSUInteger available = length - bodyStart;
             if ((unsigned long long)available < (unsigned long long)expected) {
+                [debug appendFormat:@"exp=%lld avail=%lu ", expected, (unsigned long)available];
                 if (outError) {
                     *outError = ZCMbedTLSError(ZCMbedTLSErrorCodeProtocol, @"服务器响应数据不完整");
                 }
