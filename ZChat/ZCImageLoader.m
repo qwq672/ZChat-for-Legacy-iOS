@@ -1,6 +1,7 @@
 #import "ZCImageLoader.h"
 #import "ZCUtil.h"
 #import "ZCHTTPClient.h"
+#import "ZCUI.h"
 #import <ImageIO/ImageIO.h>
 
 static NSString * const kZCImageBaseURL = @"https://zchat.appdoge.cn/";
@@ -182,7 +183,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
                 image = ZCDecodeThumbnail(data, maxPixelSize);
             }
             [self finishKey:key image:image];
-        });
+        }];
         return;
     }
     if ([self isLocalFilePath:trimmed]) {
@@ -190,7 +191,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
             NSData *data = [NSData dataWithContentsOfFile:trimmed];
             UIImage *image = ZCDecodeThumbnail(data, maxPixelSize);
             [self finishKey:key image:image];
-        });
+        }];
         return;
     }
 
@@ -208,7 +209,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
         });
-    });
+    }];
 }
 
 - (NSDictionary *)headersForImageURL:(NSURL *)url {
@@ -277,7 +278,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
             [copied writeToFile:[self diskPathForKey:key] atomically:YES];
         }
         [self finishKey:key image:image];
-    });
+    }];
 }
 
 + (NSString *)absoluteImageURLStringForContent:(NSString *)content {
