@@ -348,17 +348,22 @@ NSString *ZCAppDogeAppURLString(NSString *text, NSString *msgType) {
             value = ZCStringValue(json[@"id"] ?: json[@"app_id"]);
         }
     }
+    static NSSet *explicitTypes = nil;
+    static NSRegularExpression *appLinkRegex = nil;
+    static dispatch_once_t appParseOnce;
+    dispatch_once(&appParseOnce, ^{
+        explicitTypes = [NSSet setWithObjects:@"app", @"software", @"appdoge", @"appdoge_app", @"app_share", @"software_card", nil];
+        appLinkRegex = [NSRegularExpression regularExpressionWithPattern:@"(?:https?://)?(?:www\\.)?appdoge\\.cn/app/[0-9]+" options:NSRegularExpressionCaseInsensitive error:NULL];
+    });
+    BOOL explicitCard = [explicitTypes containsObject:[msgType lowercaseString]] || json != nil;
+    // 只有明确的软件消息/JSON 卡片才允许用纯数字作为软件 ID；普通数字永远是聊天文本。
     if (ZCIsDigits(value)) {
-        return [NSString stringWithFormat:@"https://appdoge.cn/app/%@", value];
+        return explicitCard ? [NSString stringWithFormat:@"https://appdoge.cn/app/%@", value] : nil;
     }
-    NSError *error = nil;
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"(?:https?://)?(?:www\\.)?appdoge\\.cn/app/[0-9]+" options:NSRegularExpressionCaseInsensitive error:&error];
-    NSTextCheckingResult *match = [regex firstMatchInString:value options:0 range:NSMakeRange(0, value.length)];
+    NSTextCheckingResult *match = [appLinkRegex firstMatchInString:value options:0 range:NSMakeRange(0, value.length)];
     if (!match) {
         return nil;
     }
-    NSSet *explicitTypes = [NSSet setWithObjects:@"app", @"software", @"appdoge", @"appdoge_app", @"app_share", @"software_card", nil];
-    BOOL explicitCard = [explicitTypes containsObject:[msgType lowercaseString]] || json != nil;
     // 普通聊天必须整条消息都是链接才转成卡片，避免讨论链接的消息被误替换。
     if (!explicitCard && (match.range.location != 0 || match.range.length != value.length)) {
         return nil;

@@ -15,6 +15,15 @@ static const NSInteger kZCSettingsAlertUsername = 103;
 static const NSInteger kZCSettingsActionSheetAvatar = 201;
 static const NSInteger kZCSettingsActionSheetFeedback = 202;
 
+static NSString *ZCInvisibleUntilString(NSDate *date, BOOL invisible) {
+    if (!invisible) return @"未开启";
+    if (!date) return @"已开启";
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"];
+    formatter.dateFormat = @"yyyy-MM-dd HH:mm";
+    return [formatter stringFromDate:date];
+}
+
 static NSString *ZCFormatByteSize(unsigned long long bytes) {
     if (bytes < 1024ULL) {
         return [NSString stringWithFormat:@"%llu B", bytes];
@@ -340,6 +349,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 @interface ZCSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, assign) unsigned long long cachedImageBytes;
 @end
 
 @implementation ZCSettingsViewController
@@ -386,6 +396,16 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self applyTheme];
+    __weak ZCSettingsViewController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        unsigned long long bytes = [[ZCImageLoader sharedLoader] cacheSizeOnDisk];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ZCSettingsViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf.cachedImageBytes = bytes;
+            [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:2]] withRowAnimation:UITableViewRowAnimationNone];
+        });
+    });
 }
 
 - (void)applyTheme {
@@ -402,6 +422,10 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (void)serviceDataDidChange:(NSNotification *)notification {
+    // 聊天消息无需重载整个“我”页面；账号/联系人变化才刷新。
+    if ([notification.name isEqualToString:ZCServiceMessagesDidChangeNotification]) {
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.tableView reloadData];
     });
@@ -414,7 +438,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 3;
+    if (section == 0) return 7;
     if (section == 1) return 3;
     if (section == 2) return 3;
     if (section == 3) return 2;
@@ -475,8 +499,24 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                          showChevron:YES];
         } else if (indexPath.row == 1) {
             [cell configureWithTitle:@"用户名" value:service.currentUsername showChevron:YES];
-        } else {
+        } else if (indexPath.row == 2) {
+            [cell configureWithTitle:@"邮箱" value:(service.currentUserEmail.length > 0 ? service.currentUserEmail : @"未提供") showChevron:NO];
+        } else if (indexPath.row == 3) {
             [cell configureWithTitle:@"ZeroID 管理" value:@"账号与安全" showChevron:YES];
+        } else if (indexPath.row == 4) {
+            [cell configureWithTitle:@"隐身模式"
+                            switchOn:service.invisibleEnabled
+                              target:self
+                              action:@selector(invisibleSwitchChanged:)];
+        } else if (indexPath.row == 5) {
+            [cell configureWithTitle:@"隐身到期时间"
+                               value:ZCInvisibleUntilString(service.invisibleUntil, service.invisibleEnabled)
+                         showChevron:YES];
+        } else {
+            [cell configureWithTitle:@"账号可被搜索"
+                            switchOn:service.accountSearchable
+                              target:self
+                              action:@selector(searchableSwitchChanged:)];
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row == 0) {
@@ -501,8 +541,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                                value:[NSString stringWithFormat:@"%ld", (long)service.zPointsBalance]
                          showChevron:YES];
         } else if (indexPath.row == 1) {
-            unsigned long long size = [[ZCImageLoader sharedLoader] cacheSizeOnDisk];
-            [cell configureWithTitle:@"清空缓存" value:ZCFormatByteSize(size) showChevron:YES];
+            [cell configureWithTitle:@"清空缓存" value:ZCFormatByteSize(self.cachedImageBytes) showChevron:YES];
         } else {
             NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"1.0";
             [cell configureWithTitle:@"关于 ZChat" value:version showChevron:YES];
@@ -526,11 +565,13 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             [self changeAvatarTapped];
         } else if (indexPath.row == 1) {
             [self changeUsernameTapped];
-        } else {
+        } else if (indexPath.row == 3) {
             NSURL *URL = [NSURL URLWithString:@"https://zeroid.appdoge.cn/"];
             if (URL) {
                 [[UIApplication sharedApplication] openURL:URL];
             }
+        } else if (indexPath.row == 5) {
+            [self extendInvisibleTapped];
         }
     } else if (indexPath.section == 1) {
         return;
@@ -569,6 +610,52 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     ZCSetMessageNotificationsEnabled(sender.isOn);
 }
 
+- (void)updateInvisible:(BOOL)enabled hours:(NSInteger)hours {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    [ZCHUD showWithText:enabled ? @"正在更新隐身时间…" : @"正在关闭隐身…"];
+    [service setInvisible:enabled hours:hours completion:^(NSError *error) {
+        if (error) {
+            [ZCHUD hide];
+            ZCShowAlert(@"设置失败", error.localizedDescription ?: @"请稍后重试");
+        } else {
+            [ZCHUD showToastWithText:enabled ? @"隐身时间已更新" : @"已关闭隐身"];
+        }
+        [self.tableView reloadData];
+    }];
+}
+
+- (void)invisibleSwitchChanged:(UISwitch *)sender {
+    [self updateInvisible:sender.isOn hours:24];
+}
+
+- (void)searchableSwitchChanged:(UISwitch *)sender {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    sender.enabled = NO;
+    [service setAccountSearchable:sender.isOn completion:^(NSError *error) {
+        sender.enabled = YES;
+        if (error) {
+            ZCShowAlert(@"设置失败", error.localizedDescription ?: @"请稍后重试");
+        }
+        [self.tableView reloadData];
+    }];
+}
+
+- (void)extendInvisibleTapped {
+    if (![self service].invisibleEnabled) {
+        ZCShowAlert(@"隐身未开启", @"请先打开“隐身模式”，默认开启 24 小时。");
+        return;
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"延长隐身时间"
+                                                        delegate:self
+                                               cancelButtonTitle:@"取消"
+                                          destructiveButtonTitle:nil
+                                               otherButtonTitles:@"延长 24 小时", @"延长 3 天", @"延长 7 天", @"延长 30 天", nil];
+    sheet.tag = 203;
+    [sheet showInView:self.view];
+}
+
 - (void)changeAvatarTapped {
     UIActionSheet *sheet = nil;
     if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
@@ -590,6 +677,19 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+    if (actionSheet.tag == 203) {
+        NSInteger hours = 0;
+        if ([title isEqualToString:@"延长 24 小时"]) hours = 24;
+        else if ([title isEqualToString:@"延长 3 天"]) hours = 72;
+        else if ([title isEqualToString:@"延长 7 天"]) hours = 168;
+        else if ([title isEqualToString:@"延长 30 天"]) hours = 720;
+        if (hours > 0) {
+            NSTimeInterval remaining = [[self service].invisibleUntil timeIntervalSinceNow];
+            if (remaining > 0) hours += (NSInteger)ceil(remaining / 3600.0);
+            [self updateInvisible:YES hours:hours];
+        }
+        return;
+    }
     if (actionSheet.tag == kZCSettingsActionSheetFeedback) {
         if ([title isEqualToString:@"通过邮箱反馈"]) {
             [self emailFeedback];
@@ -823,6 +923,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         }];
     } else if (alertView.tag == kZCSettingsAlertClearCache) {
         [[ZCImageLoader sharedLoader] clearCache];
+        self.cachedImageBytes = 0;
         ZCShowAlert(@"缓存已清空", nil);
         [self.tableView reloadData];
     } else if (alertView.tag == kZCSettingsAlertUsername) {

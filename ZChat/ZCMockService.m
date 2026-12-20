@@ -9,6 +9,10 @@
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
 @property (nonatomic, copy, readwrite) NSString *currentUsername;
 @property (nonatomic, copy, readwrite) NSString *currentUserAvatar;
+@property (nonatomic, copy, readwrite) NSString *currentUserEmail;
+@property (nonatomic, assign, readwrite) BOOL invisibleEnabled;
+@property (nonatomic, strong, readwrite) NSDate *invisibleUntil;
+@property (nonatomic, assign, readwrite) BOOL accountSearchable;
 @property (nonatomic, copy, readwrite) NSString *officialUserID;
 @property (nonatomic, copy, readwrite) NSString *officialUsername;
 @property (nonatomic, copy, readwrite) NSString *officialAvatar;
@@ -38,6 +42,8 @@
         _serverOnlyMessages = [NSMutableDictionary dictionary];
         _groupMembersByKey = [NSMutableDictionary dictionary];
         _juboPosts = [NSMutableArray array];
+        _currentUserEmail = @"demo@zchat.local";
+        _accountSearchable = YES;
     }
     return self;
 }
@@ -942,6 +948,17 @@
     if (completion) {
         completion(trimmed, nil);
     }
+}
+
+- (void)setInvisible:(BOOL)invisible hours:(NSInteger)hours completion:(ZCErrorCompletion)completion {
+    self.invisibleEnabled = invisible;
+    self.invisibleUntil = invisible ? [NSDate dateWithTimeIntervalSinceNow:MAX(1, hours) * 3600.0] : nil;
+    if (completion) completion(nil);
+}
+
+- (void)setAccountSearchable:(BOOL)searchable completion:(ZCErrorCompletion)completion {
+    self.accountSearchable = searchable;
+    if (completion) completion(nil);
 }
 
 - (void)markReadWithPeer:(NSString *)peerID {

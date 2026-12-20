@@ -14,7 +14,8 @@
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         loader = [[self alloc] init];
-        loader.iconsByAppID = [NSMutableDictionary dictionary];
+        NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"zchat.cache.appdogeIcons"];
+        loader.iconsByAppID = saved ? [saved mutableCopy] : [NSMutableDictionary dictionary];
         loader.pendingCompletions = [NSMutableArray array];
     });
     return loader;
@@ -75,6 +76,9 @@
                     NSString *identifier = [html substringWithRange:[match rangeAtIndex:1]];
                     NSString *icon = [self normalizedURLString:[html substringWithRange:[match rangeAtIndex:2]]];
                     if (identifier.length > 0 && icon.length > 0) loader.iconsByAppID[identifier] = icon;
+                }
+                if (matches.count > 0) {
+                    [[NSUserDefaults standardUserDefaults] setObject:loader.iconsByAppID forKey:@"zchat.cache.appdogeIcons"];
                 }
             }
             loader.loading = NO;

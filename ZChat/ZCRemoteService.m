@@ -74,6 +74,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
 @property (nonatomic, copy, readwrite) NSString *currentUsername;
 @property (nonatomic, copy, readwrite) NSString *currentUserAvatar;
+@property (nonatomic, copy, readwrite) NSString *currentUserEmail;
+@property (nonatomic, assign, readwrite) BOOL invisibleEnabled;
+@property (nonatomic, strong, readwrite) NSDate *invisibleUntil;
+@property (nonatomic, assign, readwrite) BOOL accountSearchable;
 @property (nonatomic, copy, readwrite) NSString *officialUserID;
 @property (nonatomic, copy, readwrite) NSString *officialUsername;
 @property (nonatomic, copy, readwrite) NSString *officialAvatar;
@@ -554,6 +558,30 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.officialAvatar = ZCStringValue(data[@"officialAvatar"]);
     if (data[@"userAvatar"] != nil) {
         self.currentUserAvatar = ZCStringValue(data[@"userAvatar"]);
+    }
+    NSString *email = ZCStringValue(data[@"email"] ?: data[@"userEmail"]);
+    if (email.length > 0) {
+        self.currentUserEmail = email;
+    }
+    id invisibleRaw = data[@"invisible"] ?: data[@"isInvisible"];
+    if (invisibleRaw != nil) {
+        self.invisibleEnabled = [invisibleRaw boolValue];
+    }
+    id untilRaw = data[@"invisibleUntil"] ?: data[@"invisible_until"];
+    if (untilRaw != nil && untilRaw != [NSNull null]) {
+        if ([untilRaw isKindOfClass:[NSNumber class]]) {
+            NSTimeInterval timestamp = [untilRaw doubleValue];
+            if (timestamp > 100000000000.0) timestamp /= 1000.0;
+            self.invisibleUntil = timestamp > 0 ? [NSDate dateWithTimeIntervalSince1970:timestamp] : nil;
+        } else {
+            self.invisibleUntil = ZCParseServerDate(ZCStringValue(untilRaw));
+        }
+    }
+    id searchableRaw = data[@"searchable"] ?: data[@"allowSearch"] ?: data[@"allow_search"];
+    self.accountSearchable = searchableRaw == nil ? YES : [searchableRaw boolValue];
+    if (self.invisibleUntil && [self.invisibleUntil timeIntervalSinceNow] <= 0) {
+        self.invisibleEnabled = NO;
+        self.invisibleUntil = nil;
     }
     // Z积分与签到状态
     if (data[@"dogeBalance"] != nil) {
@@ -1854,6 +1882,48 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) {
             completion(trimmed, nil);
         }
+    }];
+}
+
+- (void)setInvisible:(BOOL)invisible hours:(NSInteger)hours completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSInteger safeHours = invisible ? MAX(1, hours) : 0;
+    [self postAction:@"set_invisible" params:@{@"invisible": @(invisible), @"hours": @(safeHours)} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        self.invisibleEnabled = invisible;
+        self.invisibleUntil = invisible ? [NSDate dateWithTimeIntervalSinceNow:safeHours * 3600.0] : nil;
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        id untilRaw = data[@"invisibleUntil"] ?: data[@"invisible_until"];
+        if ([untilRaw isKindOfClass:[NSNumber class]]) {
+            NSTimeInterval timestamp = [untilRaw doubleValue];
+            if (timestamp > 100000000000.0) timestamp /= 1000.0;
+            if (timestamp > 0) self.invisibleUntil = [NSDate dateWithTimeIntervalSince1970:timestamp];
+        } else if (ZCStringValue(untilRaw).length > 0) {
+            NSDate *serverDate = ZCParseServerDate(ZCStringValue(untilRaw));
+            if (serverDate) self.invisibleUntil = serverDate;
+        }
+        [self notifyContactsChanged];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)setAccountSearchable:(BOOL)searchable completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"set_searchable" params:@{@"searchable": @(searchable)} completion:^(NSDictionary *response, NSError *error) {
+        if (!error) {
+            self.accountSearchable = searchable;
+            [self notifyContactsChanged];
+        }
+        if (completion) completion(error);
     }];
 }
 

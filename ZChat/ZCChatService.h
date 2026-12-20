@@ -50,6 +50,10 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 @property (nonatomic, copy, readonly) NSString *currentUserID;
 @property (nonatomic, copy, readonly) NSString *currentUsername;
 @property (nonatomic, copy, readonly) NSString *currentUserAvatar;
+@property (nonatomic, copy, readonly) NSString *currentUserEmail;
+@property (nonatomic, assign, readonly) BOOL invisibleEnabled;
+@property (nonatomic, strong, readonly) NSDate *invisibleUntil;
+@property (nonatomic, assign, readonly) BOOL accountSearchable;
 @property (nonatomic, copy, readonly) NSString *officialUserID;
 @property (nonatomic, copy, readonly) NSString *officialUsername;
 @property (nonatomic, copy, readonly) NSString *officialAvatar;
@@ -93,6 +97,9 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
                     localPath:(NSString *)localPath
                    completion:(ZCAvatarCompletion)completion;
 - (void)updateUsername:(NSString *)username completion:(ZCUsernameCompletion)completion;
+// 开启/延长隐身；hours 为本次时长，关闭时传 0。
+- (void)setInvisible:(BOOL)invisible hours:(NSInteger)hours completion:(ZCErrorCompletion)completion;
+- (void)setAccountSearchable:(BOOL)searchable completion:(ZCErrorCompletion)completion;
 - (void)searchWithKeyword:(NSString *)keyword completion:(ZCSearchCompletion)completion;
 - (void)fetchDiscoverGroupsWithCompletion:(ZCGroupsCompletion)completion;
 - (void)fetchJuboListBeforeID:(NSString *)beforeID completion:(ZCJuboCompletion)completion;
