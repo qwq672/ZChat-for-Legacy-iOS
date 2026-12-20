@@ -1026,4 +1026,16 @@
     if (completion) completion(nil);
 }
 
+- (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
+    if (completion) completion(nil);
+}
+
+- (void)updateMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
+    if (completion) completion(nil);
+}
+
+- (NSString *)siteNotice {
+    return nil; // 演示模式无公告
+}
+
 @end

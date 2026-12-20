@@ -1,6 +1,7 @@
 #import "ZCJuboViewController.h"
 #import "ZCJuboPost.h"
 #import "ZCJuboComposeViewController.h"
+#import "ZCPullRefreshHeader.h"
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
@@ -262,6 +263,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @property (nonatomic, assign) BOOL loadedOnce;
 @property (nonatomic, copy) NSString *minID;
 @property (nonatomic, copy) NSString *pendingDeleteID;
+@property (nonatomic, strong) ZCPullRefreshHeader *pullHeader;
 @end
 
 @implementation ZCJuboViewController
@@ -299,6 +301,13 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.tableView.delegate = self;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
     [self.view addSubview:self.tableView];
+
+    // 下拉回弹刷新
+    self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
+    __weak ZCJuboViewController *weakSelf = self;
+    self.pullHeader.action = ^{
+        [weakSelf reloadJubo];
+    };
 
     self.emptyLabel = [[UILabel alloc] init];
     self.emptyLabel.backgroundColor = [UIColor clearColor];
@@ -343,6 +352,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.separatorColor = ZCSeparatorColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
+    [self.pullHeader applyTheme];
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     ZCApplyTabBarAppearance(self.tabBarController.tabBar);
     [self.tableView reloadData];
@@ -408,6 +418,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     if (!service) {
         self.loading = NO;
         [self updateFooterState];
+        [self.pullHeader endRefreshing];
         return;
     }
     NSString *beforeID = reset ? nil : self.minID;
@@ -418,6 +429,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         strongSelf.loading = NO;
         if (error) {
             [strongSelf updateFooterState];
+            [strongSelf.pullHeader endRefreshing];
             ZCShowAlert(@"加载失败", error.localizedDescription ?: @"无法获取巨博列表");
             return;
         }
@@ -436,6 +448,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         }
         strongSelf.hasMore = hasMore;
         strongSelf.loadedOnce = YES;
+        [strongSelf.pullHeader endRefreshing];
         strongSelf.emptyLabel.hidden = strongSelf.posts.count > 0;
         [strongSelf updateFooterState];
         [strongSelf.tableView reloadData];
@@ -525,6 +538,16 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     if (!indexPath || (NSUInteger)indexPath.row >= self.posts.count) return;
     ZCJuboPost *post = [self.posts objectAtIndex:(NSUInteger)indexPath.row];
     [self deletePostWithID:post.postID];
+}
+
+#pragma mark - 下拉刷新转发
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self.pullHeader scrollViewDidScroll:scrollView];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    [self.pullHeader scrollViewDidEndDragging:scrollView willDecelerate:decelerate];
 }
 
 #pragma mark - UITableView

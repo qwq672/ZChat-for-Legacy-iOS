@@ -1,4 +1,5 @@
 #import "ZCRemoteService.h"
+#import <UIKit/UIKit.h>
 #import "ZCStore.h"
 #import "ZCUtil.h"
 #import "ZCSession.h"
@@ -80,6 +81,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, assign, readwrite) BOOL checkinToday;
 @property (nonatomic, assign, readwrite) NSInteger checkinStreak;
 @property (nonatomic, assign, readwrite) NSInteger checkinGain;
+@property (nonatomic, copy, readwrite) NSString *siteNotice;
 
 @property (nonatomic, strong) ZCStore *store;
 @property (nonatomic, copy) NSString *storeAccountKey;
@@ -564,6 +566,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     if (data[@"checkinGain"] != nil) {
         self.checkinGain = [data[@"checkinGain"] integerValue];
+    }
+    // 站点公告
+    NSDictionary *site = [data[@"site"] isKindOfClass:[NSDictionary class]] ? data[@"site"] : nil;
+    if (site) {
+        NSString *notice = ZCStringValue(site[@"notice"]);
+        self.siteNotice = notice.length > 0 ? notice : nil;
     }
     [self.avatarsByUserID removeAllObjects];
     if (self.currentUserID.length > 0 && self.currentUserAvatar.length > 0) {
@@ -2157,6 +2165,37 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     [self handleSocketDown];
 }
 
+// 应用在后台/锁屏时，收到他人消息发本地通知（VoIP keep-alive 保活时可达）
+- (void)postLocalNotificationForMessage:(ZCMessage *)message contact:(ZCContact *)contact peerID:(NSString *)peerID {
+    if ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive) {
+        return;
+    }
+    NSString *preview = ZCPreviewTextForMessage(message.text, message.msgType, message.recalled);
+    if (preview.length == 0) {
+        preview = @"[消息]";
+    }
+    BOOL isGroup = ZCIsGroupChatKey(peerID);
+    NSString *sender = message.senderName.length > 0 ? message.senderName : @"";
+    NSString *body = nil;
+    if (isGroup) {
+        NSString *groupName = contact.displayName.length > 0 ? contact.displayName : @"群聊";
+        body = sender.length > 0
+            ? [NSString stringWithFormat:@"[%@] %@: %@", groupName, sender, preview]
+            : [NSString stringWithFormat:@"[%@] %@", groupName, preview];
+    } else {
+        NSString *name = contact.displayName.length > 0 ? contact.displayName : sender;
+        body = sender.length > 0
+            ? [NSString stringWithFormat:@"%@: %@", (name.length > 0 ? name : sender), preview]
+            : preview;
+    }
+    UILocalNotification *notification = [[UILocalNotification alloc] init];
+    notification.alertBody = body;
+    notification.alertAction = @"查看";
+    notification.soundName = UILocalNotificationDefaultSoundName;
+    notification.userInfo = @{@"peerID": peerID ?: @""};
+    [[UIApplication sharedApplication] presentLocalNotificationNow:notification];
+}
+
 - (void)handleIncomingMessage:(NSDictionary *)dict {
     ZCBootTrace(@"remote_incoming_begin");
     ZCMessage *message = [self messageFromOfficialDictionary:dict];
@@ -2201,6 +2240,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
     } else {
         contact.unreadCount = [self.unreadByPeer[peerID] integerValue];
+    }
+    if (!outgoing) {
+        [self postLocalNotificationForMessage:message contact:contact peerID:peerID];
     }
     [self sortContactsAndNotify:YES];
     [self notifyMessagesChangedForPeer:peerID];
@@ -2252,6 +2294,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
     } else {
         contact.unreadCount = [self.unreadByPeer[peerID] integerValue];
+    }
+    if (!outgoing) {
+        [self postLocalNotificationForMessage:message contact:contact peerID:peerID];
     }
     [self sortContactsAndNotify:YES];
     [self notifyMessagesChangedForPeer:peerID];
@@ -2507,6 +2552,76 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
         if (completion) completion(nil);
     }];
+}
+
+- (void)submitMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *trimmedName = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmedName.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"请填写小程序名称"));
+        return;
+    }
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    params[@"action"] = rid.length > 0 ? @"miniapp_update" : @"miniapp_publish";
+    if (self.csrfToken.length > 0) {
+        params[@"csrf_token"] = self.csrfToken;
+    }
+    if (rid.length > 0) {
+        params[@"rid"] = rid;
+    }
+    params[@"name"] = trimmedName;
+    params[@"intro"] = [intro stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    params[@"kind"] = [kind isEqualToString:@"game"] ? @"game" : @"app";
+
+    NSString *trimmedHTML = [html stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    BOOL create = rid.length == 0;
+    if (create && trimmedHTML.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"请粘贴 HTML 代码"));
+        return;
+    }
+
+    ZCHTTPCompletion done = ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *json = ZCJSONDictionaryFromData(data);
+        if (!json || ![json[@"success"] boolValue]) {
+            NSString *msg = ZCStringValue(json[@"msg"]);
+            if (completion) completion(ZCMakeError(ZCChatServiceErrorServer, msg.length > 0 ? msg : @"提交失败"));
+            return;
+        }
+        if (completion) completion(nil);
+    };
+
+    if (trimmedHTML.length > 0) {
+        // 单文件：以 index.html 上传；多文件请前往网页端（客户端不提供多文件上传）
+        [[ZCHTTPClient sharedClient] POSTMultipart:kZChatBaseURL
+                                        parameters:params
+                                         fileField:@"file"
+                                          fileName:@"index.html"
+                                          mimeType:@"text/html"
+                                          fileData:[html dataUsingEncoding:NSUTF8StringEncoding]
+                                           headers:[self actionHeaders]
+                                        completion:done];
+    } else {
+        // 仅修改名称/简介，不动代码
+        [[ZCHTTPClient sharedClient] POSTForm:kZChatBaseURL
+                                   parameters:params
+                                      headers:[self actionHeaders]
+                                   completion:done];
+    }
+}
+
+- (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
+    [self submitMiniAppWithRID:nil name:name intro:intro kind:kind html:html completion:completion];
+}
+
+- (void)updateMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
+    [self submitMiniAppWithRID:rid name:name intro:intro kind:kind html:html completion:completion];
 }
 
 - (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {

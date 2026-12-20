@@ -1,15 +1,18 @@
 #import "ZCMiniAppsViewController.h"
 #import "ZCMiniAppRunnerViewController.h"
+#import "ZCMiniAppEditViewController.h"
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
 
-@interface ZCMiniAppsViewController () <UITableViewDataSource, UITableViewDelegate>
+@interface ZCMiniAppsViewController () <UITableViewDataSource, UITableViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) NSArray *mineApps;
 @property (nonatomic, strong) NSArray *allApps;
 @property (nonatomic, assign) BOOL loading;
+@property (nonatomic, strong) NSIndexPath *pendingActionIndexPath;
+@property (nonatomic, copy) NSString *pendingReportRID;
 @end
 
 @implementation ZCMiniAppsViewController
@@ -30,10 +33,15 @@
     self.title = @"小程序";
     self.view.backgroundColor = ZCLightBackgroundColor();
 
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
-                                                                              style:UIBarButtonItemStyleBordered
-                                                                             target:self
-                                                                             action:@selector(loadApps)];
+    UIBarButtonItem *refreshButton = [[UIBarButtonItem alloc] initWithTitle:@"刷新"
+                                                                      style:UIBarButtonItemStyleBordered
+                                                                     target:self
+                                                                     action:@selector(loadApps)];
+    UIBarButtonItem *createButton = [[UIBarButtonItem alloc] initWithTitle:@"新建"
+                                                                     style:UIBarButtonItemStyleBordered
+                                                                    target:self
+                                                                    action:@selector(createTapped)];
+    self.navigationItem.rightBarButtonItems = @[createButton, refreshButton];
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -42,6 +50,10 @@
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
+
+    UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+    longPress.minimumPressDuration = 0.5;
+    [self.tableView addGestureRecognizer:longPress];
 
     self.emptyLabel = [[UILabel alloc] init];
     self.emptyLabel.backgroundColor = [UIColor clearColor];
@@ -175,6 +187,123 @@
     ZCMiniAppRunnerViewController *runner = [[ZCMiniAppRunnerViewController alloc] initWithAppInfo:app
                                                                                            isMine:[self isMineSection:indexPath.section]];
     [self.navigationController pushViewController:runner animated:YES];
+}
+
+#pragma mark - 长按菜单与新建
+
+- (void)createTapped {
+    ZCMiniAppEditViewController *editor = [[ZCMiniAppEditViewController alloc] initWithAppInfo:nil];
+    __weak ZCMiniAppsViewController *weakSelf = self;
+    editor.onSaved = ^{
+        [weakSelf loadApps];
+    };
+    [self.navigationController pushViewController:editor animated:YES];
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    CGPoint point = [gesture locationInView:self.tableView];
+    NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+    if (!indexPath) return;
+    self.pendingActionIndexPath = indexPath;
+
+    BOOL mine = [self isMineSection:indexPath.section];
+    UIActionSheet *sheet = [[UIActionSheet alloc] init];
+    sheet.delegate = self;
+    if (mine) {
+        [sheet addButtonWithTitle:@"编辑"];
+    }
+    [sheet addButtonWithTitle:@"复制链接"];
+    if (mine) {
+        [sheet addButtonWithTitle:@"删除"];
+        sheet.destructiveButtonIndex = sheet.numberOfButtons - 1;
+    } else {
+        [sheet addButtonWithTitle:@"举报"];
+        sheet.destructiveButtonIndex = sheet.numberOfButtons - 1;
+    }
+    [sheet addButtonWithTitle:@"取消"];
+    sheet.cancelButtonIndex = sheet.numberOfButtons - 1;
+    [sheet showInView:self.view];
+}
+
+- (NSDictionary *)pendingActionApp {
+    if (!self.pendingActionIndexPath) return nil;
+    NSArray *apps = [self appsForSection:self.pendingActionIndexPath.section];
+    if ((NSUInteger)self.pendingActionIndexPath.row >= apps.count) return nil;
+    NSDictionary *app = apps[(NSUInteger)self.pendingActionIndexPath.row];
+    return [app isKindOfClass:[NSDictionary class]] ? app : nil;
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (buttonIndex == actionSheet.cancelButtonIndex) {
+        self.pendingActionIndexPath = nil;
+        return;
+    }
+    NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+    NSDictionary *app = [self pendingActionApp];
+    self.pendingActionIndexPath = nil;
+    if (!app) return;
+    NSString *rid = ZCStringValue(app[@"rid"]);
+
+    if ([title isEqualToString:@"复制链接"]) {
+        if (rid.length == 0) return;
+        [UIPasteboard generalPasteboard].string = [NSString stringWithFormat:@"https://appdoge.cn/mini/%@", rid];
+        [ZCHUD showToastWithText:@"链接已复制"];
+    } else if ([title isEqualToString:@"编辑"]) {
+        ZCMiniAppEditViewController *editor = [[ZCMiniAppEditViewController alloc] initWithAppInfo:app];
+        __weak ZCMiniAppsViewController *weakSelf = self;
+        editor.onSaved = ^{
+            [weakSelf loadApps];
+        };
+        [self.navigationController pushViewController:editor animated:YES];
+    } else if ([title isEqualToString:@"删除"]) {
+        NSString *appID = ZCStringValue(app[@"id"]);
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        if (!service || appID.length == 0) {
+            ZCShowAlert(@"删除失败", @"小程序数据不完整");
+            return;
+        }
+        [ZCHUD showWithText:@"删除中…"];
+        __weak ZCMiniAppsViewController *weakSelf = self;
+        [service deleteMiniAppWithID:appID completion:^(NSError *error) {
+            ZCMiniAppsViewController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (error) {
+                [ZCHUD hide];
+                ZCShowAlert(@"删除失败", error.localizedDescription ?: @"请稍后重试");
+                return;
+            }
+            [ZCHUD showToastWithText:@"已删除"];
+            [strongSelf loadApps];
+        }];
+    } else if ([title isEqualToString:@"举报"]) {
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"举报小程序"
+                                                        message:@"可填写举报理由（选填）"
+                                                       delegate:self
+                                              cancelButtonTitle:@"取消"
+                                              otherButtonTitles:@"提交", nil];
+        alert.alertViewStyle = UIAlertViewStylePlainTextInput;
+        self.pendingReportRID = rid;
+        [alert show];
+    }
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (buttonIndex == alertView.cancelButtonIndex) return;
+    NSString *rid = self.pendingReportRID;
+    self.pendingReportRID = nil;
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    if (!service || rid.length == 0) return;
+    NSString *reason = [[alertView textFieldAtIndex:0] text];
+    [ZCHUD showWithText:@"提交中…"];
+    [service reportMiniAppWithRID:rid reason:reason completion:^(NSError *error) {
+        if (error) {
+            [ZCHUD hide];
+            ZCShowAlert(@"举报失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        [ZCHUD showToastWithText:@"举报已提交"];
+    }];
 }
 
 @end

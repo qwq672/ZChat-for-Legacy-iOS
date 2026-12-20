@@ -414,7 +414,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
-    if (section == 1) return 1;
+    if (section == 1) return 2;
     if (section == 2) return 3;
     if (section == 3) return 2;
     return 1;
@@ -422,7 +422,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (NSString *)sectionTitleForSection:(NSInteger)section {
     if (section == 0) return @"账号";
-    if (section == 1) return @"外观";
+    if (section == 1) return @"外观与通知";
     if (section == 2) return @"通用";
     if (section == 3) return @"反馈";
     return @"";
@@ -476,10 +476,17 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             [cell configureWithTitle:@"用户名" value:service.currentUsername showChevron:YES];
         }
     } else if (indexPath.section == 1) {
-        [cell configureWithTitle:@"深色模式"
-                        switchOn:ZCIsDarkModeEnabled()
-                          target:self
-                          action:@selector(darkModeSwitchChanged:)];
+        if (indexPath.row == 0) {
+            [cell configureWithTitle:@"深色模式"
+                            switchOn:ZCIsDarkModeEnabled()
+                              target:self
+                              action:@selector(darkModeSwitchChanged:)];
+        } else {
+            [cell configureWithTitle:@"接收公告"
+                            switchOn:ZCNoticeEnabled()
+                              target:self
+                              action:@selector(noticeSwitchChanged:)];
+        }
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
             [cell configureWithTitle:@"Z积分"
@@ -539,6 +546,10 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)darkModeSwitchChanged:(UISwitch *)sender {
     ZCSetDarkModeEnabled(sender.isOn);
+}
+
+- (void)noticeSwitchChanged:(UISwitch *)sender {
+    ZCSetNoticeEnabled(sender.isOn);
 }
 
 - (void)changeAvatarTapped {

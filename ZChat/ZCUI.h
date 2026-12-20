@@ -7,6 +7,10 @@ BOOL ZCIsFlatStyle(void);
 BOOL ZCIsDarkModeEnabled(void);
 void ZCSetDarkModeEnabled(BOOL enabled);
 
+// 站点公告开关（「我」页面可永久关闭/打开）
+BOOL ZCNoticeEnabled(void);
+void ZCSetNoticeEnabled(BOOL enabled);
+
 UIColor *ZCColorFromHex(unsigned int hex);
 UIColor *ZCPrimaryBlueColor(void);
 UIColor *ZCLightBackgroundColor(void);

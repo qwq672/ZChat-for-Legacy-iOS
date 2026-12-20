@@ -11,6 +11,20 @@
 #import "ZCImageLoader.h"
 #import "ZCBootTrace.h"
 
+static NSString * const kZCNoticeEnabledDefaultsKey = @"zchat.settings.noticeEnabled";
+static NSString * const kZCNoticeSeenKeyDefaultsKey = @"zchat.settings.noticeSeenKey";
+
+BOOL ZCNoticeEnabled(void) {
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:kZCNoticeEnabledDefaultsKey] == nil) {
+        return YES; // 默认开启
+    }
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kZCNoticeEnabledDefaultsKey];
+}
+
+void ZCSetNoticeEnabled(BOOL enabled) {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kZCNoticeEnabledDefaultsKey];
+}
+
 @implementation ZCAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
@@ -31,6 +45,19 @@
                                              selector:@selector(themeDidChange:)
                                                  name:ZCThemeDidChangeNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(maybeShowSiteNotice:)
+                                                 name:ZCServiceContactsDidChangeNotification
+                                               object:nil];
+
+    // VoIP keep-alive：每 10 分钟唤醒一次维持 WebSocket，
+    // 配合 UILocalNotification 实现后台消息提醒（iOS 5/6 无 APNs 条件下的可行解）
+    [[UIApplication sharedApplication] setKeepAliveTimeout:600.0 handler:^{
+        ZCChatClient *client = [ZCChatClient sharedClient];
+        if (client.service && !client.service.connected) {
+            [client.service refreshOnlineStatusWithCompletion:nil];
+        }
+    }];
 
     ZCChatClient *client = [ZCChatClient sharedClient];
     BOOL hasSession = [client hasSavedSession];
@@ -60,6 +87,35 @@
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
     [[ZCImageLoader sharedLoader] clearMemoryCache];
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application {
+    // 进入后台时申请一段额外时间完成在途收发；长期保活靠 keep-alive
+    __block UIBackgroundTaskIdentifier task = [application beginBackgroundTaskWithExpirationHandler:^{
+        [application endBackgroundTask:task];
+        task = UIBackgroundTaskInvalid;
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (task != UIBackgroundTaskInvalid) {
+            [application endBackgroundTask:task];
+            task = UIBackgroundTaskInvalid;
+        }
+    });
+}
+
+// 站点公告：同一内容只弹一次，可在「我」页面永久关闭
+- (void)maybeShowSiteNotice:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!ZCNoticeEnabled()) return;
+        NSString *notice = [ZCChatClient sharedClient].service.siteNotice;
+        if (notice.length == 0) return;
+        NSString *key = [NSString stringWithFormat:@"%lu", (unsigned long)notice.hash];
+        NSString *seen = [[NSUserDefaults standardUserDefaults] stringForKey:kZCNoticeSeenKeyDefaultsKey];
+        if ([seen isEqualToString:key]) return;
+        [[NSUserDefaults standardUserDefaults] setObject:key forKey:kZCNoticeSeenKeyDefaultsKey];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        ZCShowAlert(@"公告", notice);
+    });
 }
 
 - (void)themeDidChange:(NSNotification *)notification {

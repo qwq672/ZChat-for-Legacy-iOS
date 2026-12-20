@@ -56,6 +56,9 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 @property (nonatomic, assign, readonly) BOOL connected;
 @property (nonatomic, strong, readonly) NSArray *contacts;
 
+// 站点公告（来自 get_initial_data 的 site.notice，无公告时为 nil）
+@property (nonatomic, copy, readonly) NSString *siteNotice;
+
 // Z积分（来自 get_initial_data，签到/兑换后本地同步更新）
 @property (nonatomic, assign, readonly) NSInteger zPointsBalance;
 @property (nonatomic, assign, readonly) BOOL checkinToday;
@@ -129,5 +132,8 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 - (void)touchMiniAppWithRID:(NSString *)rid;
 - (void)reportMiniAppWithRID:(NSString *)rid reason:(NSString *)reason completion:(ZCErrorCompletion)completion;
 - (void)deleteMiniAppWithID:(NSString *)appID completion:(ZCErrorCompletion)completion;
+// 发布/编辑小程序（仅单文件 HTML；kind 为 @"app" 或 @"game"；编辑时 html 传 nil 表示只改信息）
+- (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion;
+- (void)updateMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion;
 
 @end

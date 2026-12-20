@@ -120,11 +120,13 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     }
     if (self.outgoing) {
         if (flat) {
-            [ZCPrimaryBlueColor() setFill];
+            // 深色模式下自己的气泡用暗一点的蓝
+            [(dark ? ZCColorFromHex(0x2A5CB8) : ZCPrimaryBlueColor()) setFill];
             [path fill];
         } else {
-            UIColor *top = dark ? ZCColorFromHex(0x5BA6FF) : ZCColorFromHex(0x5A9CFF);
-            UIColor *bottom = dark ? ZCColorFromHex(0x2E7CF6) : ZCColorFromHex(0x2670E8);
+            // 深色模式用更沉稳的暗蓝，避免夜晚刺眼
+            UIColor *top = dark ? ZCColorFromHex(0x3567C4) : ZCColorFromHex(0x5A9CFF);
+            UIColor *bottom = dark ? ZCColorFromHex(0x22448F) : ZCColorFromHex(0x2670E8);
             [self drawVerticalGradientInPath:path topColor:top bottomColor:bottom];
         }
     } else {

@@ -9,6 +9,7 @@
 #import "ZCSettingsViewController.h"
 #import "ZCContactSearchViewController.h"
 #import "ZCNewFriendsViewController.h"
+#import "ZCPullRefreshHeader.h"
 
 @interface ZCContactCell : UITableViewCell
 @property (nonatomic, strong) UILabel *avatarLabel;
@@ -170,6 +171,7 @@
 @property (nonatomic, strong) UIButton *friendRequestsButton;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) UIBarButtonItem *refreshButton;
+@property (nonatomic, strong) ZCPullRefreshHeader *pullHeader;
 @property (nonatomic, strong) NSArray *contacts;
 @property (nonatomic, assign) BOOL refreshing;
 @property (nonatomic, assign) BOOL didInitialRefresh;
@@ -193,6 +195,13 @@
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
+
+    // 下拉回弹刷新
+    self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
+    __weak ZCContactsViewController *weakSelf = self;
+    self.pullHeader.action = ^{
+        [weakSelf refreshContactsWithHUD:NO];
+    };
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 34.0)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -245,6 +254,7 @@
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
+    [self.pullHeader applyTheme];
     self.statusLabel.textColor = ZCMutedTextColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
     self.searchButton.backgroundColor = ZCSurfaceColor();
@@ -343,6 +353,19 @@
     _refreshing = refreshing;
     self.refreshButton.enabled = !refreshing;
     self.refreshButton.title = refreshing ? @"刷新中" : @"刷新";
+    if (!refreshing) {
+        [self.pullHeader endRefreshing];
+    }
+}
+
+#pragma mark - 下拉刷新转发
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self.pullHeader scrollViewDidScroll:scrollView];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    [self.pullHeader scrollViewDidEndDragging:scrollView willDecelerate:decelerate];
 }
 
 - (void)refreshContactsWithHUD:(BOOL)showHUD {
