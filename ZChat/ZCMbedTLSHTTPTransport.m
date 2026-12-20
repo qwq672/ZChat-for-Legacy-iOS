@@ -1,4 +1,5 @@
 #import "ZCMbedTLSHTTPTransport.h"
+#import "ZCTransportLog.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -226,7 +227,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
 #pragma mark - Transport
 
 @interface ZCMbedTLSHTTPTransport ()
-@property (nonatomic, assign) dispatch_queue_t workQueue;
+@property (nonatomic, strong) NSOperationQueue *operationQueue;
 @end
 
 @implementation ZCMbedTLSHTTPTransport
@@ -243,16 +244,13 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _workQueue = dispatch_queue_create("com.qwq672.zchat.mbedtls", DISPATCH_QUEUE_CONCURRENT);
+        // Bounded concurrency: blocking I/O on an unbounded GCD concurrent
+        // queue can exhaust the worker thread pool when many image requests
+        // fire at once, starving later requests entirely.
+        _operationQueue = [[NSOperationQueue alloc] init];
+        _operationQueue.maxConcurrentOperationCount = 4;
     }
     return self;
-}
-
-- (void)dealloc {
-    if (_workQueue) {
-        dispatch_release(_workQueue);
-        _workQueue = NULL;
-    }
 }
 
 + (NSString *)caBundlePath {
@@ -267,19 +265,43 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     if (!completion) {
         return;
     }
-    dispatch_async(self.workQueue, ^{
+    NSURLRequest *capturedRequest = request;
+    [self.operationQueue addOperationWithBlock:^{
+        NSDate *start = [NSDate date];
         NSData *data = nil;
         NSHTTPURLResponse *response = nil;
         NSError *error = nil;
-        [self performRequestInternal:request
+        [self performRequestInternal:capturedRequest
                           redirects:ZCMbedTLSMaxRedirects
                                data:&data
                            response:&response
                               error:&error];
+        NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:start];
+        [self logRequest:capturedRequest response:response data:data error:error elapsed:elapsed];
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(data, response, error);
         });
-    });
+    }];
+}
+
+- (void)logRequest:(NSURLRequest *)request
+          response:(NSHTTPURLResponse *)response
+              data:(NSData *)data
+             error:(NSError *)error
+           elapsed:(NSTimeInterval)elapsed {
+    NSString *method = request.HTTPMethod.length > 0 ? request.HTTPMethod : @"GET";
+    NSString *urlString = request.URL.absoluteString ?: @"?";
+    NSString *line = nil;
+    if (error) {
+        line = [NSString stringWithFormat:@"%@ %@ -> ERROR %@ (%ld) %@ [%.1fs]",
+                method, urlString, error.domain, (long)error.code,
+                error.localizedDescription ?: @"", elapsed];
+    } else {
+        line = [NSString stringWithFormat:@"%@ %@ -> %ld, %lu bytes [%.1fs]",
+                method, urlString, (long)response.statusCode,
+                (unsigned long)data.length, elapsed];
+    }
+    [ZCTransportLog appendLine:line];
 }
 
 - (void)performRequestInternal:(NSURLRequest *)request

@@ -8,6 +8,7 @@
 #import "ZCChatViewController.h"
 #import "ZCFriendInfoViewController.h"
 #import "ZCPointsViewController.h"
+#import "ZCTransportLogViewController.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
@@ -440,7 +441,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 7;
     if (section == 1) return 3;
-    if (section == 2) return 3;
+    if (section == 2) return 4;
     if (section == 3) return 2;
     return 1;
 }
@@ -542,6 +543,8 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                          showChevron:YES];
         } else if (indexPath.row == 1) {
             [cell configureWithTitle:@"清空缓存" value:ZCFormatByteSize(self.cachedImageBytes) showChevron:YES];
+        } else if (indexPath.row == 2) {
+            [cell configureWithTitle:@"网络诊断" value:@"mbedTLS" showChevron:YES];
         } else {
             NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"1.0";
             [cell configureWithTitle:@"关于 ZChat" value:version showChevron:YES];
@@ -581,6 +584,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             [self.navigationController pushViewController:points animated:YES];
         } else if (indexPath.row == 1) {
             [self clearCacheTapped];
+        } else if (indexPath.row == 2) {
+            ZCTransportLogViewController *logView = [[ZCTransportLogViewController alloc] init];
+            [self.navigationController pushViewController:logView animated:YES];
         } else {
             ZCAboutViewController *about = [[ZCAboutViewController alloc] init];
             [self.navigationController pushViewController:about animated:YES];

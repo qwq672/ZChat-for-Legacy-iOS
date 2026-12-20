@@ -3,6 +3,7 @@
 #import "ZCSecurity.h"
 #import "ZCUtil.h"
 #import "ZCMbedTLSHTTPTransport.h"
+#import "ZCTransportLog.h"
 #import <Security/Security.h>
 
 // iOS 7 以下系统 TLS 栈（SecureTransport）过旧：直接用 mbedTLS 传输。
@@ -208,6 +209,7 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
 }
 
 - (void)retryWithMbedTLS:(NSURLRequest *)request completion:(ZCHTTPCompletion)completion {
+    [ZCTransportLog appendLine:[NSString stringWithFormat:@"系统 TLS 失败，回落 mbedTLS: %@", request.URL.absoluteString ?: @"?"]];
     [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
         if (completion) {
             if (error && ![error.domain isEqualToString:NSURLErrorDomain]) {
