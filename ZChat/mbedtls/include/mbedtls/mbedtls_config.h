@@ -10,6 +10,7 @@
 #define MBEDTLS_HAVE_TIME
 #define MBEDTLS_HAVE_TIME_DATE
 #define MBEDTLS_FS_IO
+#define MBEDTLS_PLATFORM_MS_TIME_ALT
 
 /* Crypto primitives */
 #define MBEDTLS_AES_C

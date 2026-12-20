@@ -26,6 +26,15 @@ static const NSTimeInterval ZCMbedTLSIOTimeout = 45.0;
 static const NSInteger ZCMbedTLSMaxRedirects = 5;
 static const NSUInteger ZCMbedTLSMaxResponseBytes = 64U * 1024U * 1024U;
 
+// MBEDTLS_PLATFORM_MS_TIME_ALT: iOS < 10 has no clock_gettime, provide
+// a gettimeofday-based monotonic-enough millisecond clock for mbedTLS.
+#include "mbedtls/platform_time.h"
+mbedtls_ms_time_t mbedtls_ms_time(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (mbedtls_ms_time_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
 #pragma mark - Error helpers
 
 static NSString *const ZCMbedTLSErrorDomain = @"ZCMbedTLSErrorDomain";
