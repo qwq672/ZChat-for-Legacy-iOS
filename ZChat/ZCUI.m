@@ -234,6 +234,34 @@ UIImage *ZCTintedImage(UIImage *image, UIColor *color) {
     return tinted ?: image;
 }
 
+void ZCApplySkeuoCellAppearance(UITableViewCell *cell) {
+    if (!cell || ZCIsFlatStyle()) {
+        return;
+    }
+    // 选中背景：经典蓝色渐变
+    UIImage *selection = ZCGlossyGradientImage(0x3D8BFD, 0x1565E8, 48.0);
+    UIImageView *selected = [[UIImageView alloc] initWithFrame:cell.bounds];
+    selected.image = selection;
+    cell.selectedBackgroundView = selected;
+
+    // 顶部亮线 + 底部暗线（幂等，重复调用不重复添加）
+    if (![cell.contentView viewWithTag:9201]) {
+        UIView *topLine = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cell.contentView.bounds.size.width, 1.0)];
+        topLine.tag = 9201;
+        topLine.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        topLine.backgroundColor = [UIColor colorWithWhite:1.0 alpha:ZCIsDarkModeEnabled() ? 0.08 : 0.65];
+        [cell.contentView addSubview:topLine];
+    }
+    if (![cell.contentView viewWithTag:9202]) {
+        UIView *bottomLine = [[UIView alloc] initWithFrame:CGRectMake(0, cell.contentView.bounds.size.height - 1.0,
+                                                                     cell.contentView.bounds.size.width, 1.0)];
+        bottomLine.tag = 9202;
+        bottomLine.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+        bottomLine.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.06];
+        [cell.contentView addSubview:bottomLine];
+    }
+}
+
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     if (!bar) {
         return;

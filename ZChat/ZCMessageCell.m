@@ -90,6 +90,34 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     [self setNeedsDisplay];
 }
 
+- (void)drawGlossInPath:(UIBezierPath *)path strong:(BOOL)strong {
+    // iOS 6 拟物光泽：上半球面高光
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGContextSaveGState(context);
+    [path addClip];
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGFloat topAlpha = strong ? 0.22 : 0.55;
+    CGFloat bottomAlpha = strong ? 0.03 : 0.08;
+    if (ZCIsDarkModeEnabled()) {
+        topAlpha *= 0.55;
+        bottomAlpha *= 0.55;
+    }
+    UIColor *glossTop = [UIColor colorWithWhite:1.0 alpha:topAlpha];
+    UIColor *glossBottom = [UIColor colorWithWhite:1.0 alpha:bottomAlpha];
+    NSArray *colors = @[(__bridge id)glossTop.CGColor, (__bridge id)glossBottom.CGColor];
+    CGFloat locations[2] = {0.0, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
+    if (gradient) {
+        CGContextDrawLinearGradient(context, gradient,
+                                    CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds)),
+                                    CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + CGRectGetHeight(self.bounds) * 0.55),
+                                    0);
+        CGGradientRelease(gradient);
+    }
+    CGColorSpaceRelease(colorSpace);
+    CGContextRestoreGState(context);
+}
+
 - (void)drawVerticalGradientInPath:(UIBezierPath *)path topColor:(UIColor *)topColor bottomColor:(UIColor *)bottomColor {
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGContextSaveGState(context);
@@ -128,6 +156,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
             UIColor *top = dark ? ZCColorFromHex(0x3567C4) : ZCColorFromHex(0x5A9CFF);
             UIColor *bottom = dark ? ZCColorFromHex(0x22448F) : ZCColorFromHex(0x2670E8);
             [self drawVerticalGradientInPath:path topColor:top bottomColor:bottom];
+            [self drawGlossInPath:path strong:YES];
         }
     } else {
         if (flat) {
@@ -137,6 +166,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
             UIColor *top = dark ? ZCColorFromHex(0x353538) : [UIColor whiteColor];
             UIColor *bottom = dark ? ZCColorFromHex(0x28282A) : ZCColorFromHex(0xF0F1F3);
             [self drawVerticalGradientInPath:path topColor:top bottomColor:bottom];
+            [self drawGlossInPath:path strong:NO];
         }
         [ZCBubbleBorderColor() setStroke];
         path.lineWidth = 0.5;
@@ -241,8 +271,24 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
         longPress.minimumPressDuration = 0.5;
         [self.contentView addGestureRecognizer:longPress];
+
+        // 头像独立长按（群聊 @）
+        _avatarLabel.userInteractionEnabled = YES;
+        _avatarImageView.userInteractionEnabled = YES;
+        for (UIView *avatar in @[_avatarLabel, _avatarImageView]) {
+            UILongPressGestureRecognizer *avatarPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleAvatarLongPress:)];
+            avatarPress.minimumPressDuration = 0.5;
+            [avatar addGestureRecognizer:avatarPress];
+        }
     }
     return self;
+}
+
+- (void)handleAvatarLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    if ([self.actionDelegate respondsToSelector:@selector(messageCellDidLongPressAvatar:)]) {
+        [self.actionDelegate messageCellDidLongPressAvatar:self];
+    }
 }
 
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {

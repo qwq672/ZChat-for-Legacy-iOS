@@ -22,6 +22,14 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 @interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate>
 @property (nonatomic, strong) ZCMessage *pendingActionMessage;
+@property (nonatomic, strong) UIView *memberPanel;
+@property (nonatomic, strong) UITextField *memberSearchField;
+@property (nonatomic, strong) UITableView *memberTableView;
+@property (nonatomic, strong) NSArray *groupMembers;
+@property (nonatomic, strong) NSArray *filteredGroupMembers;
+@property (nonatomic, assign) BOOL memberPanelVisible;
+@property (nonatomic, assign) BOOL memberPanelDismissed;
+@property (nonatomic, assign) BOOL memberPanelLoading;
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, copy) NSString *peerName;
 @property (nonatomic, strong) UITableView *tableView;
@@ -29,6 +37,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, strong) UIView *inputTopLine;
 @property (nonatomic, strong) UITextView *textView;
 @property (nonatomic, strong) UIImageView *textFieldBackgroundView;
+@property (nonatomic, strong) UIImageView *inputBarBackgroundView;
 @property (nonatomic, strong) UILabel *inputPlaceholderLabel;
 @property (nonatomic, strong) UIButton *imageButton;
 @property (nonatomic, strong) UIButton *sendButton;
@@ -106,6 +115,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.inputTopLine.backgroundColor = ZCSeparatorColor();
     [self.inputBar addSubview:self.inputTopLine];
 
+    // 拉伸背景图而非 pattern 平铺，避免输入栏变高后出现横向接缝
+    self.inputBarBackgroundView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    self.inputBarBackgroundView.contentMode = UIViewContentModeScaleToFill;
+    [self.inputBar insertSubview:self.inputBarBackgroundView atIndex:0];
+
     // 多行输入框：iOS 5/6 用凹槽背景图垫底，扁平系统用描边圆角
     self.textFieldBackgroundView = [[UIImageView alloc] initWithFrame:CGRectZero];
     [self.inputBar addSubview:self.textFieldBackgroundView];
@@ -173,6 +187,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                                  name:ZCThemeDidChangeNotification
                                                object:nil];
 
+    [self setupMemberPanel];
+
     [self applyTheme];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];
@@ -184,6 +200,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.bannerView.backgroundColor = ZCBannerBackgroundColor();
     self.bannerLabel.textColor = ZCBannerTextColor();
     self.inputTopLine.backgroundColor = ZCSeparatorColor();
+    self.memberPanel.backgroundColor = ZCSurfaceColor();
+    self.memberTableView.separatorColor = ZCSeparatorColor();
+    self.memberSearchField.textColor = ZCTextColor();
     self.textView.textColor = ZCTextColor();
     self.inputPlaceholderLabel.textColor = ZCMutedTextColor();
 
@@ -193,6 +212,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
     if (ZCIsFlatStyle()) {
         self.inputBar.backgroundColor = ZCInputBarColor();
+        self.inputBarBackgroundView.hidden = YES;
         self.textFieldBackgroundView.hidden = YES;
         self.textView.backgroundColor = ZCSurfaceColor();
         self.textView.layer.cornerRadius = 6.0;
@@ -214,7 +234,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         UIImage *barImage = ZCGlossyGradientImage(dark ? 0x2C2C30 : 0xF5F7FA,
                                                   dark ? 0x131316 : 0xD9DEE6,
                                                   46.0);
-        self.inputBar.backgroundColor = [UIColor colorWithPatternImage:barImage];
+        self.inputBar.backgroundColor = [UIColor clearColor];
+        self.inputBarBackgroundView.hidden = NO;
+        self.inputBarBackgroundView.image = barImage;
 
         // 输入框：凹槽样式（描边 + 顶部内阴影）
         self.textFieldBackgroundView.hidden = NO;
@@ -333,13 +355,26 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     self.inputBar.frame = CGRectMake(0, availableHeight - inputBarHeight, width, inputBarHeight);
     self.inputTopLine.frame = CGRectMake(0, 0, width, 0.5);
+    self.inputBarBackgroundView.frame = self.inputBar.bounds;
     self.imageButton.frame = CGRectMake(8.0, inputBarHeight - 7.0 - 32.0, 40.0, 32.0);
     self.textFieldBackgroundView.frame = CGRectMake(52.0, 7.0, textWidth, textHeight);
     self.textView.frame = CGRectMake(52.0 + 6.0, 7.0 + 1.0, textWidth - 12.0, textHeight - 2.0);
+    // 单行时让文字在框内垂直居中，多行时自然顶对齐
+    CGFloat contentH = 0.0;
+    if (currentText.length > 0) {
+        contentH = [currentText sizeWithFont:[UIFont systemFontOfSize:15.0]
+                           constrainedToSize:CGSizeMake(textWidth - 28.0, CGFLOAT_MAX)
+                               lineBreakMode:NSLineBreakByWordWrapping].height;
+    }
+    CGFloat textViewH = textHeight - 2.0;
+    CGFloat topInset = MAX(0.0, floor((textViewH - MAX(contentH, 20.0)) / 2.0));
+    self.textView.contentInset = UIEdgeInsetsMake(topInset, 0, 0, 0);
     self.inputPlaceholderLabel.frame = CGRectMake(52.0 + 10.0, 7.0 + 6.0, textWidth - 20.0, 20.0);
     self.sendButton.frame = CGRectMake(width - 8.0 - 58.0, inputBarHeight - 7.0 - 32.0, 58.0, 32.0);
 
     self.bannerView.frame = CGRectMake(0, 0, width, 22.0);
+    // @ 成员选择面板：位于输入栏正上方
+    self.memberPanel.frame = CGRectMake(0, availableHeight - inputBarHeight - 240.0, width, 240.0);
     self.bannerLabel.frame = CGRectMake(8.0, 3.0, width - 16.0, 16.0);
     BOOL showBanner = !self.bannerView.hidden;
     self.tableView.frame = CGRectMake(0, 0, width, availableHeight - inputBarHeight);
@@ -461,6 +496,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.inputPlaceholderLabel.hidden = textView.text.length > 0;
     [self updateSendButtonState];
     [self layoutContent]; // 高度随内容变化
+    [self detectAtMention:textView];
 }
 
 - (void)sendTapped {
@@ -754,6 +790,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 #pragma mark - UITableView
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (tableView == self.memberTableView) {
+        return (NSInteger)self.filteredGroupMembers.count;
+    }
     return (NSInteger)self.messages.count;
 }
 
@@ -775,6 +814,20 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.memberTableView) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMemberCell"];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCMemberCell"];
+            cell.backgroundColor = [UIColor clearColor];
+        }
+        if ((NSUInteger)indexPath.row < self.filteredGroupMembers.count) {
+            ZCContact *member = self.filteredGroupMembers[(NSUInteger)indexPath.row];
+            cell.textLabel.text = member.displayName.length > 0 ? member.displayName : member.username;
+        }
+        cell.textLabel.textColor = ZCTextColor();
+        cell.textLabel.font = [UIFont systemFontOfSize:15.0];
+        return cell;
+    }
     ZCMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMessageCell"];
     if (!cell) {
         cell = [[ZCMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCMessageCell"];
@@ -815,6 +868,135 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                     avatarPath:avatarPath
                     avatarName:avatarName];
     return cell;
+}
+
+#pragma mark - 群聊 @ 成员选择
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView != self.memberTableView) return;
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ((NSUInteger)indexPath.row >= self.filteredGroupMembers.count) return;
+    ZCContact *member = self.filteredGroupMembers[(NSUInteger)indexPath.row];
+    NSString *name = member.displayName.length > 0 ? member.displayName : member.username;
+    if (name.length == 0) return;
+    NSString *text = self.textView.text ?: @"";
+    if ([text hasSuffix:@"@"]) {
+        self.textView.text = [text stringByAppendingFormat:@"%@ ", name];
+    } else {
+        self.textView.text = [text stringByAppendingFormat:@"@%@ ", name];
+    }
+    self.inputPlaceholderLabel.hidden = YES;
+    self.memberPanelDismissed = YES;
+    [self closeMemberPanel];
+    [self updateSendButtonState];
+    [self layoutContent];
+    [self.textView becomeFirstResponder];
+}
+
+- (void)setupMemberPanel {
+    CGFloat width = self.view.bounds.size.width;
+    self.memberPanel = [[UIView alloc] initWithFrame:CGRectMake(0, self.view.bounds.size.height, width, 240.0)];
+    self.memberPanel.backgroundColor = ZCSurfaceColor();
+    self.memberPanel.hidden = YES;
+
+    self.memberSearchField = [[UITextField alloc] initWithFrame:CGRectMake(10.0, 8.0, width - 20.0 - 58.0, 30.0)];
+    self.memberSearchField.placeholder = @"搜索成员";
+    self.memberSearchField.font = [UIFont systemFontOfSize:14.0];
+    self.memberSearchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.memberSearchField.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.memberSearchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    self.memberSearchField.returnKeyType = UIReturnKeySearch;
+    [self.memberSearchField addTarget:self action:@selector(memberSearchChanged:) forControlEvents:UIControlEventEditingChanged];
+    [self.memberPanel addSubview:self.memberSearchField];
+
+    UIButton *closeButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    closeButton.frame = CGRectMake(width - 10.0 - 52.0, 6.0, 52.0, 32.0);
+    [closeButton setTitle:@"关闭" forState:UIControlStateNormal];
+    [closeButton addTarget:self action:@selector(closeMemberPanel) forControlEvents:UIControlEventTouchUpInside];
+    [self.memberPanel addSubview:closeButton];
+
+    self.memberTableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 44.0, width, 196.0) style:UITableViewStylePlain];
+    self.memberTableView.backgroundColor = [UIColor clearColor];
+    self.memberTableView.separatorColor = ZCSeparatorColor();
+    self.memberTableView.dataSource = self;
+    self.memberTableView.delegate = self;
+    self.memberTableView.rowHeight = 40.0;
+    [self.memberPanel addSubview:self.memberTableView];
+
+    [self.view addSubview:self.memberPanel];
+}
+
+- (void)detectAtMention:(UITextView *)textView {
+    if (!ZCIsGroupChatKey(self.peerID)) return;
+    NSString *text = textView.text ?: @"";
+    BOOL trailingAt = text.length > 0 && [text hasSuffix:@"@"];
+    if (trailingAt) {
+        // 新输入的 @ 才自动弹出；用户手动关闭后不打扰
+        if (self.memberPanelDismissed && self.memberPanelVisible) return;
+        [self showMemberPanel];
+    } else if (self.memberPanelVisible) {
+        // @ 被删掉则收起（手动关闭的面板保持关闭）
+        self.memberPanelDismissed = NO;
+        [self closeMemberPanel];
+    }
+}
+
+- (void)showMemberPanel {
+    self.memberPanelVisible = YES;
+    self.memberPanel.hidden = NO;
+    self.filteredGroupMembers = self.groupMembers ?: @[];
+    [self.memberTableView reloadData];
+    [self layoutContent];
+    if (!self.groupMembers && !self.memberPanelLoading) {
+        id<ZCChatService> service = [self service];
+        self.memberPanelLoading = YES;
+        [service fetchGroupMembersWithGroupID:ZCChatIDFromKey(self.peerID) completion:^(NSArray *members, NSError *error) {
+            self.memberPanelLoading = NO;
+            self.groupMembers = members ?: @[];
+            [self memberSearchChanged:self.memberSearchField];
+        }];
+    }
+}
+
+- (void)closeMemberPanel {
+    self.memberPanelVisible = NO;
+    self.memberPanel.hidden = YES;
+    [self.memberSearchField resignFirstResponder];
+    [self layoutContent];
+}
+
+- (void)memberSearchChanged:(UITextField *)field {
+    NSString *query = [field.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    if (query.length == 0) {
+        self.filteredGroupMembers = self.groupMembers ?: @[];
+    } else {
+        NSMutableArray *result = [NSMutableArray array];
+        for (ZCContact *member in self.groupMembers) {
+            NSString *name = member.displayName.length > 0 ? member.displayName : member.username;
+            if ([name rangeOfString:query options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [member.username rangeOfString:query options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                [result addObject:member];
+            }
+        }
+        self.filteredGroupMembers = result;
+    }
+    [self.memberTableView reloadData];
+}
+
+// 长按他人头像直接插入 @
+- (void)messageCellDidLongPressAvatar:(ZCMessageCell *)cell {
+    if (!ZCIsGroupChatKey(self.peerID)) return;
+    NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
+    if (!indexPath || (NSUInteger)indexPath.row >= self.messages.count) return;
+    ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    if ([message isOutgoingForUser:[self service].currentUserID]) return;
+    NSString *name = message.senderName.length > 0 ? message.senderName : @"";
+    if (name.length == 0) return;
+    self.textView.text = [self.textView.text stringByAppendingFormat:@"@%@ ", name];
+    self.inputPlaceholderLabel.hidden = YES;
+    [self updateSendButtonState];
+    [self layoutContent];
+    [self.textView becomeFirstResponder];
 }
 
 #pragma mark - Message actions

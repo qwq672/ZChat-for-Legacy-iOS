@@ -49,6 +49,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
+        ZCApplySkeuoCellAppearance(self);
         _titleLabel = [[UILabel alloc] init];
         _titleLabel.backgroundColor = [UIColor clearColor];
         _titleLabel.font = [UIFont systemFontOfSize:16.0];
@@ -487,7 +488,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                               target:self
                               action:@selector(noticeSwitchChanged:)];
         } else {
-            [cell configureWithTitle:@"后台消息提醒"
+            [cell configureWithTitle:@"后台消息提醒（Beta）"
                             switchOn:ZCMessageNotificationsEnabled()
                               target:self
                               action:@selector(messageNotificationSwitchChanged:)];

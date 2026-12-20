@@ -38,6 +38,8 @@ UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFl
 UIImage *ZCInsetFieldBackgroundImage(void);
 // iOS 5/6 兼容的图标染色（iOS 7+ 的 imageWithRenderingMode 不可用时的替代）
 UIImage *ZCTintedImage(UIImage *image, UIColor *color);
+// iOS 5/6 列表单元格拟物化：顶部亮线 + 底部暗线 + 蓝色渐变选中背景
+void ZCApplySkeuoCellAppearance(UITableViewCell *cell);
 
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar);
 void ZCApplyTabBarAppearance(UITabBar *tabBar);
