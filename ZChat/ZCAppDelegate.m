@@ -163,13 +163,38 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         return;
     }
     ZCBootTrace(@"app_showMain_begin");
-    UINavigationController *messagesNav = [self navigationControllerWithRoot:[[ZCContactsViewController alloc] init] title:@"消息" icon:@"tab_messages" tag:0];
+    UIViewController *messagesItem = nil;
+    ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
+    UINavigationController *messagesNav = [self navigationControllerWithRoot:contacts title:@"消息" icon:@"tab_messages" tag:0];
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+        // iPad 消息页使用真正的双栏：会话列表常驻，右侧独立聊天导航栈。
+        UIViewController *placeholder = [[UIViewController alloc] init];
+        placeholder.title = @"ZChat";
+        placeholder.view.backgroundColor = ZCLightBackgroundColor();
+        UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(20.0, 0.0, 320.0, 80.0)];
+        hint.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        hint.center = CGPointMake(320.0, 240.0);
+        hint.backgroundColor = [UIColor clearColor];
+        hint.textColor = ZCMutedTextColor();
+        hint.font = [UIFont systemFontOfSize:17.0];
+        hint.textAlignment = NSTextAlignmentCenter;
+        hint.text = @"从左侧选择一段会话";
+        [placeholder.view addSubview:hint];
+        UINavigationController *detailNav = [[UINavigationController alloc] initWithRootViewController:placeholder];
+        ZCApplyNavigationBarAppearance(detailNav.navigationBar);
+        UISplitViewController *split = [[UISplitViewController alloc] init];
+        split.viewControllers = @[messagesNav, detailNav];
+        split.tabBarItem = messagesNav.tabBarItem;
+        messagesItem = split;
+    } else {
+        messagesItem = messagesNav;
+    }
     UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" icon:@"tab_contacts" tag:1];
     UINavigationController *discoverNav = [self navigationControllerWithRoot:[[ZCDiscoverViewController alloc] init] title:@"发现" icon:@"tab_discover" tag:2];
     UINavigationController *meNav = [self navigationControllerWithRoot:[[ZCSettingsViewController alloc] init] title:@"我" icon:@"tab_me" tag:3];
 
     UITabBarController *tab = [[UITabBarController alloc] init];
-    tab.viewControllers = @[messagesNav, contactsNav, discoverNav, meNav];
+    tab.viewControllers = @[messagesItem, contactsNav, discoverNav, meNav];
     ZCApplyTabBarAppearance(tab.tabBar);
     self.window.rootViewController = tab;
     ZCBootTrace(@"app_showMain_end");

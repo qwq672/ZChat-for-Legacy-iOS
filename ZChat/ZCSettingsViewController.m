@@ -414,7 +414,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 2;
+    if (section == 0) return 3;
     if (section == 1) return 3;
     if (section == 2) return 3;
     if (section == 3) return 2;
@@ -473,8 +473,10 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                           avatarPath:service.currentUserAvatar
                                 name:service.currentUsername
                          showChevron:YES];
-        } else {
+        } else if (indexPath.row == 1) {
             [cell configureWithTitle:@"用户名" value:service.currentUsername showChevron:YES];
+        } else {
+            [cell configureWithTitle:@"ZeroID 管理" value:@"账号与安全" showChevron:YES];
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row == 0) {
@@ -522,8 +524,13 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     if (indexPath.section == 0) {
         if (indexPath.row == 0) {
             [self changeAvatarTapped];
-        } else {
+        } else if (indexPath.row == 1) {
             [self changeUsernameTapped];
+        } else {
+            NSURL *URL = [NSURL URLWithString:@"https://zeroid.appdoge.cn/"];
+            if (URL) {
+                [[UIApplication sharedApplication] openURL:URL];
+            }
         }
     } else if (indexPath.section == 1) {
         return;

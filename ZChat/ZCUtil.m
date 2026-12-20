@@ -298,6 +298,78 @@ NSString *ZCStableHashHex(NSString *string) {
     return [NSString stringWithFormat:@"%016llx", (unsigned long long)hash];
 }
 
+NSString *ZCLegacyEmojiDisplayText(NSString *text) {
+    NSString *value = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (value.length == 0) {
+        return @"😊";
+    }
+    static NSDictionary *legacyMap = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        legacyMap = @{
+            @"[emoji]": @"😊", @"[表情]": @"😊",
+            @"[微笑]": @"😊", @"[smile]": @"😊", @":smile:": @"😊",
+            @"[笑]": @"😄", @"[大笑]": @"😄", @":smiley:": @"😄",
+            @"[哭]": @"😭", @"[大哭]": @"😭", @":cry:": @"😭",
+            @"[流泪]": @"😢", @"[委屈]": @"🥺",
+            @"[爱心]": @"❤️", @"[心]": @"❤️", @":heart:": @"❤️",
+            @"[赞]": @"👍", @"[点赞]": @"👍", @":thumbsup:": @"👍",
+            @"[握手]": @"🤝", @"[拥抱]": @"🤗",
+            @"[生气]": @"😠", @":angry:": @"😠",
+            @"[惊讶]": @"😮", @"[疑问]": @"🤔",
+            @"[睡觉]": @"😴", @"[酷]": @"😎",
+            @"[捂脸]": @"🤦", @"[笑哭]": @"😂", @":joy:": @"😂"
+        };
+    });
+    return legacyMap[value] ?: value;
+}
+
+static NSDictionary *ZCAppDogeJSONDictionary(NSString *text) {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (![trimmed hasPrefix:@"{"] || ![trimmed hasSuffix:@"}"]) {
+        return nil;
+    }
+    NSData *data = [trimmed dataUsingEncoding:NSUTF8StringEncoding];
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return [object isKindOfClass:[NSDictionary class]] ? object : nil;
+}
+
+NSString *ZCAppDogeAppURLString(NSString *text, NSString *msgType) {
+    NSString *value = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (value.length == 0) {
+        return nil;
+    }
+    NSDictionary *json = ZCAppDogeJSONDictionary(value);
+    if (json) {
+        NSString *candidate = ZCStringValue(json[@"url"] ?: json[@"link"] ?: json[@"app_url"]);
+        if (candidate.length > 0) {
+            value = candidate;
+        } else {
+            value = ZCStringValue(json[@"id"] ?: json[@"app_id"]);
+        }
+    }
+    if (ZCIsDigits(value)) {
+        return [NSString stringWithFormat:@"https://appdoge.cn/app/%@", value];
+    }
+    NSError *error = nil;
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"(?:https?://)?(?:www\\.)?appdoge\\.cn/app/[0-9]+" options:NSRegularExpressionCaseInsensitive error:&error];
+    NSTextCheckingResult *match = [regex firstMatchInString:value options:0 range:NSMakeRange(0, value.length)];
+    if (!match) {
+        return nil;
+    }
+    NSString *result = [value substringWithRange:match.range];
+    if (![result hasPrefix:@"http"]) {
+        result = [@"https://" stringByAppendingString:result];
+    }
+    return result;
+}
+
+NSString *ZCAppDogeAppName(NSString *text, NSString *msgType) {
+    NSDictionary *json = ZCAppDogeJSONDictionary(text);
+    NSString *name = ZCStringValue(json[@"name"] ?: json[@"title"] ?: json[@"app_name"]);
+    return name.length > 0 ? name : @"AppDoge 软件";
+}
+
 NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recalled) {
     if (recalled) {
         return @"消息已撤回";
@@ -309,9 +381,11 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
         return @"[语音]";
     }
     if ([msgType isEqualToString:@"emoji"]) {
-        // 表情消息直接预览原文，不再显示 [emoji]
-        NSString *emojiPreview = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        return emojiPreview.length > 0 ? emojiPreview : @"[表情]";
+        return ZCLegacyEmojiDisplayText(text);
+    }
+    if (ZCAppDogeAppURLString(text, msgType)) {
+        NSString *name = ZCAppDogeAppName(text, msgType);
+        return [NSString stringWithFormat:@"[软件] %@", name];
     }
     if (msgType.length > 0 && ![msgType isEqualToString:@"text"] && ![msgType isEqualToString:@"system"]) {
         return [NSString stringWithFormat:@"[%@]", msgType];

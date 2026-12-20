@@ -14,6 +14,10 @@ NSString *ZCStableHashHex(NSString *string);
 NSString *ZCStringValue(id value);
 BOOL ZCIsDigits(NSString *string);
 NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recalled);
+NSString *ZCLegacyEmojiDisplayText(NSString *text);
+// AppDoge 软件分享：兼容软件消息、JSON 卡片和普通文本中的 /app/<id> 链接。
+NSString *ZCAppDogeAppURLString(NSString *text, NSString *msgType);
+NSString *ZCAppDogeAppName(NSString *text, NSString *msgType);
 BOOL ZCIsValidOnlineUsername(NSString *name);
 
 // Conversation keys: private chats use the raw user ID, groups use "group_<id>".

@@ -62,6 +62,12 @@
     if ([self.msgType isEqualToString:@"voice"]) {
         return @"[语音]";
     }
+    if ([self.msgType isEqualToString:@"emoji"]) {
+        return ZCLegacyEmojiDisplayText(self.text);
+    }
+    if (ZCAppDogeAppURLString(self.text, self.msgType)) {
+        return ZCAppDogeAppName(self.text, self.msgType);
+    }
     if (self.msgType.length > 0 && ![self.msgType isEqualToString:@"text"] && ![self.msgType isEqualToString:@"system"]) {
         return [NSString stringWithFormat:@"[%@]", self.msgType];
     }

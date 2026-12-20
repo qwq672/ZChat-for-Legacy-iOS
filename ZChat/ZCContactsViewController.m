@@ -447,7 +447,15 @@
     ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
     ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:contact.userID
                                                                    peerName:contact.displayName.length > 0 ? contact.displayName : contact.username];
-    [self.navigationController pushViewController:chat animated:YES];
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad && self.splitViewController) {
+        UINavigationController *detailNav = [[UINavigationController alloc] initWithRootViewController:chat];
+        ZCApplyNavigationBarAppearance(detailNav.navigationBar);
+        NSArray *columns = self.splitViewController.viewControllers;
+        id master = columns.count > 0 ? columns[0] : self.navigationController;
+        self.splitViewController.viewControllers = @[master, detailNav];
+    } else {
+        [self.navigationController pushViewController:chat animated:YES];
+    }
 }
 
 @end

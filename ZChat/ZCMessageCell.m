@@ -16,6 +16,7 @@ typedef struct {
     CGRect timeFrame;
     CGFloat cellHeight;
     BOOL isImage;
+    BOOL isAppCard;
 } ZCMessageLayout;
 
 static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL outgoing, BOOL isGroup, CGFloat cellWidth) {
@@ -26,6 +27,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     }
     BOOL recalled = message.recalled;
     BOOL image = !recalled && [message.msgType isEqualToString:@"image"];
+    BOOL appCard = !recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
     CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
     CGFloat top = 4.0 + senderHeight;
@@ -45,6 +47,11 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         bubbleHeight = ZCImageBubbleSide + 8.0;
         bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
         contentFrame = CGRectMake(bubbleX + 4.0, top + 4.0, ZCImageBubbleSide, ZCImageBubbleSide);
+    } else if (appCard) {
+        bubbleWidth = MIN(240.0, maxBubbleWidth);
+        bubbleHeight = 68.0;
+        bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
+        contentFrame = CGRectMake(bubbleX + 10.0, top + 8.0, bubbleWidth - 20.0, 52.0);
     } else {
         BOOL emoji = !recalled && [message.msgType isEqualToString:@"emoji"];
         UIFont *font = [UIFont systemFontOfSize:emoji ? 24.0 : 15.0];
@@ -70,6 +77,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     layout.timeFrame = CGRectMake(margin, timeY, cellWidth - 2.0 * margin, 12.0);
     layout.cellHeight = MAX(CGRectGetMaxY(layout.timeFrame) + 6.0, top + ZCAvatarSide + 6.0);
     layout.isImage = image;
+    layout.isAppCard = appCard;
     return layout;
 }
 
@@ -187,6 +195,10 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 @property (nonatomic, strong) UIImageView *messageImageView;
 @property (nonatomic, strong) UIActivityIndicatorView *imageSpinner;
 @property (nonatomic, strong) UILabel *imageHintLabel;
+@property (nonatomic, strong) UIView *appCardView;
+@property (nonatomic, strong) UILabel *appIconLabel;
+@property (nonatomic, strong) UILabel *appNameLabel;
+@property (nonatomic, strong) UILabel *appSubtitleLabel;
 @property (nonatomic, strong) ZCMessage *message;
 @property (nonatomic, copy) NSString *currentImageContent;
 @property (nonatomic, assign) BOOL outgoing;
@@ -261,6 +273,34 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         _imageHintLabel.textAlignment = NSTextAlignmentCenter;
         _imageHintLabel.hidden = YES;
         [self.contentView addSubview:_imageHintLabel];
+
+        _appCardView = [[UIView alloc] init];
+        _appCardView.backgroundColor = [UIColor clearColor];
+        _appCardView.userInteractionEnabled = NO;
+        _appCardView.hidden = YES;
+        [self.contentView addSubview:_appCardView];
+
+        _appIconLabel = [[UILabel alloc] init];
+        _appIconLabel.backgroundColor = ZCPrimaryBlueColor();
+        _appIconLabel.textColor = [UIColor whiteColor];
+        _appIconLabel.font = [UIFont boldSystemFontOfSize:22.0];
+        _appIconLabel.textAlignment = NSTextAlignmentCenter;
+        _appIconLabel.layer.cornerRadius = 10.0;
+        _appIconLabel.layer.masksToBounds = YES;
+        [_appCardView addSubview:_appIconLabel];
+
+        _appNameLabel = [[UILabel alloc] init];
+        _appNameLabel.backgroundColor = [UIColor clearColor];
+        _appNameLabel.font = [UIFont boldSystemFontOfSize:15.0];
+        _appNameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [_appCardView addSubview:_appNameLabel];
+
+        _appSubtitleLabel = [[UILabel alloc] init];
+        _appSubtitleLabel.backgroundColor = [UIColor clearColor];
+        _appSubtitleLabel.font = [UIFont systemFontOfSize:11.0];
+        _appSubtitleLabel.text = @"AppDoge · 点击查看与下载";
+        _appSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [_appCardView addSubview:_appSubtitleLabel];
 
         _timeLabel = [[UILabel alloc] init];
         _timeLabel.backgroundColor = [UIColor clearColor];
@@ -366,6 +406,15 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     }
 
     BOOL isImage = !message.recalled && [message.msgType isEqualToString:@"image"];
+    BOOL isAppCard = !message.recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
+    self.appCardView.hidden = !isAppCard;
+    if (isAppCard) {
+        NSString *appName = ZCAppDogeAppName(message.text, message.msgType);
+        self.appIconLabel.text = ZCInitialForName(appName);
+        self.appNameLabel.text = appName;
+        self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+        self.appSubtitleLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.82] : ZCMutedTextColor();
+    }
     if (isGroup && !outgoing) {
         self.senderLabel.hidden = NO;
         self.senderLabel.text = message.senderName.length > 0 ? message.senderName : @"群成员";
@@ -374,7 +423,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.senderLabel.text = @"";
     }
 
-    self.messageLabel.hidden = isImage;
+    self.messageLabel.hidden = isImage || isAppCard;
     self.messageImageView.hidden = !isImage;
     if (isImage) {
         self.messageLabel.text = @"";
@@ -460,7 +509,16 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.bubbleView.frame = layout.bubbleFrame;
     self.senderLabel.frame = layout.senderFrame;
     self.timeLabel.frame = layout.timeFrame;
-    if (layout.isImage) {
+    self.appCardView.frame = layout.isAppCard ? layout.contentFrame : CGRectZero;
+    if (layout.isAppCard) {
+        self.messageLabel.frame = CGRectZero;
+        self.messageImageView.frame = CGRectZero;
+        self.imageSpinner.center = CGPointZero;
+        self.imageHintLabel.frame = CGRectZero;
+        self.appIconLabel.frame = CGRectMake(0.0, 2.0, 48.0, 48.0);
+        self.appNameLabel.frame = CGRectMake(58.0, 4.0, MAX(20.0, layout.contentFrame.size.width - 58.0), 22.0);
+        self.appSubtitleLabel.frame = CGRectMake(58.0, 29.0, MAX(20.0, layout.contentFrame.size.width - 58.0), 16.0);
+    } else if (layout.isImage) {
         self.messageLabel.frame = CGRectZero;
         self.messageImageView.frame = layout.contentFrame;
         self.imageSpinner.center = CGPointMake(CGRectGetMidX(layout.contentFrame), CGRectGetMidY(layout.contentFrame));

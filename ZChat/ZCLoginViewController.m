@@ -277,8 +277,8 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     self.topBar.frame = CGRectMake(0, 0, width, kZCLoginTopBarHeight);
     self.scrollView.frame = CGRectMake(0, kZCLoginTopBarHeight, width, MAX(0.0, height - kZCLoginTopBarHeight));
 
-    CGFloat cardX = 14.0;
-    CGFloat cardW = width - cardX * 2.0;
+    CGFloat cardW = MIN(width - 28.0, 520.0);
+    CGFloat cardX = floor((width - cardW) / 2.0);
     CGFloat y = 24.0;
     CGFloat cardH = self.onlineMode ? (kZCLoginRowHeight * 2.0) : kZCLoginRowHeight;
     self.formCard.frame = CGRectMake(cardX, y, cardW, cardH);

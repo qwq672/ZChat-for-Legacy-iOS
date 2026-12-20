@@ -220,6 +220,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
     if (ZCIsFlatStyle()) {
         self.inputBar.backgroundColor = ZCInputBarColor();
+        self.inputTopLine.hidden = NO;
         self.inputBarBackgroundView.hidden = YES;
         self.textFieldBackgroundView.hidden = YES;
         self.textView.backgroundColor = ZCSurfaceColor();
@@ -245,6 +246,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
         // 底条：仅细金属渐变 + 边线，不叠加半透明高光遮罩
         self.inputBar.backgroundColor = [UIColor clearColor];
+        // 底图已包含顶边，隐藏独立遮罩，避免两条线叠成双层灰边。
+        self.inputTopLine.hidden = YES;
         self.inputBarBackgroundView.hidden = NO;
         self.inputBarBackgroundView.image = ZCInputBarBackgroundImage();
 
@@ -362,10 +365,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
     // 输入框排版：使用固定的 textContainerInset，并让 placeholder 与首行文本共用同一基线起点
     CGFloat fieldX = 52.0;
-    CGFloat fieldY = 7.0;
-    CGFloat outerPaddingX = 6.0;
-    CGFloat outerPaddingY = 4.0;
-    CGFloat textInsetTop = 4.0;
+    CGFloat fieldY = 4.0;
+    CGFloat outerPaddingX = 3.0;
+    CGFloat outerPaddingY = 0.0;
+    CGFloat textInsetTop = 2.0;
     CGFloat lineFragmentPadding = 5.0;
     CGFloat fieldWidth = MAX(80.0, width - 52.0 - 8.0 - 58.0 - 6.0);
     CGFloat textWidth = MAX(60.0, fieldWidth - outerPaddingX * 2.0);
@@ -395,7 +398,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
 
     CGFloat fieldHeight = textHeight + outerPaddingY * 2.0;
-    CGFloat inputBarHeight = fieldHeight + 14.0;
+    CGFloat inputBarHeight = fieldHeight + 8.0;
     CGFloat availableHeight = MAX(inputBarHeight, height - self.keyboardHeight);
     CGFloat inputBarTop = availableHeight - inputBarHeight;
 
@@ -788,13 +791,27 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)tableViewTapped:(UITapGestureRecognizer *)gesture {
+    if (self.memberPanelVisible) {
+        return;
+    }
     CGPoint point = [gesture locationInView:self.tableView];
     NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
     if (!indexPath || indexPath.row >= (NSInteger)self.messages.count) {
+        [self.view endEditing:YES];
         return;
     }
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    NSString *appURLString = message.recalled ? nil : ZCAppDogeAppURLString(message.text, message.msgType);
+    if (appURLString.length > 0) {
+        [self.view endEditing:YES];
+        NSURL *URL = [NSURL URLWithString:appURLString];
+        if (URL) {
+            [[UIApplication sharedApplication] openURL:URL];
+        }
+        return;
+    }
     if (message.recalled || ![message.msgType isEqualToString:@"image"]) {
+        [self.view endEditing:YES];
         return;
     }
     NSString *content = message.text;
