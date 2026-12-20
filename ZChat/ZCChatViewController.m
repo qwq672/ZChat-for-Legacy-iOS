@@ -244,14 +244,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.textView.backgroundColor = [UIColor clearColor];
         self.textView.layer.borderWidth = 0.0;
 
-        // 图片按钮：浅色/暗色玻璃质感次要按钮
-        UIImage *imageButtonBg = ZCGlossyGradientImage(dark ? 0x3A3A3E : 0xFFFFFF,
-                                                       dark ? 0x1E1E22 : 0xE2E6EC,
-                                                       30.0);
-        self.imageButton.backgroundColor = [UIColor clearColor];
-        [self.imageButton setBackgroundImage:imageButtonBg forState:UIControlStateNormal];
-        self.imageButton.layer.borderWidth = 0.5;
-        self.imageButton.layer.borderColor = ZCColorFromHex(dark ? 0x44444A : 0xB9BEC7).CGColor;
+        // 相机按钮使用纯色暗底，不再叠加 1pt 宽的渐变图和图层描边。
+        // 旧组合在 iOS 6 的 UIButton 背景拉伸中会把边缘高光残留到按钮底部。
+        self.imageButton.backgroundColor = ZCColorFromHex(dark ? 0x2C2C30 : 0xF4F5F7);
+        [self.imageButton setBackgroundImage:nil forState:UIControlStateNormal];
+        self.imageButton.layer.borderWidth = 0.0;
         self.imageButton.layer.masksToBounds = YES;
 
         // 发送按钮：玻璃蓝渐变 + 文字刻痕阴影，深色模式用亮一档的蓝
@@ -338,50 +335,57 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (width <= 0 || height <= 0) {
         return;
     }
-    // 输入框高度随内容变化：32 ~ 88，输入栏整体 46 ~ 102
-    CGFloat textWidth = width - 52.0 - 8.0 - 58.0 - 6.0;
-    CGFloat textHeight = 32.0;
-    NSString *currentText = self.textView.text;
-    if (currentText.length > 0) {
-        CGSize measured = [currentText sizeWithFont:[UIFont systemFontOfSize:15.0]
-                                  constrainedToSize:CGSizeMake(textWidth - 16.0, CGFLOAT_MAX)
-                                      lineBreakMode:NSLineBreakByWordWrapping];
-        textHeight = MIN(88.0, MAX(32.0, ceil(measured.height) + 8.0));
-    }
-    CGFloat inputBarHeight = textHeight + 14.0;
-    CGFloat availableHeight = height - self.keyboardHeight;
-    if (availableHeight < inputBarHeight) {
-        availableHeight = inputBarHeight;
-    }
-    self.inputBar.frame = CGRectMake(0, availableHeight - inputBarHeight, width, inputBarHeight);
-    self.inputTopLine.frame = CGRectMake(0, 0, width, 0.5);
-    self.inputBarBackgroundView.frame = self.inputBar.bounds;
-    self.imageButton.frame = CGRectMake(8.0, inputBarHeight - 7.0 - 32.0, 40.0, 32.0);
-    self.textFieldBackgroundView.frame = CGRectMake(52.0, 7.0, textWidth, textHeight);
-    self.textView.frame = CGRectMake(52.0 + 6.0, 7.0 + 1.0, textWidth - 12.0, textHeight - 2.0);
-    // 单行时让文字在框内垂直居中，多行时自然顶对齐
-    CGFloat contentH = 0.0;
-    if (currentText.length > 0) {
-        contentH = [currentText sizeWithFont:[UIFont systemFontOfSize:15.0]
-                           constrainedToSize:CGSizeMake(textWidth - 28.0, CGFLOAT_MAX)
-                               lineBreakMode:NSLineBreakByWordWrapping].height;
-    }
-    CGFloat textViewH = textHeight - 2.0;
-    CGFloat topInset = MAX(0.0, floor((textViewH - MAX(contentH, 20.0)) / 2.0));
-    self.textView.contentInset = UIEdgeInsetsMake(topInset, 0, 0, 0);
-    self.inputPlaceholderLabel.frame = CGRectMake(52.0 + 10.0, 7.0 + 6.0, textWidth - 20.0, 20.0);
-    self.sendButton.frame = CGRectMake(width - 8.0 - 58.0, inputBarHeight - 7.0 - 32.0, 58.0, 32.0);
 
-    self.bannerView.frame = CGRectMake(0, 0, width, 22.0);
-    // @ 成员选择面板：位于输入栏正上方
-    self.memberPanel.frame = CGRectMake(0, availableHeight - inputBarHeight - 240.0, width, 240.0);
+    BOOL wasNearBottom = [self isNearBottom];
+    CGFloat inputBarTopBeforeLayout = CGRectGetMinY(self.inputBar.frame);
+
+    // 测量与实际排版始终使用同一个宽度；UITextView 自己计算内部 padding。
+    // 不再修改 contentInset，避免单行和多行被额外推向不同方向。
+    CGFloat fieldWidth = width - 52.0 - 8.0 - 58.0 - 6.0;
+    CGFloat textWidth = fieldWidth - 12.0;
+    self.textView.contentInset = UIEdgeInsetsZero;
+    self.textView.frame = CGRectMake(58.0, 9.0, textWidth, 30.0);
+    CGSize fittingSize = [self.textView sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
+    CGFloat textHeight = MIN(76.0, MAX(30.0, ceil(fittingSize.height)));
+    CGFloat fieldHeight = textHeight + 4.0;
+    CGFloat inputBarHeight = fieldHeight + 14.0;
+    CGFloat availableHeight = MAX(inputBarHeight, height - self.keyboardHeight);
+    CGFloat inputBarTop = availableHeight - inputBarHeight;
+
+    self.inputBar.frame = CGRectMake(0.0, inputBarTop, width, inputBarHeight);
+    self.inputTopLine.frame = CGRectMake(0.0, 0.0, width, 0.5);
+    self.inputBarBackgroundView.frame = self.inputBar.bounds;
+    self.imageButton.frame = CGRectMake(8.0, inputBarHeight - 39.0, 40.0, 32.0);
+    self.textFieldBackgroundView.frame = CGRectMake(52.0, 7.0, fieldWidth, fieldHeight);
+    self.textView.frame = CGRectMake(58.0, 9.0, textWidth, textHeight);
+    self.inputPlaceholderLabel.frame = CGRectMake(66.0,
+                                                  CGRectGetMidY(self.textView.frame) - 10.0,
+                                                  textWidth - 16.0,
+                                                  20.0);
+    self.sendButton.frame = CGRectMake(width - 66.0, inputBarHeight - 39.0, 58.0, 32.0);
+
+    self.bannerView.frame = CGRectMake(0.0, 0.0, width, 22.0);
     self.bannerLabel.frame = CGRectMake(8.0, 3.0, width - 16.0, 16.0);
     BOOL showBanner = !self.bannerView.hidden;
-    self.tableView.frame = CGRectMake(0, 0, width, availableHeight - inputBarHeight);
-    UIEdgeInsets insets = UIEdgeInsetsMake(showBanner ? 22.0 : 0.0, 0, 0, 0);
+    self.tableView.frame = CGRectMake(0.0, 0.0, width, inputBarTop);
+    UIEdgeInsets insets = UIEdgeInsetsMake(showBanner ? 22.0 : 0.0, 0.0, 0.0, 0.0);
     self.tableView.contentInset = insets;
     self.tableView.scrollIndicatorInsets = insets;
-    self.loadingView.center = CGPointMake(width / 2.0, (availableHeight - inputBarHeight) / 2.0);
+    self.loadingView.center = CGPointMake(width / 2.0, inputBarTop / 2.0);
+
+    // @ 面板始终完整落在输入栏上方；空间不足时压缩列表，绝不使用负 y。
+    CGFloat panelTopLimit = showBanner ? 22.0 : 0.0;
+    CGFloat panelHeight = MIN(240.0, MAX(0.0, inputBarTop - panelTopLimit));
+    self.memberPanel.frame = CGRectMake(0.0, inputBarTop - panelHeight, width, panelHeight);
+    self.memberPanel.hidden = !self.memberPanelVisible || panelHeight < 88.0;
+    self.memberSearchField.frame = CGRectMake(10.0, 8.0, width - 78.0, 30.0);
+    self.memberTableView.frame = CGRectMake(0.0, 44.0, width, MAX(0.0, panelHeight - 44.0));
+
+    // 输入栏变高时，如果用户本来就在底部，让最后一条消息跟随可见区域上移。
+    if (wasNearBottom && self.messages.count > 0 &&
+        fabs(inputBarTop - inputBarTopBeforeLayout) > 0.5) {
+        [self scrollToBottomAnimated:NO];
+    }
 }
 
 - (void)reloadMessagesFromStore {
@@ -797,6 +801,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.memberTableView) {
+        return 40.0;
+    }
     if (indexPath.row >= (NSInteger)self.messages.count) {
         return 44.0;
     }
@@ -912,7 +919,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     UIButton *closeButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     closeButton.frame = CGRectMake(width - 10.0 - 52.0, 6.0, 52.0, 32.0);
     [closeButton setTitle:@"关闭" forState:UIControlStateNormal];
-    [closeButton addTarget:self action:@selector(closeMemberPanel) forControlEvents:UIControlEventTouchUpInside];
+    [closeButton addTarget:self action:@selector(memberPanelCloseTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.memberPanel addSubview:closeButton];
 
     self.memberTableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 44.0, width, 196.0) style:UITableViewStylePlain];
@@ -932,7 +939,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     BOOL trailingAt = text.length > 0 && [text hasSuffix:@"@"];
     if (trailingAt) {
         // 新输入的 @ 才自动弹出；用户手动关闭后不打扰
-        if (self.memberPanelDismissed && self.memberPanelVisible) return;
+        if (self.memberPanelDismissed) return;
         [self showMemberPanel];
     } else if (self.memberPanelVisible) {
         // @ 被删掉则收起（手动关闭的面板保持关闭）
@@ -956,6 +963,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             [self memberSearchChanged:self.memberSearchField];
         }];
     }
+}
+
+- (void)memberPanelCloseTapped {
+    self.memberPanelDismissed = YES;
+    [self closeMemberPanel];
 }
 
 - (void)closeMemberPanel {
