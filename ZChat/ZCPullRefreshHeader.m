@@ -5,7 +5,7 @@ static const CGFloat kPullRefreshHeight = 52.0;
 static const CGFloat kPullRefreshTrigger = 64.0;
 
 @interface ZCPullRefreshHeader ()
-@property (nonatomic, weak) UIScrollView *scrollView;
+@property (nonatomic, assign) UIScrollView *scrollView;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UILabel *arrowLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;

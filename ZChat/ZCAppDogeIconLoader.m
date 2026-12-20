@@ -1,5 +1,6 @@
 #import "ZCAppDogeIconLoader.h"
 #import "ZCUtil.h"
+#import "ZCHTTPClient.h"
 
 @interface ZCAppDogeIconLoader ()
 @property (nonatomic, strong) NSMutableDictionary *iconsByAppID;
@@ -32,7 +33,7 @@
 + (NSString *)embeddedIconForText:(NSString *)text {
     NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![trimmed hasPrefix:@"{"]) return nil;
-    id object = [NSJSONSerialization JSONObjectWithData:[trimmed dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    id object = ZCJSONParseData([trimmed dataUsingEncoding:NSUTF8StringEncoding]);
     if (![object isKindOfClass:[NSDictionary class]]) return nil;
     NSDictionary *json = object;
     return [self normalizedURLString:ZCStringValue(json[@"icon"] ?: json[@"icon_url"] ?: json[@"image"])];
@@ -63,10 +64,7 @@
         [loader.pendingCompletions addObject:@{@"appID": appID, @"completion": [completion copy]}];
         if (loader.loading) return;
         loader.loading = YES;
-        NSURL *URL = [NSURL URLWithString:@"https://appdoge.cn/"];
-        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:URL];
-        request.timeoutInterval = 12.0;
-        [NSURLConnection sendAsynchronousRequest:request queue:[NSOperationQueue mainQueue] completionHandler:^(NSURLResponse *response, NSData *data, NSError *error) {
+        [[ZCHTTPClient sharedClient] GET:@"https://appdoge.cn/" headers:nil completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
             if (!error && data.length > 0) {
                 NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
                 NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"data-id=\"([0-9]+)\"[^>]*data-icon=\"([^\"]+)\"" options:0 error:NULL];

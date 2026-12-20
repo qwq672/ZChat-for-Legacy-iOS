@@ -171,9 +171,9 @@
         return;
     }
     self.queuedServerMessage = YES;
-    __weak ZCMockService *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        ZCMockService *strongSelf = weakSelf;
+        ZCMockService *strongSelf = [weakSelf object];
         if (!strongSelf || !strongSelf.loggedIn) {
             return;
         }
@@ -382,9 +382,9 @@
             replyText = [NSString stringWithFormat:@"测试好友自动回复：%@", text];
         }
     }
-    __weak ZCMockService *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        ZCMockService *strongSelf = weakSelf;
+        ZCMockService *strongSelf = [weakSelf object];
         if (!strongSelf || !strongSelf.loggedIn) {
             return;
         }

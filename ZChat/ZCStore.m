@@ -1,4 +1,5 @@
 #import "ZCStore.h"
+#import "ZCJSON.h"
 
 @interface ZCStore ()
 @property (nonatomic, copy) NSString *filePath;
@@ -31,7 +32,7 @@
     if (data.length == 0) {
         return;
     }
-    id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    id root = ZCJSONParseData(data);
     if (![root isKindOfClass:[NSDictionary class]]) {
         return;
     }
@@ -80,8 +81,8 @@
         root[peerID] = rawList;
     }
     NSData *data = nil;
-    if ([NSJSONSerialization isValidJSONObject:root]) {
-        data = [NSJSONSerialization dataWithJSONObject:root options:0 error:NULL];
+    if (ZCJSONIsValidObject(root)) {
+        data = ZCJSONSerializeObject(root);
     }
     if (!data) {
         return NO;

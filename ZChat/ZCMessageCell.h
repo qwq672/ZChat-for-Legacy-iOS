@@ -12,7 +12,7 @@
 
 @interface ZCMessageCell : UITableViewCell
 
-@property (nonatomic, weak) id<ZCMessageCellActionDelegate> actionDelegate;
+@property (nonatomic, assign) id<ZCMessageCellActionDelegate> actionDelegate;
 
 + (CGFloat)cellHeightForMessage:(ZCMessage *)message
                           width:(CGFloat)width

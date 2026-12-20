@@ -153,9 +153,9 @@
             return;
         }
         [ZCHUD showWithText:@"删除中…"];
-        __weak ZCMiniAppRunnerViewController *weakSelf = self;
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
         [service deleteMiniAppWithID:appID completion:^(NSError *error) {
-            ZCMiniAppRunnerViewController *strongSelf = weakSelf;
+            ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
             if (!strongSelf) return;
             if (error) {
                 [ZCHUD hide];

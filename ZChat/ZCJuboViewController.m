@@ -88,7 +88,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @end
 
 @interface ZCJuboCell : UITableViewCell
-@property (nonatomic, weak) id<ZCJuboCellDelegate> delegate;
+@property (nonatomic, assign) id<ZCJuboCellDelegate> delegate;
 @property (nonatomic, strong) ZCJuboPost *post;
 - (void)configureWithPost:(ZCJuboPost *)post cellWidth:(CGFloat)width;
 @end
@@ -145,17 +145,18 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
             [avatarContainer addSubview:avatarView];
             initialLabel.hidden = YES;
         } else {
-            __weak UIView *weakContainer = avatarContainer;
-            __weak UILabel *weakInitial = initialLabel;
+            ZCWeakReference *weakContainer = [ZCWeakReference referenceWithObject:avatarContainer];
+            ZCWeakReference *weakInitial = [ZCWeakReference referenceWithObject:initialLabel];
             [[ZCImageLoader sharedLoader] loadImageForContent:avatar maxPixelSize:kJuboAvatarSide * 2.0 completion:^(UIImage *image) {
-                UIView *strongContainer = weakContainer;
+                UIView *strongContainer = [weakContainer object];
                 if (!image || !strongContainer) return;
                 UIImageView *avatarView = [[UIImageView alloc] initWithFrame:strongContainer.bounds];
                 avatarView.contentMode = UIViewContentModeScaleAspectFill;
                 avatarView.image = image;
                 avatarView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
                 [strongContainer addSubview:avatarView];
-                weakInitial.hidden = YES;
+                UILabel *strongInitial = [weakInitial object];
+                strongInitial.hidden = YES;
             }];
         }
     }
@@ -210,9 +211,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
             imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             [thumb addSubview:imageView];
         } else {
-            __weak UIView *weakThumb = thumb;
+            ZCWeakReference *weakThumb = [ZCWeakReference referenceWithObject:thumb];
             [[ZCImageLoader sharedLoader] loadImageForContent:url maxPixelSize:layout.imageSide * 2.0 completion:^(UIImage *image) {
-                UIView *strongThumb = weakThumb;
+                UIView *strongThumb = [weakThumb object];
                 if (!image || !strongThumb) return;
                 UIImageView *imageView = [[UIImageView alloc] initWithFrame:strongThumb.bounds];
                 imageView.contentMode = UIViewContentModeScaleAspectFill;
@@ -304,7 +305,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
     // 下拉回弹刷新
     self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
-    __weak ZCJuboViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     self.pullHeader.action = ^{
         [weakSelf reloadJubo];
     };
@@ -422,9 +423,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         return;
     }
     NSString *beforeID = reset ? nil : self.minID;
-    __weak ZCJuboViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service fetchJuboListBeforeID:beforeID completion:^(NSArray *posts, BOOL hasMore, NSError *error) {
-        ZCJuboViewController *strongSelf = weakSelf;
+        ZCJuboViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         strongSelf.loading = NO;
         if (error) {
@@ -459,9 +460,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
 - (void)composeTapped {
     ZCJuboComposeViewController *compose = [[ZCJuboComposeViewController alloc] init];
-    __weak ZCJuboViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     compose.completion = ^(BOOL published) {
-        ZCJuboViewController *strongSelf = weakSelf;
+        ZCJuboViewController *strongSelf = [weakSelf object];
         if (strongSelf && published) {
             [strongSelf reloadJubo];
         }
@@ -499,9 +500,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service) return;
     [ZCHUD showWithText:@"删除中…"];
-    __weak ZCJuboViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service deleteJuboWithID:postID completion:^(NSError *error) {
-        ZCJuboViewController *strongSelf = weakSelf;
+        ZCJuboViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         if (error) {
             [ZCHUD hide];

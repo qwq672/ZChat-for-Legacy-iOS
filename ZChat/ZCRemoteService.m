@@ -43,15 +43,15 @@ static NSDictionary *ZCJSONDictionaryFromData(NSData *data) {
     if (data.length == 0) {
         return nil;
     }
-    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    id object = ZCJSONParseData(data);
     return [object isKindOfClass:[NSDictionary class]] ? (NSDictionary *)object : nil;
 }
 
 static NSString *ZCJSONStringFromDictionary(NSDictionary *dict) {
-    if (![NSJSONSerialization isValidJSONObject:dict]) {
+    if (!ZCJSONIsValidObject(dict)) {
         return nil;
     }
-    NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:NULL];
+    NSData *data = ZCJSONSerializeObject(dict);
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 }
 
@@ -1107,9 +1107,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         action = @"upload_private_image";
         params[@"receiver_id"] = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
     }
-    __weak ZCRemoteService *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [self postAction:action params:params completion:^(NSDictionary *response, NSError *uploadError) {
-        ZCRemoteService *strongSelf = weakSelf;
+        ZCRemoteService *strongSelf = [weakSelf object];
         if (!strongSelf) {
             return;
         }
@@ -1247,7 +1247,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (groupID.length > 0) {
         params[@"group_id"] = groupID;
     }
-    __weak ZCRemoteService *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [[ZCHTTPClient sharedClient] POSTMultipart:kZChatBaseURL
                                     parameters:params
                                      fileField:@"avatar"
@@ -1256,7 +1256,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                                       fileData:jpegData
                                        headers:[self actionHeaders]
                                     completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        ZCRemoteService *strongSelf = weakSelf;
+        ZCRemoteService *strongSelf = [weakSelf object];
         if (!strongSelf) {
             return;
         }
@@ -2467,9 +2467,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(0, 0, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
     }
-    __weak ZCRemoteService *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [self postAction:@"checkin" params:@{} completion:^(NSDictionary *response, NSError *error) {
-        ZCRemoteService *strongSelf = weakSelf;
+        ZCRemoteService *strongSelf = [weakSelf object];
         if (error) {
             if (completion) completion(0, 0, error);
             return;
@@ -2513,9 +2513,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(0, ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入兑换码"));
         return;
     }
-    __weak ZCRemoteService *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [self postAction:@"redeem_code" params:@{@"code": trimmed} completion:^(NSDictionary *response, NSError *error) {
-        ZCRemoteService *strongSelf = weakSelf;
+        ZCRemoteService *strongSelf = [weakSelf object];
         if (error) {
             if (completion) completion(0, error);
             return;

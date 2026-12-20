@@ -156,9 +156,9 @@
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service || rid.length == 0) return;
     [ZCHUD showWithText:@"加载中…"];
-    __weak ZCMiniAppEditViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service fetchMiniAppDetailWithRID:rid completion:^(NSDictionary *detail, NSError *error) {
-        ZCMiniAppEditViewController *strongSelf = weakSelf;
+        ZCMiniAppEditViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         [ZCHUD hide];
         if (error) {
@@ -197,9 +197,9 @@
     self.saving = YES;
     self.saveButton.enabled = NO;
     [ZCHUD showWithText:rid.length > 0 ? @"保存中…" : @"发布中…"];
-    __weak ZCMiniAppEditViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     ZCErrorCompletion done = ^(NSError *error) {
-        ZCMiniAppEditViewController *strongSelf = weakSelf;
+        ZCMiniAppEditViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         strongSelf.saving = NO;
         strongSelf.saveButton.enabled = !strongSelf.multiFile;

@@ -130,9 +130,9 @@
 - (void)loadHistory {
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service) return;
-    __weak ZCPointsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service fetchPointHistoryWithCompletion:^(NSArray *items, NSError *error) {
-        ZCPointsViewController *strongSelf = weakSelf;
+        ZCPointsViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         if (!error && items) {
             strongSelf.historyItems = items;
@@ -148,9 +148,9 @@
     self.checkingIn = YES;
     self.checkinButton.enabled = NO;
     [ZCHUD showWithText:@"签到中…"];
-    __weak ZCPointsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service checkinWithCompletion:^(NSInteger gain, NSInteger streak, NSError *error) {
-        ZCPointsViewController *strongSelf = weakSelf;
+        ZCPointsViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         strongSelf.checkingIn = NO;
         if (error) {
@@ -181,9 +181,9 @@
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service) return;
     [ZCHUD showWithText:@"兑换中…"];
-    __weak ZCPointsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service redeemCode:code completion:^(NSInteger credit, NSError *error) {
-        ZCPointsViewController *strongSelf = weakSelf;
+        ZCPointsViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         if (error) {
             [ZCHUD hide];

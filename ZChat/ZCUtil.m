@@ -3,6 +3,28 @@
 #import <Security/Security.h>
 #import <stdlib.h>
 
+void ZCPresentModalController(UIViewController *parent, UIViewController *controller, BOOL animated) {
+    if (!parent || !controller) return;
+    if ([parent respondsToSelector:@selector(presentViewController:animated:completion:)]) {
+        [parent presentViewController:controller animated:animated completion:nil];
+    } else {
+        [parent presentModalViewController:controller animated:animated];
+    }
+}
+
+void ZCDismissModalController(UIViewController *controller, BOOL animated, void (^completion)(void)) {
+    if (!controller) {
+        if (completion) completion();
+        return;
+    }
+    if ([controller respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
+        [controller dismissViewControllerAnimated:animated completion:completion];
+    } else {
+        [controller dismissModalViewControllerAnimated:animated];
+        if (completion) completion();
+    }
+}
+
 NSString *ZCBase64Encode(NSData *data) {
     static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const unsigned char *bytes = (const unsigned char *)data.bytes;
@@ -330,7 +352,7 @@ static NSDictionary *ZCAppDogeJSONDictionary(NSString *text) {
         return nil;
     }
     NSData *data = [trimmed dataUsingEncoding:NSUTF8StringEncoding];
-    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    id object = ZCJSONParseData(data);
     return [object isKindOfClass:[NSDictionary class]] ? object : nil;
 }
 

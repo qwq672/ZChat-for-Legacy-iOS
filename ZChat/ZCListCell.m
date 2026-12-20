@@ -107,9 +107,9 @@
                 self.avatarImageView.hidden = NO;
                 self.avatarLabel.hidden = YES;
             } else {
-                __weak ZCListCell *weakSelf = self;
+                ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
                 [[ZCImageLoader sharedLoader] loadImageForContent:trimmed maxPixelSize:80.0 completion:^(UIImage *image) {
-                    ZCListCell *strongSelf = weakSelf;
+                    ZCListCell *strongSelf = [weakSelf object];
                     if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:trimmed]) {
                         return;
                     }

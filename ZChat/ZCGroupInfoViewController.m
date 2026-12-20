@@ -226,9 +226,9 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             self.avatarImageView.hidden = NO;
             self.avatarLabel.hidden = YES;
         } else {
-            __weak ZCGroupInfoViewController *weakSelf = self;
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
             [[ZCImageLoader sharedLoader] loadImageForContent:avatar maxPixelSize:128.0 completion:^(UIImage *image) {
-                ZCGroupInfoViewController *strongSelf = weakSelf;
+                ZCGroupInfoViewController *strongSelf = [weakSelf object];
                 if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:avatar]) {
                     return;
                 }
@@ -554,7 +554,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     picker.sourceType = sourceType;
     picker.delegate = self;
     picker.allowsEditing = YES;
-    [self presentViewController:picker animated:YES completion:nil];
+    ZCPresentModalController(self, picker, YES);
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
@@ -562,15 +562,15 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     if (!image) {
         image = [info objectForKey:UIImagePickerControllerOriginalImage];
     }
-    [picker dismissViewControllerAnimated:YES completion:^{
+    ZCDismissModalController(picker, YES, ^{
         if (image) {
             [self uploadGroupAvatarImage:image];
         }
-    }];
+    });
 }
 
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
-    [picker dismissViewControllerAnimated:YES completion:nil];
+    ZCDismissModalController(picker, YES, nil);
 }
 
 - (void)uploadGroupAvatarImage:(UIImage *)image {

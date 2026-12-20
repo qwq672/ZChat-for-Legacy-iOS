@@ -175,9 +175,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             self.avatarImageView.hidden = NO;
             self.avatarLabel.hidden = YES;
         } else {
-            __weak ZCSettingsCell *weakSelf = self;
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
             [[ZCImageLoader sharedLoader] loadImageForContent:trimmed maxPixelSize:64.0 completion:^(UIImage *image) {
-                ZCSettingsCell *strongSelf = weakSelf;
+                ZCSettingsCell *strongSelf = [weakSelf object];
                 if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:trimmed]) {
                     return;
                 }
@@ -397,11 +397,11 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self applyTheme];
-    __weak ZCSettingsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         unsigned long long bytes = [[ZCImageLoader sharedLoader] cacheSizeOnDisk];
         dispatch_async(dispatch_get_main_queue(), ^{
-            ZCSettingsViewController *strongSelf = weakSelf;
+            ZCSettingsViewController *strongSelf = [weakSelf object];
             if (!strongSelf) return;
             strongSelf.cachedImageBytes = bytes;
             [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:2]] withRowAnimation:UITableViewRowAnimationNone];
@@ -828,7 +828,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     picker.sourceType = sourceType;
     picker.delegate = self;
     picker.allowsEditing = YES;
-    [self presentViewController:picker animated:YES completion:nil];
+    ZCPresentModalController(self, picker, YES);
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
@@ -836,15 +836,15 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     if (!image) {
         image = [info objectForKey:UIImagePickerControllerOriginalImage];
     }
-    [picker dismissViewControllerAnimated:YES completion:^{
+    ZCDismissModalController(picker, YES, ^{
         if (image) {
             [self uploadAvatarImage:image];
         }
-    }];
+    });
 }
 
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
-    [picker dismissViewControllerAnimated:YES completion:nil];
+    ZCDismissModalController(picker, YES, nil);
 }
 
 - (void)uploadAvatarImage:(UIImage *)image {

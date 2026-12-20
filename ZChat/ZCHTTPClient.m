@@ -43,7 +43,7 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
 @property (nonatomic, strong) NSMutableData *buffer;
 @property (nonatomic, strong) NSHTTPURLResponse *response;
 @property (nonatomic, copy) ZCHTTPCompletion completion;
-@property (nonatomic, weak) id owner;
+@property (nonatomic, assign) id owner;
 @property (nonatomic, assign) BOOL certFailed;
 @property (nonatomic, assign) BOOL finished;
 - (instancetype)initWithRequest:(NSURLRequest *)request;
@@ -191,10 +191,10 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
         [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:completion];
         return;
     }
-    __weak typeof(self) weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     ZCHTTPCompletion wrappedCompletion = ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
         if (error && ZCIsSSLRelatedError(error) && [ZCMbedTLSHTTPTransport isAvailable]) {
-            [weakSelf retryWithMbedTLS:request completion:completion];
+            [[weakSelf object] retryWithMbedTLS:request completion:completion];
             return;
         }
         if (completion) {

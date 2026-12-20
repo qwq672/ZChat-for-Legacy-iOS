@@ -102,7 +102,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.historyHeader.idleTitle = @"下拉加载更早消息";
     self.historyHeader.readyTitle = @"松开加载更早消息";
     self.historyHeader.loadingTitle = @"正在加载历史消息…";
-    __weak ZCChatViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     self.historyHeader.action = ^{
         [weakSelf loadOlderMessages];
     };
@@ -508,9 +508,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (self.messages.count == 0) {
         return;
     }
-    __weak ZCChatViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_main_queue(), ^{
-        ZCChatViewController *strongSelf = weakSelf;
+        ZCChatViewController *strongSelf = [weakSelf object];
         if (!strongSelf || strongSelf.messages.count == 0) {
             return;
         }
@@ -751,7 +751,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     picker.sourceType = sourceType;
     picker.delegate = self;
     picker.allowsEditing = (self.pickerPurpose != ZCPickerPurposeSendImage);
-    [self presentViewController:picker animated:YES completion:nil];
+    ZCPresentModalController(self, picker, YES);
 }
 
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
@@ -760,7 +760,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         image = [info objectForKey:UIImagePickerControllerOriginalImage];
     }
     NSInteger purpose = self.pickerPurpose;
-    [picker dismissViewControllerAnimated:YES completion:^{
+    ZCDismissModalController(picker, YES, ^{
         if (!image) {
             return;
         }
@@ -769,11 +769,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         } else {
             [self sendPickedAvatar:image group:(purpose == ZCPickerPurposeGroupAvatar)];
         }
-    }];
+    });
 }
 
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
-    [picker dismissViewControllerAnimated:YES completion:nil];
+    ZCDismissModalController(picker, YES, nil);
 }
 
 - (void)sendPickedImage:(UIImage *)image {
@@ -873,7 +873,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCImageViewerController *viewer = [[ZCImageViewerController alloc] initWithContent:content title:self.peerName];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
     ZCApplyNavigationBarAppearance(nav.navigationBar);
-    [self presentViewController:nav animated:YES completion:nil];
+    ZCPresentModalController(self, nav, YES);
 }
 
 #pragma mark - Notifications

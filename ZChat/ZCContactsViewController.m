@@ -108,9 +108,9 @@
             self.avatarImageView.image = cached;
             self.avatarImageView.hidden = NO;
         } else {
-            __weak ZCContactCell *weakSelf = self;
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
             [[ZCImageLoader sharedLoader] loadImageForContent:avatarPath maxPixelSize:88.0 completion:^(UIImage *image) {
-                ZCContactCell *strongSelf = weakSelf;
+                ZCContactCell *strongSelf = [weakSelf object];
                 if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:avatarPath]) {
                     return;
                 }
@@ -198,7 +198,7 @@
 
     // 下拉回弹刷新
     self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
-    __weak ZCContactsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     self.pullHeader.action = ^{
         [weakSelf refreshContactsWithHUD:NO];
     };

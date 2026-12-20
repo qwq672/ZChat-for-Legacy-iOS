@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import "ZCWeakReference.h"
+#import "ZCJSON.h"
 
 NSString *ZCBase64Encode(NSData *data);
 NSData *ZCBase64Decode(NSString *string);
@@ -19,6 +21,10 @@ NSString *ZCLegacyEmojiDisplayText(NSString *text);
 NSString *ZCAppDogeAppURLString(NSString *text, NSString *msgType);
 NSString *ZCAppDogeAppName(NSString *text, NSString *msgType);
 BOOL ZCIsValidOnlineUsername(NSString *name);
+
+// Modal presentation helpers with iOS 4 implementations.
+void ZCPresentModalController(UIViewController *parent, UIViewController *controller, BOOL animated);
+void ZCDismissModalController(UIViewController *controller, BOOL animated, void (^completion)(void));
 
 // Conversation keys: private chats use the raw user ID, groups use "group_<id>".
 NSString *ZCGroupChatKey(NSString *groupID);

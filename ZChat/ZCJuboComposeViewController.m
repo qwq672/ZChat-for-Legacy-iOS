@@ -137,9 +137,9 @@
     self.publishButton.enabled = NO;
     [self.textView resignFirstResponder];
     [ZCHUD showWithText:@"发布中…"];
-    __weak ZCJuboComposeViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service postJuboContent:text completion:^(NSError *error) {
-        ZCJuboComposeViewController *strongSelf = weakSelf;
+        ZCJuboComposeViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         if (error) {
             strongSelf.publishing = NO;

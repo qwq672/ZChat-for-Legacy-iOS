@@ -31,7 +31,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 @property (nonatomic, strong) UILabel *hintLabel;
 @property (nonatomic, assign) BOOL onlineMode;
 @property (nonatomic, assign) NSInteger keyboardHeight;
-@property (nonatomic, weak) UITextField *activeField;
+@property (nonatomic, assign) UITextField *activeField;
 @property (nonatomic, assign) BOOL loggingIn;
 @end
 
@@ -415,13 +415,13 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     [self setControlsEnabled:NO];
     [ZCHUD showWithText:(self.onlineMode ? @"正在登录…" : @"正在进入…")];
 
-    __weak ZCLoginViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     if (self.onlineMode) {
         [[ZCChatClient sharedClient] loginOnlineWithUsername:username
                                                     password:password
                                                     remember:self.rememberSwitch.isOn
                                                   completion:^(NSError *error) {
-            ZCLoginViewController *strongSelf = weakSelf;
+            ZCLoginViewController *strongSelf = [weakSelf object];
             if (!strongSelf) {
                 return;
             }
@@ -435,7 +435,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     } else {
         [[ZCChatClient sharedClient] loginOfflineWithUsername:username
                                                   completion:^(NSError *error) {
-            ZCLoginViewController *strongSelf = weakSelf;
+            ZCLoginViewController *strongSelf = [weakSelf object];
             if (!strongSelf) {
                 return;
             }

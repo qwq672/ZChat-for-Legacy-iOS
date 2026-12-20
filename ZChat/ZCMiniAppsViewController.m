@@ -103,9 +103,9 @@
     self.loading = YES;
     self.emptyLabel.hidden = YES;
     [ZCHUD showWithText:@"加载中…"];
-    __weak ZCMiniAppsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [service fetchMiniAppsWithCompletion:^(NSArray *mine, NSArray *all, NSError *error) {
-        ZCMiniAppsViewController *strongSelf = weakSelf;
+        ZCMiniAppsViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         strongSelf.loading = NO;
         [ZCHUD hide];
@@ -200,7 +200,7 @@
 
 - (void)createTapped {
     ZCMiniAppEditViewController *editor = [[ZCMiniAppEditViewController alloc] initWithAppInfo:nil];
-    __weak ZCMiniAppsViewController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     editor.onSaved = ^{
         [weakSelf loadApps];
     };
@@ -258,7 +258,7 @@
         [ZCHUD showToastWithText:@"链接已复制"];
     } else if ([title isEqualToString:@"编辑"]) {
         ZCMiniAppEditViewController *editor = [[ZCMiniAppEditViewController alloc] initWithAppInfo:app];
-        __weak ZCMiniAppsViewController *weakSelf = self;
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
         editor.onSaved = ^{
             [weakSelf loadApps];
         };
@@ -271,9 +271,9 @@
             return;
         }
         [ZCHUD showWithText:@"删除中…"];
-        __weak ZCMiniAppsViewController *weakSelf = self;
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
         [service deleteMiniAppWithID:appID completion:^(NSError *error) {
-            ZCMiniAppsViewController *strongSelf = weakSelf;
+            ZCMiniAppsViewController *strongSelf = [weakSelf object];
             if (!strongSelf) return;
             if (error) {
                 [ZCHUD hide];

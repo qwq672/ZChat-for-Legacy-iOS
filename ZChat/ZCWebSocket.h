@@ -12,7 +12,7 @@
 
 @interface ZCWebSocket : NSObject
 
-@property (nonatomic, weak) id<ZCWebSocketDelegate> delegate;
+@property (nonatomic, assign) id<ZCWebSocketDelegate> delegate;
 @property (nonatomic, strong, readonly) NSURL *URL;
 @property (nonatomic, assign, readonly) BOOL isOpen;
 

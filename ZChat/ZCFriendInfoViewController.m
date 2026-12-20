@@ -193,9 +193,9 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
             self.avatarImageView.hidden = NO;
             self.avatarLabel.hidden = YES;
         } else {
-            __weak ZCFriendInfoViewController *weakSelf = self;
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
             [[ZCImageLoader sharedLoader] loadImageForContent:avatar maxPixelSize:128.0 completion:^(UIImage *image) {
-                ZCFriendInfoViewController *strongSelf = weakSelf;
+                ZCFriendInfoViewController *strongSelf = [weakSelf object];
                 if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:avatar]) {
                     return;
                 }

@@ -400,9 +400,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
             self.avatarImageView.hidden = NO;
             self.avatarLabel.hidden = YES;
         } else {
-            __weak ZCMessageCell *weakSelf = self;
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
             [[ZCImageLoader sharedLoader] loadImageForContent:trimmedAvatar maxPixelSize:ZCAvatarSide * 2.0 completion:^(UIImage *image) {
-                ZCMessageCell *strongSelf = weakSelf;
+                ZCMessageCell *strongSelf = [weakSelf object];
                 if (!strongSelf || ![strongSelf.currentAvatarPath isEqualToString:trimmedAvatar]) {
                     return;
                 }
@@ -429,13 +429,13 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.appIconLabel.hidden = NO;
         NSString *requestKey = [NSString stringWithFormat:@"%@:%@", message.messageID ?: @"", message.text ?: @""];
         self.currentAppIconPath = requestKey;
-        __weak ZCMessageCell *weakSelf = self;
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
         [ZCAppDogeIconLoader iconURLStringForText:message.text msgType:message.msgType completion:^(NSString *iconURLString) {
-            ZCMessageCell *strongSelf = weakSelf;
+            ZCMessageCell *strongSelf = [weakSelf object];
             if (!strongSelf || iconURLString.length == 0 || ![strongSelf.currentAppIconPath isEqualToString:requestKey]) return;
             strongSelf.currentAppIconPath = iconURLString;
             [[ZCImageLoader sharedLoader] loadImageForContent:iconURLString maxPixelSize:96.0 completion:^(UIImage *image) {
-                ZCMessageCell *innerSelf = weakSelf;
+                ZCMessageCell *innerSelf = [weakSelf object];
                 if (!innerSelf || ![innerSelf.currentAppIconPath isEqualToString:iconURLString] || !image) return;
                 innerSelf.appIconImageView.image = image;
                 innerSelf.appIconImageView.hidden = NO;
@@ -480,9 +480,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
             } else {
                 self.imageSpinner.hidden = NO;
                 [self.imageSpinner startAnimating];
-                __weak ZCMessageCell *weakSelf = self;
+                ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
                 [[ZCImageLoader sharedLoader] loadImageForContent:content maxPixelSize:ZCImageBubbleSide completion:^(UIImage *image) {
-                    ZCMessageCell *strongSelf = weakSelf;
+                    ZCMessageCell *strongSelf = [weakSelf object];
                     if (!strongSelf || ![strongSelf.currentImageContent isEqualToString:content]) {
                         return;
                     }

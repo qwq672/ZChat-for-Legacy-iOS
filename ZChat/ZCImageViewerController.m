@@ -86,9 +86,9 @@
         return;
     }
     [self.spinner startAnimating];
-    __weak ZCImageViewerController *weakSelf = self;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     [[ZCImageLoader sharedLoader] loadImageForContent:self.content maxPixelSize:1600.0 completion:^(UIImage *image) {
-        ZCImageViewerController *strongSelf = weakSelf;
+        ZCImageViewerController *strongSelf = [weakSelf object];
         if (!strongSelf) {
             return;
         }
@@ -139,9 +139,9 @@
 
 - (void)closeTapped {
     if (self.navigationController) {
-        [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+        ZCDismissModalController(self.navigationController, YES, nil);
     } else {
-        [self dismissViewControllerAnimated:YES completion:nil];
+        ZCDismissModalController(self, YES, nil);
     }
 }
 
