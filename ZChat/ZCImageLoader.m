@@ -107,17 +107,9 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     if (memoryImage) {
         return memoryImage;
     }
-    if ([ZCImageLoader isDataURLString:content] || [self isLocalFilePath:content]) {
-        return nil;
-    }
-    NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
-    if (diskData.length > 0) {
-        UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
-        if (image) {
-            [self.memoryCache setObject:image forKey:key];
-        }
-        return image;
-    }
+    // This synchronous helper is called while cells are configured on the
+    // main thread. Disk I/O and image decoding belong in loadImageForContent:,
+    // otherwise every cache miss can visibly stall scrolling on a 3GS.
     return nil;
 }
 
@@ -189,22 +181,21 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         return;
     }
 
-    // Remote image: serve from disk cache when available.
-    NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
-    if (diskData.length > 0) {
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    // Remote image: both the cache read and decode are off the main thread.
+    // A failed/corrupt cache entry falls back to the network exactly once.
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
+        if (diskData.length > 0) {
             UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
             if (image) {
                 [self finishKey:key image:image];
-            } else {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
-                });
+                return;
             }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
         });
-        return;
-    }
-    [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
+    });
 }
 
 - (NSDictionary *)headersForImageURL:(NSURL *)url {

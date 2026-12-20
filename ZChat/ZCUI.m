@@ -5,7 +5,12 @@ NSString * const ZCThemeDidChangeNotification = @"ZCThemeDidChange";
 static NSString * const kZCDarkModeDefaultsKey = @"zchat.settings.darkMode";
 
 BOOL ZCIsFlatStyle(void) {
-    return [[[UIDevice currentDevice] systemVersion] floatValue] >= 7.0;
+    static BOOL flat = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        flat = [[[UIDevice currentDevice] systemVersion] floatValue] >= 7.0;
+    });
+    return flat;
 }
 
 BOOL ZCIsDarkModeEnabled(void) {
@@ -42,7 +47,20 @@ UIColor *ZCColorFromHex(unsigned int hex) {
                            alpha:1.0];
 }
 
+static NSCache *ZCUIResourceCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 32;
+    });
+    return cache;
+}
+
 static UIColor *ZCPatternColor(unsigned int baseHex, unsigned int lineHex) {
+    NSString *key = [NSString stringWithFormat:@"pattern-%06x-%06x", baseHex, lineHex];
+    UIColor *cached = [ZCUIResourceCache() objectForKey:key];
+    if (cached) return cached;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(8.0, 8.0), YES, 1.0);
     CGContextRef context = UIGraphicsGetCurrentContext();
     [ZCColorFromHex(baseHex) setFill];
@@ -51,7 +69,9 @@ static UIColor *ZCPatternColor(unsigned int baseHex, unsigned int lineHex) {
     CGContextFillRect(context, CGRectMake(0, 0, 1.0, 8.0));
     UIImage *pattern = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    return [UIColor colorWithPatternImage:pattern];
+    UIColor *color = [UIColor colorWithPatternImage:pattern];
+    if (color) [ZCUIResourceCache() setObject:color forKey:key];
+    return color;
 }
 
 UIColor *ZCPrimaryBlueColor(void) {
@@ -129,6 +149,9 @@ unsigned int ZCShadedHex(unsigned int hex, NSInteger delta) {
 
 // iOS 6 风格拟物渐变条：基础纵向渐变 + 上半部高光（gloss）+ 顶部亮线 + 底部暗线。
 UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height) {
+    NSString *cacheKey = [NSString stringWithFormat:@"gradient-%06x-%06x-%.1f", topHex, bottomHex, height];
+    UIImage *cached = [ZCUIResourceCache() objectForKey:cacheKey];
+    if (cached) return cached;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, height), YES, 1.0);
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
@@ -165,10 +188,14 @@ UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFl
     if (!image) {
         return nil;
     }
+    UIImage *result = nil;
     if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
-        return [image resizableImageWithCapInsets:UIEdgeInsetsZero resizingMode:UIImageResizingModeStretch];
+        result = [image resizableImageWithCapInsets:UIEdgeInsetsZero resizingMode:UIImageResizingModeStretch];
+    } else {
+        result = [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
     }
-    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
+    if (result) [ZCUIResourceCache() setObject:result forKey:cacheKey];
+    return result;
 }
 
 UIImage *ZCInsetFieldBackgroundImage(void) {

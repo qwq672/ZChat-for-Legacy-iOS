@@ -316,10 +316,13 @@ static BOOL ZCJSONWrite(id object, NSMutableData *output, NSUInteger depth) {
     }
     if ([object isKindOfClass:[NSDictionary class]]) {
         [output appendBytes:"{" length:1];
-        NSArray *keys = [[object allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        NSArray *allKeys = [object allKeys];
+        for (id key in allKeys) {
+            if (![key isKindOfClass:[NSString class]]) return NO;
+        }
+        NSArray *keys = [allKeys sortedArrayUsingSelector:@selector(compare:)];
         BOOL first = YES;
         for (id key in keys) {
-            if (![key isKindOfClass:[NSString class]]) return NO;
             if (!first) [output appendBytes:"," length:1];
             if (!ZCJSONWrite(key, output, depth + 1)) return NO;
             [output appendBytes:":" length:1];

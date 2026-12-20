@@ -4,6 +4,9 @@
 @interface ZCStore ()
 @property (nonatomic, copy) NSString *filePath;
 @property (nonatomic, strong) NSMutableDictionary *messagesByPeer;
+@property (nonatomic, strong) NSDictionary *pendingSaveRoot;
+@property (nonatomic, assign) BOOL saveScheduled;
+@property (nonatomic, assign) dispatch_queue_t saveQueue;
 @end
 
 @implementation ZCStore
@@ -12,6 +15,7 @@
     self = [super init];
     if (self) {
         _messagesByPeer = [NSMutableDictionary dictionary];
+        _saveQueue = dispatch_queue_create("lat.awa.zchat.store.save", DISPATCH_QUEUE_SERIAL);
         NSArray *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
         NSString *docDir = documents.count > 0 ? documents[0] : NSTemporaryDirectory();
         NSString *safeKey = accountKey.length > 0 ? accountKey : @"default";
@@ -71,6 +75,9 @@
 }
 
 - (BOOL)save {
+    // Snapshot the mutable model on the caller's (normally main) thread, but
+    // serialize and write on one serial queue. Bursts only keep the latest
+    // snapshot instead of repeatedly writing the entire history per message.
     NSMutableDictionary *root = [NSMutableDictionary dictionaryWithCapacity:self.messagesByPeer.count];
     for (NSString *peerID in self.messagesByPeer) {
         NSArray *list = self.messagesByPeer[peerID];
@@ -80,14 +87,37 @@
         }
         root[peerID] = rawList;
     }
-    NSData *data = nil;
-    if (ZCJSONIsValidObject(root)) {
-        data = ZCJSONSerializeObject(root);
+    @synchronized (self) {
+        self.pendingSaveRoot = root;
+        if (self.saveScheduled) return YES;
+        self.saveScheduled = YES;
     }
-    if (!data) {
-        return NO;
+    dispatch_async(self.saveQueue, ^{
+        for (;;) {
+            NSDictionary *snapshot = nil;
+            @synchronized (self) {
+                snapshot = self.pendingSaveRoot;
+                self.pendingSaveRoot = nil;
+                if (!snapshot) {
+                    self.saveScheduled = NO;
+                    break;
+                }
+            }
+            NSData *data = ZCJSONSerializeObject(snapshot);
+            if (data) {
+                [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
+            }
+        }
+    });
+    return YES;
+}
+
+- (void)dealloc {
+#if !OS_OBJECT_USE_OBJC
+    if (_saveQueue) {
+        dispatch_release(_saveQueue);
     }
-    return [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
+#endif
 }
 
 - (NSArray *)messagesForPeer:(NSString *)peerID {

@@ -27,9 +27,27 @@ void ZCSetNoticeEnabled(BOOL enabled) {
 
 @implementation ZCAppDelegate
 
+- (void)registerKeepAliveForOnlineService {
+    // VoIP registration is not needed on the login screen and must not delay
+    // or jeopardize cold start on legacy devices. Register only after login.
+    if (![ZCChatClient sharedClient].service) return;
+    UIApplication *application = [UIApplication sharedApplication];
+    if (![application respondsToSelector:@selector(setKeepAliveTimeout:handler:)]) return;
+    ZCBootTrace(@"app_keepalive_register_begin");
+    [application setKeepAliveTimeout:600.0 handler:^{
+        ZCChatClient *client = [ZCChatClient sharedClient];
+        if (client.service && !client.service.connected) {
+            [client.service refreshOnlineStatusWithCompletion:nil];
+        }
+    }];
+    ZCBootTrace(@"app_keepalive_register_end");
+}
+
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     ZCBootTrace(@"app_didFinishLaunching_begin");
+    ZCBootTrace(@"app_session_shared_begin");
     [ZCSession sharedSession];
+    ZCBootTrace(@"app_session_shared_end");
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.backgroundColor = [UIColor whiteColor];
 
@@ -49,15 +67,6 @@ void ZCSetNoticeEnabled(BOOL enabled) {
                                              selector:@selector(maybeShowSiteNotice:)
                                                  name:ZCServiceContactsDidChangeNotification
                                                object:nil];
-
-    // VoIP keep-alive：每 10 分钟唤醒一次维持 WebSocket，
-    // 配合 UILocalNotification 实现后台消息提醒（iOS 5/6 无 APNs 条件下的可行解）
-    [[UIApplication sharedApplication] setKeepAliveTimeout:600.0 handler:^{
-        ZCChatClient *client = [ZCChatClient sharedClient];
-        if (client.service && !client.service.connected) {
-            [client.service refreshOnlineStatusWithCompletion:nil];
-        }
-    }];
 
     ZCChatClient *client = [ZCChatClient sharedClient];
     BOOL hasSession = [client hasSavedSession];
@@ -205,6 +214,7 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         ZCBootTrace(@"app_accountDidChange");
         if ([ZCChatClient sharedClient].service != nil) {
             [self showMainInterfaceAnimated:YES];
+            [self registerKeepAliveForOnlineService];
         } else {
             [self showLoginInterfaceAnimated:YES];
         }
