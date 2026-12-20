@@ -34,7 +34,6 @@ implementation/
 说明：
 - `reference/zchat.min.js` 是 2026-12-20 从官方站点公开静态资源下载的快照，仅作协议对照参考。
 - 官方前端脚本没有包含敏感密钥；文档中也没有保存任何账号密码或 Cookie。
-- 客户端源码基线为提交 `fda02cb`（tag `v261220-7`），本次在其上新增巨博功能（`v261220-8`）。
 
 ---
 
@@ -143,11 +142,6 @@ export THEOS=/opt/theos
 
 CI 配置见仓库 `.github/workflows/build-ipa.yml`，push main 后自动构建并上传 IPA artifact。
 
-### 版本号规范
-- Pre-release：`vYYMMDD-N`（如 `v261220-7`，yy/mm/dd 为日期，N 为当天第几次测试版本）
-- 正式版：`vYYMMDD`（经过测试后再发布）
-- 当前 `Info.plist`：`CFBundleShortVersionString = v261220-8`，`CFBundleVersion = 261220-8`
-
 ---
 
 ## 四、iOS 5 兼容要点（摘要）
@@ -169,7 +163,7 @@ CI 配置见仓库 `.github/workflows/build-ipa.yml`，push main 后自动构建
 2. 官方接口没有直接“拉好友进群”的接口，群邀请在网页端是通过特殊卡片消息实现的。
 3. 创建群聊、修改群名、修改用户名等操作可能消耗 Z 积分，客户端会把服务器的积分/权限错误原样提示。
 4. 小程序、本地通知/推送、语音消息以及巨博图片发布等尚未实现（巨博浏览/发布/删除已支持）。
-5. 未签名 IPA 需要越狱设备 + AppSync Unified，或 Filza / 自签工具安装。
+5. **此 IPA 未签名，需要越狱设备 + AppSync Unified，或 Filza / 自签工具安装。**
 
 ---
 
