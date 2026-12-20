@@ -6,6 +6,9 @@
 @interface ZCPullRefreshHeader : UIView
 
 @property (nonatomic, copy) void (^action)(void);
+@property (nonatomic, copy) NSString *idleTitle;
+@property (nonatomic, copy) NSString *readyTitle;
+@property (nonatomic, copy) NSString *loadingTitle;
 @property (nonatomic, assign, readonly, getter=isRefreshing) BOOL refreshing;
 
 - (instancetype)initWithScrollView:(UIScrollView *)scrollView;

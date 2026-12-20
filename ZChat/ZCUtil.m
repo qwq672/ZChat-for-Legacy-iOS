@@ -357,6 +357,12 @@ NSString *ZCAppDogeAppURLString(NSString *text, NSString *msgType) {
     if (!match) {
         return nil;
     }
+    NSSet *explicitTypes = [NSSet setWithObjects:@"app", @"software", @"appdoge", @"appdoge_app", @"app_share", @"software_card", nil];
+    BOOL explicitCard = [explicitTypes containsObject:[msgType lowercaseString]] || json != nil;
+    // 普通聊天必须整条消息都是链接才转成卡片，避免讨论链接的消息被误替换。
+    if (!explicitCard && (match.range.location != 0 || match.range.length != value.length)) {
+        return nil;
+    }
     NSString *result = [value substringWithRange:match.range];
     if (![result hasPrefix:@"http"]) {
         result = [@"https://" stringByAppendingString:result];

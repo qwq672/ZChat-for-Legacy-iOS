@@ -165,8 +165,8 @@ UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFl
     if (!image) {
         return nil;
     }
-    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:)]) {
-        return [image resizableImageWithCapInsets:UIEdgeInsetsZero];
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
+        return [image resizableImageWithCapInsets:UIEdgeInsetsZero resizingMode:UIImageResizingModeStretch];
     }
     return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
 }
@@ -210,10 +210,11 @@ UIImage *ZCInsetFieldBackgroundImage(void) {
     if (!image) {
         return nil;
     }
-    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:)]) {
-        return [image resizableImageWithCapInsets:UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0)];
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
+        return [image resizableImageWithCapInsets:UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0)
+                                     resizingMode:UIImageResizingModeStretch];
     }
-    return image;
+    return [image stretchableImageWithLeftCapWidth:12 topCapHeight:12];
 }
 
 UIImage *ZCInputBarBackgroundImage(void) {
@@ -243,8 +244,8 @@ UIImage *ZCInputBarBackgroundImage(void) {
     if (!image) {
         return nil;
     }
-    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:)]) {
-        return [image resizableImageWithCapInsets:UIEdgeInsetsZero];
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
+        return [image resizableImageWithCapInsets:UIEdgeInsetsZero resizingMode:UIImageResizingModeStretch];
     }
     return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
 }

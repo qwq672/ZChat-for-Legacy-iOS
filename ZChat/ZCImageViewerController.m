@@ -3,8 +3,9 @@
 #import "ZCUI.h"
 #import "ZCUtil.h"
 
-@interface ZCImageViewerController ()
+@interface ZCImageViewerController () <UIScrollViewDelegate>
 @property (nonatomic, copy) NSString *content;
+@property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, copy) NSString *viewerTitle;
 @property (nonatomic, strong) UIImageView *imageView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -36,15 +37,29 @@
                                                                             target:self
                                                                             action:@selector(saveTapped)];
 
-    self.imageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
+    self.scrollView = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+    self.scrollView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.scrollView.backgroundColor = [UIColor blackColor];
+    self.scrollView.delegate = self;
+    self.scrollView.minimumZoomScale = 1.0;
+    self.scrollView.maximumZoomScale = 4.0;
+    self.scrollView.showsHorizontalScrollIndicator = NO;
+    self.scrollView.showsVerticalScrollIndicator = NO;
+    [self.view addSubview:self.scrollView];
+
+    self.imageView = [[UIImageView alloc] initWithFrame:self.scrollView.bounds];
     self.imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.imageView.backgroundColor = [UIColor blackColor];
     self.imageView.contentMode = UIViewContentModeScaleAspectFit;
     self.imageView.userInteractionEnabled = YES;
-    [self.view addSubview:self.imageView];
+    [self.scrollView addSubview:self.imageView];
 
+    UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapped:)];
+    doubleTap.numberOfTapsRequired = 2;
+    [self.scrollView addGestureRecognizer:doubleTap];
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeTapped)];
-    [self.imageView addGestureRecognizer:tap];
+    [tap requireGestureRecognizerToFail:doubleTap];
+    [self.scrollView addGestureRecognizer:tap];
 
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
     self.spinner.hidesWhenStopped = YES;
@@ -59,7 +74,7 @@
     self.hintLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
     self.hintLabel.font = [UIFont systemFontOfSize:12.0];
     self.hintLabel.textAlignment = NSTextAlignmentCenter;
-    self.hintLabel.text = @"轻点图片关闭";
+    self.hintLabel.text = @"双指缩放 · 双击放大 · 轻点关闭";
     [self.view addSubview:self.hintLabel];
 
     [self loadImage];
@@ -80,11 +95,29 @@
         [strongSelf.spinner stopAnimating];
         if (image) {
             strongSelf.imageView.image = image;
-            strongSelf.hintLabel.hidden = YES;
+            strongSelf.scrollView.contentSize = strongSelf.scrollView.bounds.size;
         } else {
             strongSelf.hintLabel.text = @"图片加载失败";
         }
     }];
+}
+
+- (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
+    return self.imageView;
+}
+
+- (void)doubleTapped:(UITapGestureRecognizer *)gesture {
+    if (!self.imageView.image) return;
+    if (self.scrollView.zoomScale > 1.01) {
+        [self.scrollView setZoomScale:1.0 animated:YES];
+        return;
+    }
+    CGPoint point = [gesture locationInView:self.imageView];
+    CGFloat scale = 2.5;
+    CGFloat width = self.scrollView.bounds.size.width / scale;
+    CGFloat height = self.scrollView.bounds.size.height / scale;
+    CGRect zoomRect = CGRectMake(point.x - width / 2.0, point.y - height / 2.0, width, height);
+    [self.scrollView zoomToRect:zoomRect animated:YES];
 }
 
 - (void)saveTapped {

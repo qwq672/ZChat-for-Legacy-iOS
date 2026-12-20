@@ -2,6 +2,7 @@
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
+#import "ZCAppDogeIconLoader.h"
 
 static const CGFloat ZCImageBubbleSide = 150.0;
 static const CGFloat ZCAvatarSide = 34.0;
@@ -197,6 +198,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 @property (nonatomic, strong) UILabel *imageHintLabel;
 @property (nonatomic, strong) UIView *appCardView;
 @property (nonatomic, strong) UILabel *appIconLabel;
+@property (nonatomic, strong) UIImageView *appIconImageView;
+@property (nonatomic, copy) NSString *currentAppIconPath;
 @property (nonatomic, strong) UILabel *appNameLabel;
 @property (nonatomic, strong) UILabel *appSubtitleLabel;
 @property (nonatomic, strong) ZCMessage *message;
@@ -288,6 +291,13 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         _appIconLabel.layer.cornerRadius = 10.0;
         _appIconLabel.layer.masksToBounds = YES;
         [_appCardView addSubview:_appIconLabel];
+
+        _appIconImageView = [[UIImageView alloc] init];
+        _appIconImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _appIconImageView.layer.cornerRadius = 10.0;
+        _appIconImageView.layer.masksToBounds = YES;
+        _appIconImageView.hidden = YES;
+        [_appCardView addSubview:_appIconImageView];
 
         _appNameLabel = [[UILabel alloc] init];
         _appNameLabel.backgroundColor = [UIColor clearColor];
@@ -414,6 +424,29 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.appNameLabel.text = appName;
         self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
         self.appSubtitleLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.82] : ZCMutedTextColor();
+        self.appIconImageView.image = nil;
+        self.appIconImageView.hidden = YES;
+        self.appIconLabel.hidden = NO;
+        NSString *requestKey = [NSString stringWithFormat:@"%@:%@", message.messageID ?: @"", message.text ?: @""];
+        self.currentAppIconPath = requestKey;
+        __weak ZCMessageCell *weakSelf = self;
+        [ZCAppDogeIconLoader iconURLStringForText:message.text msgType:message.msgType completion:^(NSString *iconURLString) {
+            ZCMessageCell *strongSelf = weakSelf;
+            if (!strongSelf || iconURLString.length == 0 || ![strongSelf.currentAppIconPath isEqualToString:requestKey]) return;
+            strongSelf.currentAppIconPath = iconURLString;
+            [[ZCImageLoader sharedLoader] loadImageForContent:iconURLString maxPixelSize:96.0 completion:^(UIImage *image) {
+                ZCMessageCell *innerSelf = weakSelf;
+                if (!innerSelf || ![innerSelf.currentAppIconPath isEqualToString:iconURLString] || !image) return;
+                innerSelf.appIconImageView.image = image;
+                innerSelf.appIconImageView.hidden = NO;
+                innerSelf.appIconLabel.hidden = YES;
+            }];
+        }];
+    } else {
+        self.currentAppIconPath = nil;
+        self.appIconImageView.image = nil;
+        self.appIconImageView.hidden = YES;
+        self.appIconLabel.hidden = NO;
     }
     if (isGroup && !outgoing) {
         self.senderLabel.hidden = NO;
@@ -516,6 +549,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.imageSpinner.center = CGPointZero;
         self.imageHintLabel.frame = CGRectZero;
         self.appIconLabel.frame = CGRectMake(0.0, 2.0, 48.0, 48.0);
+        self.appIconImageView.frame = self.appIconLabel.frame;
         self.appNameLabel.frame = CGRectMake(58.0, 4.0, MAX(20.0, layout.contentFrame.size.width - 58.0), 22.0);
         self.appSubtitleLabel.frame = CGRectMake(58.0, 29.0, MAX(20.0, layout.contentFrame.size.width - 58.0), 16.0);
     } else if (layout.isImage) {

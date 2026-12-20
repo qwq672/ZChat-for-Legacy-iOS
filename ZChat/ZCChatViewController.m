@@ -8,6 +8,7 @@
 #import "ZCImageViewerController.h"
 #import "ZCFriendInfoViewController.h"
 #import "ZCGroupInfoViewController.h"
+#import "ZCPullRefreshHeader.h"
 
 static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
@@ -33,6 +34,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, copy) NSString *peerName;
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) ZCPullRefreshHeader *historyHeader;
+@property (nonatomic, assign) BOOL loadingHistory;
+@property (nonatomic, assign) BOOL hasMoreHistory;
 @property (nonatomic, strong) UIView *inputBar;
 @property (nonatomic, strong) UIView *inputTopLine;
 @property (nonatomic, strong) UITextView *textView;
@@ -92,6 +96,16 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     tap.cancelsTouchesInView = NO;
     [self.tableView addGestureRecognizer:tap];
     [self.view addSubview:self.tableView];
+
+    self.hasMoreHistory = YES;
+    self.historyHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
+    self.historyHeader.idleTitle = @"下拉加载更早消息";
+    self.historyHeader.readyTitle = @"松开加载更早消息";
+    self.historyHeader.loadingTitle = @"正在加载历史消息…";
+    __weak ZCChatViewController *weakSelf = self;
+    self.historyHeader.action = ^{
+        [weakSelf loadOlderMessages];
+    };
 
     self.bannerView = [[UIView alloc] initWithFrame:CGRectZero];
     self.bannerView.backgroundColor = ZCBannerBackgroundColor();
@@ -213,6 +227,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.memberSearchField.textColor = ZCTextColor();
     self.textView.textColor = ZCTextColor();
     self.inputPlaceholderLabel.textColor = ZCMutedTextColor();
+    [self.historyHeader applyTheme];
 
     // 相机图标：资源是纯黑 + alpha，按主题染色后使用（兼容 iOS 5/6）
     UIImage *camera = [UIImage imageNamed:@"tab_camera"];
@@ -551,6 +566,43 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }];
 }
 
+- (void)loadOlderMessages {
+    if (self.loadingHistory) return;
+    if (!self.hasMoreHistory || self.messages.count == 0) {
+        [self.historyHeader endRefreshing];
+        [ZCHUD showToastWithText:@"没有更早的消息了"];
+        return;
+    }
+    ZCMessage *oldest = self.messages.firstObject;
+    if (oldest.messageID.length == 0) {
+        [self.historyHeader endRefreshing];
+        return;
+    }
+    self.loadingHistory = YES;
+    CGFloat oldContentHeight = self.tableView.contentSize.height;
+    CGPoint oldOffset = self.tableView.contentOffset;
+    NSString *oldOldestID = oldest.messageID;
+    [[self service] fetchMessagesWithPeer:self.peerID beforeID:oldOldestID markRead:NO completion:^(NSArray *messages, NSError *error) {
+        self.loadingHistory = NO;
+        if (error) {
+            [self.historyHeader endRefreshing];
+            [ZCHUD showToastWithText:error.localizedDescription ?: @"历史消息加载失败"];
+            return;
+        }
+        [self reloadMessagesFromStore];
+        [self.tableView layoutIfNeeded];
+        CGFloat addedHeight = MAX(0.0, self.tableView.contentSize.height - oldContentHeight);
+        self.tableView.contentOffset = CGPointMake(oldOffset.x, oldOffset.y + addedHeight);
+        ZCMessage *newOldest = self.messages.firstObject;
+        self.hasMoreHistory = newOldest.messageID.length > 0 && ![newOldest.messageID isEqualToString:oldOldestID];
+        [self.historyHeader endRefreshing];
+        if (addedHeight < 1.0) {
+            self.hasMoreHistory = NO;
+            [ZCHUD showToastWithText:@"没有更早的消息了"];
+        }
+    }];
+}
+
 - (void)refreshTapped {
     [self fetchMessagesWithUserAction:YES initial:NO];
 }
@@ -873,6 +925,18 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 #pragma mark - UITableView
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (scrollView == self.tableView) {
+        [self.historyHeader scrollViewDidScroll:scrollView];
+    }
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if (scrollView == self.tableView) {
+        [self.historyHeader scrollViewDidEndDragging:scrollView willDecelerate:decelerate];
+    }
+}
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (tableView == self.memberTableView) {

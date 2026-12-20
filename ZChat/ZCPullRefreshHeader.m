@@ -77,13 +77,13 @@ static const CGFloat kPullRefreshTrigger = 64.0;
     if (offset < -kPullRefreshTrigger && scrollView.isDragging) {
         if (!self.ready) {
             self.ready = YES;
-            self.statusLabel.text = @"松开刷新";
+            self.statusLabel.text = self.readyTitle.length > 0 ? self.readyTitle : @"松开刷新";
             [self setArrowUp:YES animated:YES];
         }
     } else {
         if (self.ready) {
             self.ready = NO;
-            self.statusLabel.text = @"下拉刷新";
+            self.statusLabel.text = self.idleTitle.length > 0 ? self.idleTitle : @"下拉刷新";
             [self setArrowUp:NO animated:YES];
         }
     }
@@ -94,7 +94,7 @@ static const CGFloat kPullRefreshTrigger = 64.0;
     if (scrollView.contentOffset.y > -kPullRefreshTrigger) return;
     self.ready = NO;
     self.refreshing = YES;
-    self.statusLabel.text = @"正在刷新…";
+    self.statusLabel.text = self.loadingTitle.length > 0 ? self.loadingTitle : @"正在刷新…";
     self.arrowLabel.hidden = YES;
     [self.spinner startAnimating];
     [UIView animateWithDuration:0.2 animations:^{
@@ -110,7 +110,7 @@ static const CGFloat kPullRefreshTrigger = 64.0;
 - (void)endRefreshing {
     if (!self.refreshing) return;
     self.refreshing = NO;
-    self.statusLabel.text = @"下拉刷新";
+    self.statusLabel.text = self.idleTitle.length > 0 ? self.idleTitle : @"下拉刷新";
     self.arrowLabel.hidden = NO;
     [self.spinner stopAnimating];
     [self setArrowUp:NO animated:NO];

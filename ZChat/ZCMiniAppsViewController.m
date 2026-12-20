@@ -4,6 +4,7 @@
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
+#import "ZCListCell.h"
 
 @interface ZCMiniAppsViewController () <UITableViewDataSource, UITableViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -47,6 +48,7 @@
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.separatorColor = ZCSeparatorColor();
+    self.tableView.rowHeight = 64.0;
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
@@ -151,28 +153,33 @@
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMiniAppCell"];
+    ZCListCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCMiniAppCell"];
     if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZCMiniAppCell"];
-        cell.backgroundColor = [UIColor clearColor];
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZCMiniAppCell"];
     }
     NSArray *apps = [self appsForSection:indexPath.section];
     NSDictionary *app = [apps[(NSUInteger)indexPath.row] isKindOfClass:[NSDictionary class]] ? apps[(NSUInteger)indexPath.row] : @{};
     NSString *name = ZCStringValue(app[@"name"]);
+    if (name.length == 0) name = @"未命名";
     NSString *intro = ZCStringValue(app[@"intro"]);
     BOOL isGame = [ZCStringValue(app[@"kind"]) isEqualToString:@"game"];
-    cell.textLabel.text = name.length > 0 ? name : @"未命名";
-    cell.textLabel.textColor = ZCTextColor();
-    cell.textLabel.font = [UIFont systemFontOfSize:16.0];
     NSInteger views = [app[@"views"] integerValue];
     NSString *subtitle = intro.length > 0 ? intro : (isGame ? @"小游戏" : @"小程序");
     if (views > 0) {
         subtitle = [subtitle stringByAppendingFormat:@" · %ld 次打开", (long)views];
     }
-    cell.detailTextLabel.text = subtitle;
-    cell.detailTextLabel.textColor = ZCMutedTextColor();
-    cell.detailTextLabel.font = [UIFont systemFontOfSize:12.0];
+    NSString *icon = ZCStringValue(app[@"icon"] ?: app[@"icon_url"] ?: app[@"avatar"]);
+    if ([icon hasPrefix:@"/"]) {
+        icon = [@"https://appdoge.cn" stringByAppendingString:icon];
+    }
+    [cell configureWithTitle:name
+                    subtitle:subtitle
+                  avatarPath:icon
+                  avatarName:name
+                   rightText:nil
+                  rightColor:nil
+                 showChevron:YES
+                 destructive:NO];
     return cell;
 }
 
