@@ -1,5 +1,6 @@
 #import "ZCRemoteService.h"
 #import <UIKit/UIKit.h>
+#import "ZCUI.h"
 #import "ZCStore.h"
 #import "ZCUtil.h"
 #import "ZCSession.h"
@@ -2167,6 +2168,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 
 // 应用在后台/锁屏时，收到他人消息发本地通知（VoIP keep-alive 保活时可达）
 - (void)postLocalNotificationForMessage:(ZCMessage *)message contact:(ZCContact *)contact peerID:(NSString *)peerID {
+    if (!ZCMessageNotificationsEnabled()) {
+        return;
+    }
     if ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive) {
         return;
     }

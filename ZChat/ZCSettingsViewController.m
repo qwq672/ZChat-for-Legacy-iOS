@@ -414,7 +414,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
-    if (section == 1) return 2;
+    if (section == 1) return 3;
     if (section == 2) return 3;
     if (section == 3) return 2;
     return 1;
@@ -481,11 +481,16 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                             switchOn:ZCIsDarkModeEnabled()
                               target:self
                               action:@selector(darkModeSwitchChanged:)];
-        } else {
+        } else if (indexPath.row == 1) {
             [cell configureWithTitle:@"接收公告"
                             switchOn:ZCNoticeEnabled()
                               target:self
                               action:@selector(noticeSwitchChanged:)];
+        } else {
+            [cell configureWithTitle:@"后台消息提醒"
+                            switchOn:ZCMessageNotificationsEnabled()
+                              target:self
+                              action:@selector(messageNotificationSwitchChanged:)];
         }
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
@@ -550,6 +555,10 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)noticeSwitchChanged:(UISwitch *)sender {
     ZCSetNoticeEnabled(sender.isOn);
+}
+
+- (void)messageNotificationSwitchChanged:(UISwitch *)sender {
+    ZCSetMessageNotificationsEnabled(sender.isOn);
 }
 
 - (void)changeAvatarTapped {

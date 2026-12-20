@@ -22,6 +22,19 @@ void ZCSetDarkModeEnabled(BOOL enabled) {
     [[NSNotificationCenter defaultCenter] postNotificationName:ZCThemeDidChangeNotification object:nil];
 }
 
+static NSString * const kZCMessageNotificationDefaultsKey = @"zchat.settings.messageNotification";
+
+BOOL ZCMessageNotificationsEnabled(void) {
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:kZCMessageNotificationDefaultsKey] == nil) {
+        return YES; // 默认开启
+    }
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kZCMessageNotificationDefaultsKey];
+}
+
+void ZCSetMessageNotificationsEnabled(BOOL enabled) {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kZCMessageNotificationDefaultsKey];
+}
+
 UIColor *ZCColorFromHex(unsigned int hex) {
     return [UIColor colorWithRed:((hex >> 16) & 0xFF) / 255.0
                            green:((hex >> 8) & 0xFF) / 255.0

@@ -11,6 +11,10 @@ void ZCSetDarkModeEnabled(BOOL enabled);
 BOOL ZCNoticeEnabled(void);
 void ZCSetNoticeEnabled(BOOL enabled);
 
+// 后台消息提醒开关（VoIP 保活时的本地通知）
+BOOL ZCMessageNotificationsEnabled(void);
+void ZCSetMessageNotificationsEnabled(BOOL enabled);
+
 UIColor *ZCColorFromHex(unsigned int hex);
 UIColor *ZCPrimaryBlueColor(void);
 UIColor *ZCLightBackgroundColor(void);
