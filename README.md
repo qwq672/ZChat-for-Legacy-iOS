@@ -5,9 +5,7 @@
 > 本项目是非官方客户端，与 ZChat / ZeroID / AppDoge 官方没有隶属关系。协议分析内容来自官方网页前端公开脚本，仅用于兼容与学习研究。
 
 - 仓库：https://github.com/qwq672/ZChat-for-Legacy-iOS
-- 当前版本：`v261220-8`（Pre-release）
-- 发布页：https://github.com/qwq672/ZChat-for-Legacy-iOS/releases/tag/v261220-8
-- 客户端作者：qwq672
+- 此客户端作者：qwq672
 - ZChat 作者：根浩君
 - 许可证：MIT（见 `LICENSE`）
 
@@ -176,11 +174,11 @@ CI 配置见仓库 `.github/workflows/build-ipa.yml`，push main 后自动构建
 ---
 
 ## 六、反馈与联系
-
+> 此客户端与ZChat官方尚无隶属关系，因此向官方账号反馈仅限可用于官方网页端而非该客户端，而向官方账号反馈此客户端的 bug 也没有作用。
 - 客户端作者：qwq672
 - 项目仓库：https://github.com/qwq672/ZChat-for-Legacy-iOS
 - 邮箱反馈：b167963232@163.com
-- ZChat 反馈：账号 `zzz` 或官方账号「巨信ZChat」
+- 反馈：账号 `zzz`（此客户端） 或官方账号「巨信ZChat」（官方网页端）
 - ZChat 作者：根浩君
 
 ---
