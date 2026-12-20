@@ -2628,6 +2628,21 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     [self submitMiniAppWithRID:rid name:name intro:intro kind:kind html:html completion:completion];
 }
 
+- (BOOL)deleteFailedMessageWithID:(NSString *)messageID peerID:(NSString *)peerID {
+    if (![self.store deleteFailedMessageWithID:messageID forPeer:peerID]) {
+        return NO;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (contact) {
+        ZCMessage *last = [self.store lastMessageForPeer:peerID];
+        contact.lastMessage = last ? [self previewForLastMessage:last peerID:peerID] : nil;
+        contact.lastTime = last.createdAt;
+    }
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+    return YES;
+}
+
 - (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));

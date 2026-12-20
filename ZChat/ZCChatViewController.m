@@ -132,11 +132,19 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.textView.autocorrectionType = UITextAutocorrectionTypeNo;
     self.textView.delegate = self;
+    self.textView.scrollEnabled = NO;
+    self.textView.showsVerticalScrollIndicator = NO;
+    self.textView.clipsToBounds = YES;
+    self.textView.contentInset = UIEdgeInsetsZero;
+    if ([self.textView respondsToSelector:@selector(setTextContainerInset:)]) {
+        self.textView.textContainerInset = UIEdgeInsetsMake(4.0, 0.0, 4.0, 0.0);
+    }
     [self.inputBar addSubview:self.textView];
 
     self.inputPlaceholderLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.inputPlaceholderLabel.backgroundColor = [UIColor clearColor];
-    self.inputPlaceholderLabel.font = [UIFont systemFontOfSize:15.0];
+    self.inputPlaceholderLabel.font = self.textView.font;
+    self.inputPlaceholderLabel.textAlignment = NSTextAlignmentLeft;
     self.inputPlaceholderLabel.textColor = ZCMutedTextColor();
     self.inputPlaceholderLabel.text = @"说点什么…";
     self.inputPlaceholderLabel.userInteractionEnabled = NO;
@@ -218,11 +226,16 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.textView.layer.cornerRadius = 6.0;
         self.textView.layer.borderWidth = 0.5;
         self.textView.layer.borderColor = ZCSeparatorColor().CGColor;
+        self.textView.layer.masksToBounds = YES;
         self.imageButton.backgroundColor = ZCSurfaceColor();
         [self.imageButton setBackgroundImage:nil forState:UIControlStateNormal];
+        [self.imageButton setBackgroundImage:nil forState:UIControlStateHighlighted];
+        self.imageButton.layer.cornerRadius = 6.0;
         self.imageButton.layer.borderWidth = 0.5;
         self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
+        self.imageButton.adjustsImageWhenHighlighted = YES;
         [self.sendButton setBackgroundImage:nil forState:UIControlStateNormal];
+        [self.sendButton setBackgroundImage:nil forState:UIControlStateHighlighted];
         self.sendButton.backgroundColor = ZCPrimaryBlueColor();
         self.sendButton.layer.borderWidth = 0.0;
         self.sendButton.titleLabel.shadowColor = nil;
@@ -230,32 +243,40 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         // iOS 5/6：输入栏整体拟物化，深色模式换一组暗色参数
         BOOL dark = ZCIsDarkModeEnabled();
 
-        // 底条：浅灰蓝金属渐变 / 深色近黑渐变
-        UIImage *barImage = ZCGlossyGradientImage(dark ? 0x2C2C30 : 0xF5F7FA,
-                                                  dark ? 0x131316 : 0xD9DEE6,
-                                                  46.0);
+        // 底条：仅细金属渐变 + 边线，不叠加半透明高光遮罩
         self.inputBar.backgroundColor = [UIColor clearColor];
         self.inputBarBackgroundView.hidden = NO;
-        self.inputBarBackgroundView.image = barImage;
+        self.inputBarBackgroundView.image = ZCInputBarBackgroundImage();
 
-        // 输入框：凹槽样式（描边 + 顶部内阴影）
+        // 输入框：凹槽样式（描边 + 轻微顶部内阴影）
         self.textFieldBackgroundView.hidden = NO;
         self.textFieldBackgroundView.image = ZCInsetFieldBackgroundImage();
         self.textView.backgroundColor = [UIColor clearColor];
         self.textView.layer.borderWidth = 0.0;
 
-        // 相机按钮使用纯色暗底，不再叠加 1pt 宽的渐变图和图层描边。
-        // 旧组合在 iOS 6 的 UIButton 背景拉伸中会把边缘高光残留到按钮底部。
-        self.imageButton.backgroundColor = ZCColorFromHex(dark ? 0x2C2C30 : 0xF4F5F7);
-        [self.imageButton setBackgroundImage:nil forState:UIControlStateNormal];
-        self.imageButton.layer.borderWidth = 0.0;
+        // 相机按钮：与发送按钮一致的玻璃渐变、描边和按压态
+        unsigned int cameraBase = dark ? 0x4A4A4F : 0xEDF0F5;
+        UIImage *cameraBg = ZCGlossyGradientImage(ZCShadedHex(cameraBase, 20),
+                                                  ZCShadedHex(cameraBase, -20),
+                                                  32.0);
+        UIImage *cameraPressedBg = ZCGlossyGradientImage(ZCShadedHex(cameraBase, -8),
+                                                         ZCShadedHex(cameraBase, -38),
+                                                         32.0);
+        self.imageButton.backgroundColor = [UIColor clearColor];
+        [self.imageButton setBackgroundImage:cameraBg forState:UIControlStateNormal];
+        [self.imageButton setBackgroundImage:cameraPressedBg forState:UIControlStateHighlighted];
+        self.imageButton.layer.cornerRadius = 7.0;
+        self.imageButton.layer.borderWidth = 0.5;
+        self.imageButton.layer.borderColor = ZCColorFromHex(ZCShadedHex(cameraBase, -55)).CGColor;
         self.imageButton.layer.masksToBounds = YES;
+        self.imageButton.adjustsImageWhenHighlighted = NO;
 
         // 发送按钮：玻璃蓝渐变 + 文字刻痕阴影，深色模式用亮一档的蓝
         unsigned int sendBase = dark ? 0x4A9BFF : 0x2E7CF6;
         UIImage *sendBg = ZCGlossyGradientImage(ZCShadedHex(sendBase, 36), ZCShadedHex(sendBase, -24), 32.0);
         self.sendButton.backgroundColor = [UIColor clearColor];
         [self.sendButton setBackgroundImage:sendBg forState:UIControlStateNormal];
+        self.sendButton.layer.cornerRadius = 7.0;
         self.sendButton.layer.borderWidth = 0.5;
         self.sendButton.layer.borderColor = ZCColorFromHex(ZCShadedHex(sendBase, -48)).CGColor;
         self.sendButton.layer.masksToBounds = YES;
@@ -339,15 +360,41 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     BOOL wasNearBottom = [self isNearBottom];
     CGFloat inputBarTopBeforeLayout = CGRectGetMinY(self.inputBar.frame);
 
-    // 测量与实际排版始终使用同一个宽度；UITextView 自己计算内部 padding。
-    // 不再修改 contentInset，避免单行和多行被额外推向不同方向。
-    CGFloat fieldWidth = width - 52.0 - 8.0 - 58.0 - 6.0;
-    CGFloat textWidth = fieldWidth - 12.0;
+    // 输入框排版：使用固定的 textContainerInset，并让 placeholder 与首行文本共用同一基线起点
+    CGFloat fieldX = 52.0;
+    CGFloat fieldY = 7.0;
+    CGFloat outerPaddingX = 6.0;
+    CGFloat outerPaddingY = 4.0;
+    CGFloat textInsetTop = 4.0;
+    CGFloat lineFragmentPadding = 5.0;
+    CGFloat fieldWidth = MAX(80.0, width - 52.0 - 8.0 - 58.0 - 6.0);
+    CGFloat textWidth = MAX(60.0, fieldWidth - outerPaddingX * 2.0);
+    UIFont *inputFont = self.textView.font ?: [UIFont systemFontOfSize:15.0];
+    CGFloat lineHeight = ceil(inputFont.lineHeight);
+    if (lineHeight <= 0.0) {
+        lineHeight = 18.0;
+    }
+    CGFloat minTextHeight = lineHeight + textInsetTop * 2.0;
+    CGFloat maxTextHeight = 76.0;
+
     self.textView.contentInset = UIEdgeInsetsZero;
-    self.textView.frame = CGRectMake(58.0, 9.0, textWidth, 30.0);
+    if ([self.textView respondsToSelector:@selector(setTextContainerInset:)]) {
+        self.textView.textContainerInset = UIEdgeInsetsMake(textInsetTop, 0.0, textInsetTop, 0.0);
+    }
+    self.textView.scrollEnabled = NO;
+    self.textView.showsVerticalScrollIndicator = NO;
+    self.textView.frame = CGRectMake(0.0, 0.0, textWidth, minTextHeight);
     CGSize fittingSize = [self.textView sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
-    CGFloat textHeight = MIN(76.0, MAX(30.0, ceil(fittingSize.height)));
-    CGFloat fieldHeight = textHeight + 4.0;
+    CGFloat rawTextHeight = MAX(minTextHeight, ceil(fittingSize.height));
+    CGFloat textHeight = MIN(maxTextHeight, rawTextHeight);
+    BOOL needsScroll = rawTextHeight > maxTextHeight;
+    self.textView.scrollEnabled = needsScroll;
+    self.textView.showsVerticalScrollIndicator = needsScroll;
+    if (!needsScroll) {
+        self.textView.contentOffset = CGPointZero;
+    }
+
+    CGFloat fieldHeight = textHeight + outerPaddingY * 2.0;
     CGFloat inputBarHeight = fieldHeight + 14.0;
     CGFloat availableHeight = MAX(inputBarHeight, height - self.keyboardHeight);
     CGFloat inputBarTop = availableHeight - inputBarHeight;
@@ -355,14 +402,31 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.inputBar.frame = CGRectMake(0.0, inputBarTop, width, inputBarHeight);
     self.inputTopLine.frame = CGRectMake(0.0, 0.0, width, 0.5);
     self.inputBarBackgroundView.frame = self.inputBar.bounds;
-    self.imageButton.frame = CGRectMake(8.0, inputBarHeight - 39.0, 40.0, 32.0);
-    self.textFieldBackgroundView.frame = CGRectMake(52.0, 7.0, fieldWidth, fieldHeight);
-    self.textView.frame = CGRectMake(58.0, 9.0, textWidth, textHeight);
-    self.inputPlaceholderLabel.frame = CGRectMake(66.0,
-                                                  CGRectGetMidY(self.textView.frame) - 10.0,
-                                                  textWidth - 16.0,
-                                                  20.0);
-    self.sendButton.frame = CGRectMake(width - 66.0, inputBarHeight - 39.0, 58.0, 32.0);
+    CGFloat controlHeight = 32.0;
+    CGFloat controlY = fieldY + fieldHeight - controlHeight - 1.0;
+    self.imageButton.frame = CGRectMake(8.0, controlY, 40.0, controlHeight);
+    self.textFieldBackgroundView.frame = CGRectMake(fieldX, fieldY, fieldWidth, fieldHeight);
+    CGRect textFrame = CGRectMake(fieldX + outerPaddingX,
+                                  fieldY + outerPaddingY,
+                                  textWidth,
+                                  textHeight);
+    self.textView.frame = textFrame;
+    // 用插入点位置校准 placeholder，兼容不同 iOS 版本 UITextView 默认的左右内边距差异
+    CGFloat placeholderX = textFrame.origin.x + lineFragmentPadding;
+    CGFloat placeholderY = textFrame.origin.y + textInsetTop;
+    UITextPosition *startPosition = self.textView.beginningOfDocument;
+    if (startPosition) {
+        CGRect caretRect = [self.textView caretRectForPosition:startPosition];
+        if (caretRect.size.height > 0.0 && caretRect.size.height < 80.0 && caretRect.origin.x >= 0.0) {
+            placeholderX = textFrame.origin.x + caretRect.origin.x;
+            placeholderY = textFrame.origin.y + caretRect.origin.y;
+        }
+    }
+    self.inputPlaceholderLabel.frame = CGRectMake(placeholderX,
+                                                  placeholderY,
+                                                  textWidth - (placeholderX - textFrame.origin.x),
+                                                  lineHeight);
+    self.sendButton.frame = CGRectMake(width - 66.0, controlY, 58.0, controlHeight);
 
     self.bannerView.frame = CGRectMake(0.0, 0.0, width, 22.0);
     self.bannerLabel.frame = CGRectMake(8.0, 3.0, width - 16.0, 16.0);
@@ -1024,6 +1088,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     self.pendingActionMessage = message;
 
+    if (message.failed) {
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"这条消息发送失败"
+                                                            delegate:self
+                                                   cancelButtonTitle:@"取消"
+                                                  destructiveButtonTitle:@"删除"
+                                                   otherButtonTitles:nil];
+        sheet.tag = kZCActionSheetTagMessage;
+        [sheet showInView:self.view];
+        return;
+    }
+
     id<ZCChatService> service = [self service];
     NSString *currentUserID = service.currentUserID;
     BOOL outgoing = [message isOutgoingForUser:currentUserID];
@@ -1074,6 +1149,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if ([title isEqualToString:@"复制"]) {
         [UIPasteboard generalPasteboard].string = message.text ?: @"";
         [ZCHUD showToastWithText:@"已复制"];
+        return;
+    }
+    if ([title isEqualToString:@"删除"]) {
+        id<ZCChatService> service = [self service];
+        if (service && [service deleteFailedMessageWithID:message.messageID peerID:self.peerID]) {
+            [self reloadMessagesFromStore];
+            [ZCHUD showToastWithText:@"已删除"];
+        } else {
+            ZCShowAlert(@"删除失败", @"只能删除本地发送失败的消息");
+            [self reloadMessagesFromStore];
+        }
         return;
     }
     if ([title isEqualToString:@"保存图片"]) {

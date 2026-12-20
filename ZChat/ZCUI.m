@@ -174,8 +174,8 @@ UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFl
 UIImage *ZCInsetFieldBackgroundImage(void) {
     BOOL dark = ZCIsDarkModeEnabled();
     CGFloat radius = 6.0;
-    CGSize size = CGSizeMake(24.0, 40.0);
-    UIGraphicsBeginImageContextWithOptions(size, NO, 1.0);
+    CGSize size = CGSizeMake(30.0, 40.0);
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGRect rect = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
@@ -184,17 +184,17 @@ UIImage *ZCInsetFieldBackgroundImage(void) {
     [ZCColorFromHex(dark ? 0x1C1C1E : 0xFFFFFF) setFill];
     [path fill];
 
-    // 顶部内阴影：iOS 6 输入框「嵌进去」的关键
+    // 顶部轻微内阴影：保留 iOS 6 输入框「嵌进去」的层次，但不要形成明显的暗色遮罩
     CGContextSaveGState(context);
     [path addClip];
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    UIColor *shadowTop = [UIColor colorWithWhite:0.0 alpha:dark ? 0.45 : 0.16];
+    UIColor *shadowTop = [UIColor colorWithWhite:0.0 alpha:dark ? 0.28 : 0.08];
     UIColor *shadowBottom = [UIColor colorWithWhite:0.0 alpha:0.0];
     NSArray *colors = @[(__bridge id)shadowTop.CGColor, (__bridge id)shadowBottom.CGColor];
     CGFloat locations[2] = {0.0, 1.0};
     CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
     if (gradient) {
-        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(0, 6.0), 0);
+        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(0, 4.0), 0);
         CGGradientRelease(gradient);
     }
     CGColorSpaceRelease(colorSpace);
@@ -214,6 +214,39 @@ UIImage *ZCInsetFieldBackgroundImage(void) {
         return [image resizableImageWithCapInsets:UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0)];
     }
     return image;
+}
+
+UIImage *ZCInputBarBackgroundImage(void) {
+    BOOL dark = ZCIsDarkModeEnabled();
+    CGFloat height = 46.0;
+    unsigned int topHex = dark ? 0x2E2E32 : 0xF7F8FA;
+    unsigned int bottomHex = dark ? 0x141416 : 0xD8DDE5;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(1.0, height), YES, 0.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[(__bridge id)ZCColorFromHex(topHex).CGColor,
+                        (__bridge id)ZCColorFromHex(bottomHex).CGColor];
+    CGFloat locations[2] = {0.0, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, (__bridge CFArrayRef)colors, locations);
+    if (gradient) {
+        CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(0, height), 0);
+        CGGradientRelease(gradient);
+    }
+    CGColorSpaceRelease(colorSpace);
+    // 极细的顶部亮线和底部暗线，保持 iOS 6 的金属质感，但不叠加半透明高光遮罩
+    [[UIColor colorWithWhite:1.0 alpha:dark ? 0.10 : 0.65] setFill];
+    CGContextFillRect(context, CGRectMake(0, 0, 1.0, 1.0));
+    [[UIColor colorWithWhite:0.0 alpha:dark ? 0.45 : 0.16] setFill];
+    CGContextFillRect(context, CGRectMake(0, height - 1.0, 1.0, 1.0));
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) {
+        return nil;
+    }
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:)]) {
+        return [image resizableImageWithCapInsets:UIEdgeInsetsZero];
+    }
+    return [image stretchableImageWithLeftCapWidth:0 topCapHeight:0];
 }
 
 UIImage *ZCTintedImage(UIImage *image, UIColor *color) {

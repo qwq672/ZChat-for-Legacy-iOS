@@ -189,6 +189,27 @@
     return existing;
 }
 
+- (BOOL)deleteFailedMessageWithID:(NSString *)messageID forPeer:(NSString *)peerID {
+    if (messageID.length == 0 || peerID.length == 0) {
+        return NO;
+    }
+    NSMutableArray *list = self.messagesByPeer[peerID];
+    NSInteger foundIndex = NSNotFound;
+    for (NSInteger i = 0; i < (NSInteger)list.count; i++) {
+        ZCMessage *message = list[(NSUInteger)i];
+        if ([message.messageID isEqualToString:messageID] && message.failed) {
+            foundIndex = i;
+            break;
+        }
+    }
+    if (foundIndex == NSNotFound) {
+        return NO;
+    }
+    [list removeObjectAtIndex:(NSUInteger)foundIndex];
+    [self save];
+    return YES;
+}
+
 - (NSString *)markMessageRecalledWithID:(NSString *)messageID {
     if (messageID.length == 0) {
         return nil;

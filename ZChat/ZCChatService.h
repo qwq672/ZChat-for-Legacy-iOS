@@ -120,6 +120,8 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 - (void)setActivePeerID:(NSString *)peerID;
 // 撤回消息：自己的消息可撤；群主/管理员可撤群内他人消息（与服务端规则一致）
 - (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion;
+// 删除本地发送失败的消息（仅允许 failed 状态）
+- (BOOL)deleteFailedMessageWithID:(NSString *)messageID peerID:(NSString *)peerID;
 
 // Z积分与签到
 - (void)checkinWithCompletion:(ZCCheckinCompletion)completion;

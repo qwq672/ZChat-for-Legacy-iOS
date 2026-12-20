@@ -16,4 +16,7 @@
 // Returns the peer ID that owned the message, or nil if not found.
 - (NSString *)markMessageRecalledWithID:(NSString *)messageID;
 
+// Removes a locally failed message from the given peer's history.
+- (BOOL)deleteFailedMessageWithID:(NSString *)messageID forPeer:(NSString *)peerID;
+
 @end

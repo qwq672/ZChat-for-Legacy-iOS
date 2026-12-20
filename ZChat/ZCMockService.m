@@ -969,6 +969,22 @@
     _activePeerID = [peerID copy];
 }
 
+- (BOOL)deleteFailedMessageWithID:(NSString *)messageID peerID:(NSString *)peerID {
+    if (![self.store deleteFailedMessageWithID:messageID forPeer:peerID]) {
+        return NO;
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (contact) {
+        ZCMessage *last = [self.store lastMessageForPeer:peerID];
+        contact.lastMessage = last ? [self previewForLastMessage:last peerID:peerID] : nil;
+        contact.lastTime = last.createdAt;
+    }
+    [self refreshDerivedState];
+    [self notifyContactsChanged];
+    [self notifyMessagesChangedForPeer:peerID];
+    return YES;
+}
+
 - (void)recallMessageWithID:(NSString *)messageID peerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
     // 本地演示模式：直接在本地标记撤回
     [self.store markMessageRecalledWithID:messageID];
