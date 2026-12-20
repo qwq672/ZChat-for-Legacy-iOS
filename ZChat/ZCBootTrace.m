@@ -65,6 +65,23 @@ void ZCBootTraceSetup(void) {
     signal(SIGTRAP, ZCBootTraceSignalHandler);
 }
 
+void ZCEventTrace(NSString *stage) {
+    static dispatch_queue_t eventQueue = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        eventQueue = dispatch_queue_create("lat.awa.zchat.event-trace", DISPATCH_QUEUE_SERIAL);
+    });
+    NSString *captured = [stage copy] ?: @"";
+    dispatch_async(eventQueue, ^{
+        @autoreleasepool {
+            ZCBootTraceOpenIfNeeded();
+            NSData *data = [[NSString stringWithFormat:@"[ZChatEvent] %@\n", captured]
+                            dataUsingEncoding:NSUTF8StringEncoding];
+            ZCBootTraceWriteRaw((const char *)data.bytes, data.length);
+        }
+    });
+}
+
 void ZCBootTrace(NSString *stage) {
     @autoreleasepool {
         ZCBootTraceOpenIfNeeded();

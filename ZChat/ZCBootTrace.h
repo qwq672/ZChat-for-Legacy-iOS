@@ -4,3 +4,5 @@
 // Documents/zchat_boot.log inside the app container and also goes to NSLog.
 void ZCBootTraceSetup(void);
 void ZCBootTrace(NSString *stage);
+// Routine network/UI events: serial asynchronous write, no fsync on caller.
+void ZCEventTrace(NSString *stage);

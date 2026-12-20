@@ -5,6 +5,13 @@
 
 static NSString * const kZCImageBaseURL = @"https://zchat.appdoge.cn/";
 
+static NSUInteger ZCImageMemoryCost(UIImage *image) {
+    CGImageRef ref = image.CGImage;
+    if (!ref) return 0;
+    NSUInteger cost = CGImageGetBytesPerRow(ref) * CGImageGetHeight(ref);
+    return cost > 0 ? cost : (NSUInteger)(image.size.width * image.size.height * image.scale * image.scale * 4.0);
+}
+
 static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     if (data.length == 0) {
         return nil;
@@ -31,6 +38,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 @interface ZCImageLoader ()
 @property (nonatomic, strong) NSCache *memoryCache;
 @property (nonatomic, strong) NSMutableDictionary *pendingRequests;
+@property (nonatomic, strong) NSOperationQueue *decodeQueue;
 @property (nonatomic, copy) NSString *cacheDirectory;
 @end
 
@@ -49,9 +57,14 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     self = [super init];
     if (self) {
         _memoryCache = [[NSCache alloc] init];
-        _memoryCache.countLimit = 60;
-        _memoryCache.totalCostLimit = 12 * 1024 * 1024;
+        BOOL legacy = !ZCIsFlatStyle();
+        _memoryCache.countLimit = legacy ? 40 : 60;
+        _memoryCache.totalCostLimit = (legacy ? 6 : 12) * 1024 * 1024;
         _pendingRequests = [NSMutableDictionary dictionary];
+        _decodeQueue = [[NSOperationQueue alloc] init];
+        // A 3GS has one CPU core and very limited RAM. Parallel ImageIO jobs
+        // only increase contention and peak memory instead of improving speed.
+        _decodeQueue.maxConcurrentOperationCount = legacy ? 1 : 2;
         NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
         NSString *cacheRoot = caches.count > 0 ? caches[0] : NSTemporaryDirectory();
         _cacheDirectory = [[cacheRoot stringByAppendingPathComponent:@"ZChatImages"] copy];
@@ -120,7 +133,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         [self.pendingRequests removeObjectForKey:key];
     }
     if (image) {
-        [self.memoryCache setObject:image forKey:key];
+        [self.memoryCache setObject:image forKey:key cost:ZCImageMemoryCost(image)];
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         for (void (^block)(UIImage *) in blocks) {
@@ -160,7 +173,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     }
 
     if ([ZCImageLoader isDataURLString:trimmed]) {
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        [self.decodeQueue addOperationWithBlock:^{
             UIImage *image = nil;
             NSRange comma = [trimmed rangeOfString:@"base64,"];
             if (comma.location != NSNotFound) {
@@ -173,7 +186,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
         return;
     }
     if ([self isLocalFilePath:trimmed]) {
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        [self.decodeQueue addOperationWithBlock:^{
             NSData *data = [NSData dataWithContentsOfFile:trimmed];
             UIImage *image = ZCDecodeThumbnail(data, maxPixelSize);
             [self finishKey:key image:image];
@@ -183,7 +196,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 
     // Remote image: both the cache read and decode are off the main thread.
     // A failed/corrupt cache entry falls back to the network exactly once.
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    [self.decodeQueue addOperationWithBlock:^{
         NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
         if (diskData.length > 0) {
             UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
@@ -258,7 +271,7 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 
 - (void)cacheAndDecodeData:(NSData *)data key:(NSString *)key maxPixelSize:(CGFloat)maxPixelSize {
     NSData *copied = [data copy];
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    [self.decodeQueue addOperationWithBlock:^{
         UIImage *image = ZCDecodeThumbnail(copied, maxPixelSize);
         if (image) {
             [copied writeToFile:[self diskPathForKey:key] atomically:YES];

@@ -58,6 +58,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, assign) BOOL refreshingByUser;
 @property (nonatomic, assign) BOOL initialLoadStarted;
 @property (nonatomic, assign) BOOL initialLoadFinished;
+@property (nonatomic, assign) BOOL messageReloadScheduled;
+@property (nonatomic, strong) NSCache *rowHeightCache;
 @end
 
 @implementation ZCChatViewController
@@ -68,6 +70,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         _peerID = [peerID copy];
         _peerName = [peerName copy];
         _messages = @[];
+        _rowHeightCache = [[NSCache alloc] init];
+        _rowHeightCache.countLimit = 1000;
         self.hidesBottomBarWhenPushed = YES;
     }
     return self;
@@ -539,7 +543,6 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (initial && self.messages.count == 0) {
         [self.loadingView startAnimating];
     }
-    BOOL wasNearBottom = [self isNearBottom];
     [service fetchMessagesWithPeer:self.peerID beforeID:nil markRead:YES completion:^(NSArray *messages, NSError *error) {
         self.refreshing = NO;
         self.refreshingByUser = NO;
@@ -556,10 +559,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             }
             return;
         }
-        [self reloadMessagesFromStore];
-        if (initial || userAction || wasNearBottom) {
-            [self scrollToBottomAnimated:(userAction || initial)];
-        }
+        [self scheduleMessageReloadAndScroll];
         if (initial) {
             self.initialLoadFinished = YES;
         }
@@ -647,8 +647,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             }
             return;
         }
-        [self reloadMessagesFromStore];
-        [self scrollToBottomAnimated:YES];
+        // The service notification performs one coalesced reload and scroll.
     }];
 }
 
@@ -778,31 +777,38 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)sendPickedImage:(UIImage *)image {
     id<ZCChatService> service = [self service];
-    if (!service) {
-        return;
-    }
-    NSData *data = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
-    if (data.length == 0) {
-        ZCShowAlert(@"发送失败", @"无法读取所选图片");
-        return;
-    }
-    if (data.length > 20 * 1024 * 1024) {
-        ZCShowAlert(@"发送失败", @"图片过大，请换一张较小的图片");
-        return;
-    }
-    NSString *localPath = [ZCImageLoader saveUploadImageData:data];
-    if (localPath.length == 0) {
-        ZCShowAlert(@"发送失败", @"无法保存图片");
-        return;
-    }
-    [service sendImageData:data localPath:localPath toPeer:self.peerID completion:^(ZCMessage *message, NSError *error) {
-        if (error) {
-            ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
-            return;
-        }
-        [self reloadMessagesFromStore];
-        [self scrollToBottomAnimated:YES];
-    }];
+    if (!service) return;
+    NSString *peerID = self.peerID;
+    [ZCHUD showWithText:@"正在处理图片…"];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        // Keep the original size/quality policy, but do not run ImageIO and
+        // JPEG compression on the main thread of a single-core device.
+        NSData *data = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
+        NSString *localPath = data.length > 0 && data.length <= 20 * 1024 * 1024
+            ? [ZCImageLoader saveUploadImageData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [ZCHUD hide];
+            if (data.length == 0) {
+                ZCShowAlert(@"发送失败", @"无法读取所选图片");
+                return;
+            }
+            if (data.length > 20 * 1024 * 1024) {
+                ZCShowAlert(@"发送失败", @"图片过大，请换一张较小的图片");
+                return;
+            }
+            if (localPath.length == 0) {
+                ZCShowAlert(@"发送失败", @"无法保存图片");
+                return;
+            }
+            [service sendImageData:data localPath:localPath toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
+                if (error) {
+                    ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
+                    return;
+                }
+                // The service notification performs one coalesced reload and scroll.
+            }];
+        });
+    });
 }
 
 - (void)sendPickedAvatar:(UIImage *)image group:(BOOL)isGroup {
@@ -878,21 +884,31 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 #pragma mark - Notifications
 
+- (void)scheduleMessageReloadAndScroll {
+    if (self.messageReloadScheduled) return;
+    self.messageReloadScheduled = YES;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ZCChatViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        strongSelf.messageReloadScheduled = NO;
+        BOOL nearBottom = [strongSelf isNearBottom];
+        CGPoint offset = strongSelf.tableView.contentOffset;
+        [strongSelf reloadMessagesFromStore];
+        if (nearBottom) {
+            [strongSelf scrollToBottomAnimated:YES];
+        } else {
+            strongSelf.tableView.contentOffset = offset;
+        }
+    });
+}
+
 - (void)messagesDidChange:(NSNotification *)notification {
     NSString *peerID = ZCStringValue(notification.userInfo[ZCPeerIDKey]);
     if (peerID.length > 0 && ![peerID isEqualToString:self.peerID]) {
         return;
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        BOOL nearBottom = [self isNearBottom];
-        CGPoint offset = self.tableView.contentOffset;
-        [self reloadMessagesFromStore];
-        if (nearBottom) {
-            [self scrollToBottomAnimated:YES];
-        } else {
-            self.tableView.contentOffset = offset;
-        }
-    });
+    [self scheduleMessageReloadAndScroll];
 }
 
 - (void)connectionDidChange:(NSNotification *)notification {
@@ -959,10 +975,23 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
     NSString *currentUserID = [self service].currentUserID;
     BOOL outgoing = [message isOutgoingForUser:currentUserID];
-    return [ZCMessageCell cellHeightForMessage:message
-                                         width:width
-                                      outgoing:outgoing
-                                       isGroup:ZCIsGroupChatKey(self.peerID)];
+    BOOL isGroup = ZCIsGroupChatKey(self.peerID);
+    // UITableView asks for every row's height on each reload. Cache the full
+    // measurement key, including content and delivery state, rather than
+    // recalculating wrapping and AppDoge detection for the whole history.
+    NSString *heightKey = [NSString stringWithFormat:@"%@-%ld-%lx-%.1f-%d%d%d%d%d%d",
+                           message.messageID ?: @"", (long)message.clientSeq,
+                           (unsigned long)[[message displayText] hash], width,
+                           outgoing ? 1 : 0, isGroup ? 1 : 0, message.recalled ? 1 : 0,
+                           message.pending ? 1 : 0, message.failed ? 1 : 0];
+    NSNumber *cached = [self.rowHeightCache objectForKey:heightKey];
+    if (cached) return [cached doubleValue];
+    CGFloat height = [ZCMessageCell cellHeightForMessage:message
+                                                   width:width
+                                                outgoing:outgoing
+                                                 isGroup:isGroup];
+    [self.rowHeightCache setObject:@(height) forKey:heightKey];
+    return height;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

@@ -145,7 +145,7 @@
     return nil;
 }
 
-- (ZCMessage *)upsertMessage:(ZCMessage *)incoming forPeer:(NSString *)peerID {
+- (ZCMessage *)upsertMessage:(ZCMessage *)incoming forPeer:(NSString *)peerID sort:(BOOL)sort save:(BOOL)save {
     if (!incoming || peerID.length == 0) {
         return incoming;
     }
@@ -215,9 +215,23 @@
         existing = incoming;
         [list addObject:existing];
     }
-    [self sortMessages:list];
-    [self save];
+    if (sort) [self sortMessages:list];
+    if (save) [self save];
     return existing;
+}
+
+- (ZCMessage *)upsertMessage:(ZCMessage *)incoming forPeer:(NSString *)peerID {
+    return [self upsertMessage:incoming forPeer:peerID sort:YES save:YES];
+}
+
+- (void)upsertMessages:(NSArray *)messages forPeer:(NSString *)peerID {
+    if (messages.count == 0 || peerID.length == 0) return;
+    for (ZCMessage *message in messages) {
+        [self upsertMessage:message forPeer:peerID sort:NO save:NO];
+    }
+    NSMutableArray *list = self.messagesByPeer[peerID];
+    if (list) [self sortMessages:list];
+    [self save];
 }
 
 - (BOOL)deleteFailedMessageWithID:(NSString *)messageID forPeer:(NSString *)peerID {

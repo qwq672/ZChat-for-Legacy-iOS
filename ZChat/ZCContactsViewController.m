@@ -180,7 +180,7 @@
 @implementation ZCContactsViewController
 
 - (void)viewDidLoad {
-    ZCBootTrace(@"contacts_viewDidLoad_begin");
+    ZCEventTrace(@"contacts_viewDidLoad_begin");
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
     self.title = @"消息";
@@ -248,7 +248,7 @@
                                                  name:ZCThemeDidChangeNotification
                                                object:nil];
     [self applyTheme];
-    ZCBootTrace(@"contacts_viewDidLoad_end");
+    ZCEventTrace(@"contacts_viewDidLoad_end");
 }
 
 - (void)applyTheme {
@@ -289,7 +289,7 @@
 }
 
 - (void)viewWillAppear:(BOOL)animated {
-    ZCBootTrace(@"contacts_viewWillAppear");
+    ZCEventTrace(@"contacts_viewWillAppear");
     [super viewWillAppear:animated];
     [self applyTheme];
     [self reloadContacts];
@@ -298,7 +298,7 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    ZCBootTrace(@"contacts_viewDidAppear");
+    ZCEventTrace(@"contacts_viewDidAppear");
     if (!self.didInitialRefresh) {
         self.didInitialRefresh = YES;
         [self refreshContactsSilently];
@@ -324,7 +324,7 @@
 - (void)reloadContacts {
     NSArray *contacts = [self service].contacts;
     self.contacts = contacts ?: @[];
-    ZCBootTrace([NSString stringWithFormat:@"contacts_reload count=%lu", (unsigned long)self.contacts.count]);
+    ZCEventTrace([NSString stringWithFormat:@"contacts_reload count=%lu", (unsigned long)self.contacts.count]);
     self.emptyLabel.hidden = self.contacts.count > 0;
     [self.tableView reloadData];
     [self updateStatusLabel];
@@ -385,7 +385,7 @@
         if (showHUD) {
             [ZCHUD hide];
         }
-        ZCBootTrace(error ? @"contacts_refresh_error" : @"contacts_refresh_done");
+        ZCEventTrace(error ? @"contacts_refresh_error" : @"contacts_refresh_done");
         if (error) {
             if (showHUD) {
                 ZCShowAlert(@"刷新失败", error.localizedDescription ?: @"无法获取最新联系人");

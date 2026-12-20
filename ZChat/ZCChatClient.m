@@ -61,10 +61,10 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
             if (completion) completion(nil);
             return;
         }
-        ZCBootTrace(@"client_restore_offline_begin");
+        ZCEventTrace(@"client_restore_offline_begin");
         ZCMockService *service = [[ZCMockService alloc] initWithUsername:username userID:userID];
         [service resumeWithCompletion:^(NSDictionary *userInfo, NSError *error) {
-            ZCBootTrace(@"client_restore_offline_done");
+            ZCEventTrace(@"client_restore_offline_done");
             if (error) {
                 if (completion) completion(error);
                 return;
@@ -80,10 +80,10 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
             if (completion) completion(nil);
             return;
         }
-        ZCBootTrace(@"client_restore_online_begin");
+        ZCEventTrace(@"client_restore_online_begin");
         ZCRemoteService *service = [[ZCRemoteService alloc] init];
         [service resumeWithCompletion:^(NSDictionary *userInfo, NSError *error) {
-            ZCBootTrace(@"client_restore_online_done");
+            ZCEventTrace(@"client_restore_online_done");
             if (error) {
                 if (error.code == ZCChatServiceErrorAuth) {
                     [session clearSession];
@@ -104,10 +104,10 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
                        password:(NSString *)password
                        remember:(BOOL)remember
                      completion:(ZCErrorCompletion)completion {
-    ZCBootTrace(@"client_login_online_begin");
+    ZCEventTrace(@"client_login_online_begin");
     ZCRemoteService *service = [[ZCRemoteService alloc] init];
     [service loginWithUsername:username password:password remember:remember completion:^(NSDictionary *userInfo, NSError *error) {
-        ZCBootTrace(@"client_login_online_done");
+        ZCEventTrace(@"client_login_online_done");
         if (error) {
             if (completion) completion(error);
             return;
@@ -119,10 +119,10 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
 }
 
 - (void)loginOfflineWithUsername:(NSString *)username completion:(ZCErrorCompletion)completion {
-    ZCBootTrace(@"client_login_offline_begin");
+    ZCEventTrace(@"client_login_offline_begin");
     ZCMockService *service = [[ZCMockService alloc] init];
     [service loginWithUsername:username password:@"" remember:YES completion:^(NSDictionary *userInfo, NSError *error) {
-        ZCBootTrace(@"client_login_offline_done");
+        ZCEventTrace(@"client_login_offline_done");
         if (error) {
             if (completion) completion(error);
             return;

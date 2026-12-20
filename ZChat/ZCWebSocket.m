@@ -90,7 +90,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
         return;
     }
     [self parseURL];
-    ZCBootTrace([NSString stringWithFormat:@"ws_connect host=%@ port=%lu secure=%d", self.host ?: @"", (unsigned long)self.port, self.secure ? 1 : 0]);
+    ZCEventTrace([NSString stringWithFormat:@"ws_connect host=%@ port=%lu secure=%d", self.host ?: @"", (unsigned long)self.port, self.secure ? 1 : 0]);
     if (self.host.length == 0) {
         [self failWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:@{NSLocalizedDescriptionKey: @"无效的服务器地址"}]];
         return;
@@ -170,10 +170,10 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
         // OpenCompleted can fire before the SSL trust object is populated on
         // older iOS. Defer the check until the server sends handshake bytes.
         self.trustDeferred = YES;
-        ZCBootTrace(@"ws_trust_deferred");
+        ZCEventTrace(@"ws_trust_deferred");
         return;
     }
-    ZCBootTrace(ok ? @"ws_trust_ok" : @"ws_trust_fail");
+    ZCEventTrace(ok ? @"ws_trust_ok" : @"ws_trust_fail");
     if (!ok) {
         [self failWithError:[NSError errorWithDomain:NSURLErrorDomain
                                                 code:NSURLErrorServerCertificateUntrusted
@@ -197,7 +197,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
         return;
     }
     self.transportReady = YES;
-    ZCBootTrace(@"ws_transport_ready");
+    ZCEventTrace(@"ws_transport_ready");
     [self verifyPeerTrust];
     if (self.finished) {
         return;
@@ -343,7 +343,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
     if (self.finished) {
         return;
     }
-    ZCBootTrace([NSString stringWithFormat:@"ws_fail %@", error.localizedDescription ?: @"?"]);
+    ZCEventTrace([NSString stringWithFormat:@"ws_fail %@", error.localizedDescription ?: @"?"]);
     self.finished = YES;
     self.isOpen = NO;
     [self cleanupStreams];
@@ -405,7 +405,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
             return;
         }
         if (self.trustDeferred) {
-            ZCBootTrace(@"ws_trust_unavailable");
+            ZCEventTrace(@"ws_trust_unavailable");
             [self failWithError:[NSError errorWithDomain:NSURLErrorDomain
                                                     code:NSURLErrorServerCertificateUntrusted
                                                 userInfo:@{NSLocalizedDescriptionKey: @"无法校验服务器证书"}]];
@@ -475,7 +475,7 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
     [self.connectTimer invalidate];
     self.connectTimer = nil;
     self.isOpen = YES;
-    ZCBootTrace(@"ws_handshake_ok");
+    ZCEventTrace(@"ws_handshake_ok");
     id<ZCWebSocketDelegate> delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(webSocketDidOpen:)]) {
         [delegate webSocketDidOpen:self];

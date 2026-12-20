@@ -290,7 +290,8 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         // queue can exhaust the worker thread pool when many image requests
         // fire at once, starving later requests entirely.
         _operationQueue = [[NSOperationQueue alloc] init];
-        _operationQueue.maxConcurrentOperationCount = 4;
+        BOOL legacy = [[[UIDevice currentDevice] systemVersion] compare:@"7.0" options:NSNumericSearch] == NSOrderedAscending;
+        _operationQueue.maxConcurrentOperationCount = legacy ? 2 : 4;
         _idleConnections = [NSMutableDictionary dictionary];
     }
     return self;

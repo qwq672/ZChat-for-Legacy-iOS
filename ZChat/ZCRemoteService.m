@@ -380,7 +380,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入账号和密码"));
         return;
     }
-    ZCBootTrace(@"remote_login_begin");
+    ZCEventTrace(@"remote_login_begin");
     [[ZCSession sharedSession] clearOfficialCookies];
 
     NSDictionary *htmlHeaders = @{
@@ -392,7 +392,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             if (completion) completion(nil, pageError);
             return;
         }
-        ZCBootTrace(pageError ? @"remote_login_page_error" : @"remote_login_page_ok");
+        ZCEventTrace(pageError ? @"remote_login_page_error" : @"remote_login_page_ok");
         NSString *pageHTML = [[NSString alloc] initWithData:pageData encoding:NSUTF8StringEncoding];
         NSString *csrf = ZCMatchFirst(pageHTML, @"<input[^>]*name=\"csrf\"[^>]*value=\"([^\"]+)\"");
         if (!csrf) {
@@ -422,17 +422,17 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                 if (completion) completion(nil, loginError);
                 return;
             }
-            ZCBootTrace(loginError ? @"remote_login_post_error" : @"remote_login_post_done");
+            ZCEventTrace(loginError ? @"remote_login_post_error" : @"remote_login_post_done");
             NSString *loginHTML = [[NSString alloc] initWithData:loginData encoding:NSUTF8StringEncoding];
             NSString *token = ZCMatchFirst(loginHTML, @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"");
             if (!token) {
-                ZCBootTrace(@"remote_login_missing_csrf");
+                ZCEventTrace(@"remote_login_missing_csrf");
                 if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录失败，请检查账号和密码"));
                 return;
             }
             self.csrfToken = token;
             [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *response, NSError *error) {
-                ZCBootTrace(error ? @"remote_login_initial_error" : @"remote_login_initial_done");
+                ZCEventTrace(error ? @"remote_login_initial_error" : @"remote_login_initial_done");
                 if (error) {
                     if (completion) completion(nil, error);
                     return;
@@ -535,9 +535,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 #pragma mark - Initial data & contacts
 
 - (void)applyInitialData:(NSDictionary *)data {
-    ZCBootTrace(@"remote_applyInitialData_begin");
+    ZCEventTrace(@"remote_applyInitialData_begin");
     if (![data isKindOfClass:[NSDictionary class]]) {
-        ZCBootTrace(@"remote_applyInitialData_invalid");
+        ZCEventTrace(@"remote_applyInitialData_invalid");
         return;
     }
     NSString *uid = ZCStringValue(data[@"uid"]);
@@ -781,7 +781,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (self.loggedIn && self.socket == nil) {
         [self connectWebSocket];
     }
-    ZCBootTrace(@"remote_applyInitialData_end");
+    ZCEventTrace(@"remote_applyInitialData_end");
 }
 
 - (void)fetchContactsWithCompletion:(ZCContactsCompletion)completion {
@@ -835,7 +835,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     [self postAction:@"get_online_status" params:@{@"user_ids": [ids componentsJoinedByString:@","]} completion:^(NSDictionary *response, NSError *error) {
         self.onlineRequestInFlight = NO;
-        ZCBootTrace(error ? @"remote_online_error" : @"remote_online_done");
+        ZCEventTrace(error ? @"remote_online_error" : @"remote_online_done");
         if (error) {
             if (completion) completion(error);
             return;
@@ -922,7 +922,6 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                 continue;
             }
             [parsedMessages addObject:message];
-            [self.store upsertMessage:message forPeer:peerID];
             if (ZCIsDigits(message.messageID)) {
                 long long mid = [message.messageID longLongValue];
                 if (mid > maxID) {
@@ -930,6 +929,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                 }
             }
         }
+        [self.store upsertMessages:parsedMessages forPeer:peerID];
         if (isGroup) {
             self.lastGroupMsgID = maxID;
         } else {
@@ -2037,7 +2037,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         [self scheduleReconnect];
         return;
     }
-    ZCBootTrace(@"remote_ws_create");
+    ZCEventTrace(@"remote_ws_create");
     ZCWebSocket *socket = [[ZCWebSocket alloc] initWithURL:url];
     socket.delegate = self;
     self.socket = socket;
@@ -2045,7 +2045,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)closeSocketQuietly {
-    ZCBootTrace(@"remote_ws_close_quietly");
+    ZCEventTrace(@"remote_ws_close_quietly");
     if (self.socket) {
         self.intentionalDisconnect = YES;
         self.socket.delegate = nil;
@@ -2072,12 +2072,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                                                 userInfo:nil
                                                  repeats:NO];
     ZCAddTimerToMainRunLoop(self.reconnectTimer);
-    ZCBootTrace([NSString stringWithFormat:@"remote_ws_reconnect_scheduled delay=%ld", (long)delay]);
+    ZCEventTrace([NSString stringWithFormat:@"remote_ws_reconnect_scheduled delay=%ld", (long)delay]);
 }
 
 - (void)reconnectTimerFired {
     self.reconnectTimer = nil;
-    ZCBootTrace(@"remote_ws_reconnect_fire");
+    ZCEventTrace(@"remote_ws_reconnect_fire");
     if (!self.loggedIn) {
         return;
     }
@@ -2088,7 +2088,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (self.intentionalDisconnect) {
         return;
     }
-    ZCBootTrace(@"remote_ws_down");
+    ZCEventTrace(@"remote_ws_down");
     self.socket = nil;
     [self.pingTimer invalidate];
     self.pingTimer = nil;
@@ -2108,10 +2108,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         return;
     }
     self.refreshingToken = YES;
-    ZCBootTrace(@"remote_refresh_token_begin");
+    ZCEventTrace(@"remote_refresh_token_begin");
     [self postAction:@"refresh_ws_token" params:@{} completion:^(NSDictionary *response, NSError *error) {
         self.refreshingToken = NO;
-        ZCBootTrace(error ? @"remote_refresh_token_error" : @"remote_refresh_token_done");
+        ZCEventTrace(error ? @"remote_refresh_token_error" : @"remote_refresh_token_done");
         if (error) {
             return;
         }
@@ -2163,7 +2163,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)webSocketDidOpen:(ZCWebSocket *)webSocket {
-    ZCBootTrace(@"remote_ws_open");
+    ZCEventTrace(@"remote_ws_open");
     self.failCount = 0;
     self.reconnectDelay = 1;
     self.lastPongAt = [NSDate date];
@@ -2189,7 +2189,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     NSString *type = ZCStringValue(message[@"type"]);
     if (![type isEqualToString:@"pong"]) {
-        ZCBootTrace([NSString stringWithFormat:@"remote_ws_rx %@", type]);
+        ZCEventTrace([NSString stringWithFormat:@"remote_ws_rx %@", type]);
     }
     if ([type isEqualToString:@"message"]) {
         NSString *chatType = ZCStringValue(message[@"chat_type"]);
@@ -2225,14 +2225,14 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 - (void)webSocket:(ZCWebSocket *)webSocket didFailWithError:(NSError *)error {
     ZCWebSocket *keepAlive = webSocket;
     (void)keepAlive;
-    ZCBootTrace([NSString stringWithFormat:@"remote_ws_fail code=%ld", (long)error.code]);
+    ZCEventTrace([NSString stringWithFormat:@"remote_ws_fail code=%ld", (long)error.code]);
     [self handleSocketDown];
 }
 
 - (void)webSocket:(ZCWebSocket *)webSocket didCloseWithCode:(NSInteger)code reason:(NSString *)reason {
     ZCWebSocket *keepAlive = webSocket;
     (void)keepAlive;
-    ZCBootTrace([NSString stringWithFormat:@"remote_ws_close code=%ld", (long)code]);
+    ZCEventTrace([NSString stringWithFormat:@"remote_ws_close code=%ld", (long)code]);
     [self handleSocketDown];
 }
 
@@ -2271,7 +2271,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)handleIncomingMessage:(NSDictionary *)dict {
-    ZCBootTrace(@"remote_incoming_begin");
+    ZCEventTrace(@"remote_incoming_begin");
     ZCMessage *message = [self messageFromOfficialDictionary:dict];
     if (message.fromID.length == 0 && message.toID.length == 0) {
         return;
@@ -2320,7 +2320,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     [self sortContactsAndNotify:YES];
     [self notifyMessagesChangedForPeer:peerID];
-    ZCBootTrace(@"remote_incoming_end");
+    ZCEventTrace(@"remote_incoming_end");
 }
 
 - (void)handleIncomingGroupMessage:(NSDictionary *)dict {

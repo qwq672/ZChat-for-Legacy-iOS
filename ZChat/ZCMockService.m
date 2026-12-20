@@ -180,7 +180,7 @@
         if ([strongSelf.serverOnlyMessages[@"1002"] count] > 0) {
             return;
         }
-        ZCBootTrace(@"mock_server_message_timer");
+        ZCEventTrace(@"mock_server_message_timer");
         ZCMessage *message = [[ZCMessage alloc] init];
         message.messageID = [NSString stringWithFormat:@"mock-srv-%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
         message.fromID = @"1002";
@@ -332,9 +332,7 @@
     if (beforeID.length == 0) {
         NSArray *queued = self.serverOnlyMessages[peerID];
         if (queued.count > 0) {
-            for (ZCMessage *message in queued) {
-                [self.store upsertMessage:message forPeer:peerID];
-            }
+            [self.store upsertMessages:queued forPeer:peerID];
             [self.serverOnlyMessages removeObjectForKey:peerID];
             [self refreshDerivedState];
             [self notifyMessagesChangedForPeer:peerID];
