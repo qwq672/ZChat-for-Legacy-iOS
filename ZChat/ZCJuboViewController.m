@@ -307,7 +307,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     self.pullHeader.action = ^{
-        [weakSelf reloadJubo];
+        [[weakSelf object] reloadJubo];
     };
 
     self.emptyLabel = [[UILabel alloc] init];

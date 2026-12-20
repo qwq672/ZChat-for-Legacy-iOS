@@ -200,7 +200,7 @@
     self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     self.pullHeader.action = ^{
-        [weakSelf refreshContactsWithHUD:NO];
+        [[weakSelf object] refreshContactsWithHUD:NO];
     };
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 34.0)];

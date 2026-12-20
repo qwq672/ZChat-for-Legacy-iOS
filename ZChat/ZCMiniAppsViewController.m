@@ -202,7 +202,7 @@
     ZCMiniAppEditViewController *editor = [[ZCMiniAppEditViewController alloc] initWithAppInfo:nil];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     editor.onSaved = ^{
-        [weakSelf loadApps];
+        [[weakSelf object] loadApps];
     };
     [self.navigationController pushViewController:editor animated:YES];
 }
@@ -260,7 +260,7 @@
         ZCMiniAppEditViewController *editor = [[ZCMiniAppEditViewController alloc] initWithAppInfo:app];
         ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
         editor.onSaved = ^{
-            [weakSelf loadApps];
+            [[weakSelf object] loadApps];
         };
         [self.navigationController pushViewController:editor animated:YES];
     } else if ([title isEqualToString:@"删除"]) {

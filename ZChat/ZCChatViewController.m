@@ -104,7 +104,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.historyHeader.loadingTitle = @"正在加载历史消息…";
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     self.historyHeader.action = ^{
-        [weakSelf loadOlderMessages];
+        [[weakSelf object] loadOlderMessages];
     };
 
     self.bannerView = [[UIView alloc] initWithFrame:CGRectZero];
