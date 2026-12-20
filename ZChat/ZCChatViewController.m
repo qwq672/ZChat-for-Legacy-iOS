@@ -979,7 +979,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     // UITableView asks for every row's height on each reload. Cache the full
     // measurement key, including content and delivery state, rather than
     // recalculating wrapping and AppDoge detection for the whole history.
-    NSString *heightKey = [NSString stringWithFormat:@"%@-%ld-%lx-%.1f-%d%d%d%d%d%d",
+    NSString *heightKey = [NSString stringWithFormat:@"%@-%ld-%lx-%.1f-%d%d%d%d%d",
                            message.messageID ?: @"", (long)message.clientSeq,
                            (unsigned long)[[message displayText] hash], width,
                            outgoing ? 1 : 0, isGroup ? 1 : 0, message.recalled ? 1 : 0,
