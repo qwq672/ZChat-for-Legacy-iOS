@@ -9,7 +9,7 @@
 // iOS 7+ 默认走系统栈，但一旦遇到 SSL/TLS 相关错误则自动回落 mbedTLS
 // （mbedTLS 使用内置的最新根证书，不受系统根证书过期影响）。
 static BOOL ZCShouldUseMbedTLSPrimary(void) {
-    return floor(kCFCoreFoundationVersionNumber) < kCFCoreFoundationVersionNumber_iOS_7_0;
+    return [[[UIDevice currentDevice] systemVersion] compare:@"7.0" options:NSNumericSearch] == NSOrderedAscending;
 }
 
 static BOOL ZCIsSSLRelatedError(NSError *error) {
