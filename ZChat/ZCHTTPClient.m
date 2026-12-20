@@ -2,7 +2,39 @@
 #import "ZCChatService.h"
 #import "ZCSecurity.h"
 #import "ZCUtil.h"
+#import "ZCMbedTLSHTTPTransport.h"
 #import <Security/Security.h>
+
+// iOS 7 以下系统 TLS 栈（SecureTransport）过旧：直接用 mbedTLS 传输。
+// iOS 7+ 默认走系统栈，但一旦遇到 SSL/TLS 相关错误则自动回落 mbedTLS
+// （mbedTLS 使用内置的最新根证书，不受系统根证书过期影响）。
+static BOOL ZCShouldUseMbedTLSPrimary(void) {
+    return floor(kCFCoreFoundationVersionNumber) < kCFCoreFoundationVersionNumber_iOS_7_0;
+}
+
+static BOOL ZCIsSSLRelatedError(NSError *error) {
+    if (!error) {
+        return NO;
+    }
+    if ([error.domain isEqualToString:ZCChatServiceErrorDomain] && error.code == ZCChatServiceErrorCert) {
+        return YES;
+    }
+    if ([error.domain isEqualToString:NSURLErrorDomain]) {
+        switch (error.code) {
+            case NSURLErrorSecureConnectionFailed:
+            case NSURLErrorServerCertificateHasBadDate:
+            case NSURLErrorServerCertificateUntrusted:
+            case NSURLErrorServerCertificateHasUnknownRoot:
+            case NSURLErrorServerCertificateNotYetValid:
+            case NSURLErrorClientCertificateRejected:
+            case NSURLErrorClientCertificateRequired:
+                return YES;
+            default:
+                return NO;
+        }
+    }
+    return NO;
+}
 
 @interface ZCHTTPOperation : NSObject <NSURLConnectionDelegate, NSURLConnectionDataDelegate>
 @property (nonatomic, strong) NSURLRequest *request;
@@ -154,11 +186,36 @@
         }
         return;
     }
+    if (ZCShouldUseMbedTLSPrimary() && [ZCMbedTLSHTTPTransport isAvailable]) {
+        [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:completion];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    ZCHTTPCompletion wrappedCompletion = ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error && ZCIsSSLRelatedError(error) && [ZCMbedTLSHTTPTransport isAvailable]) {
+            [weakSelf retryWithMbedTLS:request completion:completion];
+            return;
+        }
+        if (completion) {
+            completion(data, response, error);
+        }
+    };
     ZCHTTPOperation *operation = [[ZCHTTPOperation alloc] initWithRequest:request];
-    operation.completion = completion;
+    operation.completion = wrappedCompletion;
     operation.owner = self;
     [self.operations addObject:operation];
     [operation start];
+}
+
+- (void)retryWithMbedTLS:(NSURLRequest *)request completion:(ZCHTTPCompletion)completion {
+    [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (completion) {
+            if (error && ![error.domain isEqualToString:NSURLErrorDomain]) {
+                error = [ZCHTTPClient networkErrorFromError:error];
+            }
+            completion(data, response, error);
+        }
+    }];
 }
 
 - (void)GET:(NSString *)urlString headers:(NSDictionary *)headers completion:(ZCHTTPCompletion)completion {
