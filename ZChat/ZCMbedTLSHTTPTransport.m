@@ -754,7 +754,10 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     [debug appendFormat:@"hdrEnd=%lu TE=%@ CL=%@ ", (unsigned long)headerEnd,
      transferEncoding.length > 0 ? transferEncoding : @"-",
      contentLength.length > 0 ? contentLength : @"-"];
-    if ([transferEncoding rangeOfString:@"chunked"].location != NSNotFound) {
+    // NOTE: rangeOfString: on a nil receiver returns a GARBAGE NSRange on
+    // armv7 (struct-return message to nil is undefined there) — always
+    // guard the string itself first, never rely on NSNotFound alone.
+    if (transferEncoding.length > 0 && [transferEncoding rangeOfString:@"chunked"].location != NSNotFound) {
         BOOL ok = NO;
         bodyBytes = [self decodeChunkedBody:bytes start:bodyStart total:length success:&ok];
         if (!ok) {
