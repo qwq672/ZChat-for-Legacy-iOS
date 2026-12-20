@@ -76,9 +76,34 @@ typedef struct {
     mbedtls_ssl_config conf;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctrDrbg;
-    mbedtls_x509_crt caChain;
-    BOOL caLoaded;
 } ZCMbedTLSSession;
+
+// The CA bundle is parsed ONCE and shared by all sessions. Parsing ~140
+// root certificates costs several seconds of CPU on legacy ARM chips —
+// doing it per request made concurrent image loading unusable.
+// Verification only reads the chain, so concurrent use is safe.
+static mbedtls_x509_crt *ZCSharedCAChain(void) {
+    static mbedtls_x509_crt *sharedChain = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *caPath = [[NSBundle mainBundle] pathForResource:@"cacert" ofType:@"pem"];
+        if (caPath.length == 0) {
+            return;
+        }
+        mbedtls_x509_crt *chain = calloc(1, sizeof(mbedtls_x509_crt));
+        if (!chain) {
+            return;
+        }
+        mbedtls_x509_crt_init(chain);
+        if (mbedtls_x509_crt_parse_file(chain, [caPath UTF8String]) < 0) {
+            mbedtls_x509_crt_free(chain);
+            free(chain);
+            return;
+        }
+        sharedChain = chain;
+    });
+    return sharedChain;
+}
 
 static int ZCMbedBIORecv(void *ctx, unsigned char *buf, size_t len) {
     int fd = *(int *)ctx;
@@ -117,7 +142,6 @@ static void ZCMbedTLSSessionInit(ZCMbedTLSSession *session) {
     mbedtls_ssl_config_init(&session->conf);
     mbedtls_entropy_init(&session->entropy);
     mbedtls_ctr_drbg_init(&session->ctrDrbg);
-    mbedtls_x509_crt_init(&session->caChain);
 }
 
 static void ZCMbedTLSSessionFree(ZCMbedTLSSession *session) {
@@ -129,7 +153,6 @@ static void ZCMbedTLSSessionFree(ZCMbedTLSSession *session) {
     mbedtls_ssl_config_free(&session->conf);
     mbedtls_entropy_free(&session->entropy);
     mbedtls_ctr_drbg_free(&session->ctrDrbg);
-    mbedtls_x509_crt_free(&session->caChain);
 }
 
 static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error) {
@@ -324,11 +347,13 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
 
     NSHTTPURLResponse *response = nil;
     NSData *body = nil;
+    NSArray *setCookies = nil;
     NSError *parseError = nil;
     BOOL parsed = [self parseResponseData:rawResponse
                                       url:url
                                  response:&response
                                      body:&body
+                                setCookies:&setCookies
                                     error:&parseError];
     if (!parsed) {
         if (outError) {
@@ -337,7 +362,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         return;
     }
 
-    [self storeCookiesFromResponse:response url:url];
+    [self storeCookiesFromSetCookieLines:setCookies url:url];
 
     NSInteger status = response.statusCode;
     BOOL isRedirect = (status == 301 || status == 302 || status == 303 || status == 307 || status == 308);
@@ -345,14 +370,27 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     if (isRedirect && location.length > 0 && redirectsLeft > 0) {
         NSURL *redirectURL = [NSURL URLWithString:location relativeToURL:url];
         if (redirectURL) {
-            NSMutableURLRequest *next = [request mutableCopy];
-            [next setURL:redirectURL];
-            if (status == 303 ||
-                ((status == 301 || status == 302) && ![request.HTTPMethod isEqualToString:@"GET"] && ![request.HTTPMethod isEqualToString:@"HEAD"])) {
+            // Build a fresh request instead of mutating a copy: on legacy iOS
+            // setValue:nil forHTTPHeaderField: raises NSInvalidArgumentException,
+            // and the project is compiled with -fno-objc-exceptions so any
+            // exception aborts the app.
+            NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:redirectURL];
+            [next setHTTPShouldHandleCookies:request.HTTPShouldHandleCookies];
+            BOOL convertToGet = (status == 303) ||
+                ((status == 301 || status == 302) && ![request.HTTPMethod isEqualToString:@"GET"] && ![request.HTTPMethod isEqualToString:@"HEAD"]);
+            NSDictionary *headers = request.allHTTPHeaderFields ?: @{};
+            for (NSString *key in headers) {
+                NSString *lower = [key lowercaseString];
+                if (convertToGet && ([lower isEqualToString:@"content-length"] || [lower isEqualToString:@"content-type"])) {
+                    continue;
+                }
+                [next setValue:headers[key] forHTTPHeaderField:key];
+            }
+            if (convertToGet) {
                 [next setHTTPMethod:@"GET"];
-                [next setHTTPBody:nil];
-                [next setValue:nil forHTTPHeaderField:@"Content-Length"];
-                [next setValue:nil forHTTPHeaderField:@"Content-Type"];
+            } else {
+                [next setHTTPMethod:request.HTTPMethod];
+                [next setHTTPBody:request.HTTPBody];
             }
             [self performRequestInternal:next
                               redirects:redirectsLeft - 1
@@ -385,15 +423,13 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         return NO;
     }
 
-    NSString *caPath = [[self class] caBundlePath];
-    ret = mbedtls_x509_crt_parse_file(&session->caChain, [caPath UTF8String]);
-    if (ret < 0) {
+    mbedtls_x509_crt *caChain = ZCSharedCAChain();
+    if (caChain == NULL) {
         if (error) {
-            *error = ZCMbedTLSErrorFromCode(ZCMbedTLSErrorCodeUnavailable, ret, @"内置根证书加载失败");
+            *error = ZCMbedTLSError(ZCMbedTLSErrorCodeUnavailable, @"内置根证书加载失败");
         }
         return NO;
     }
-    session->caLoaded = YES;
 
     ret = mbedtls_ssl_config_defaults(&session->conf,
                                       MBEDTLS_SSL_IS_CLIENT,
@@ -406,7 +442,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         return NO;
     }
     mbedtls_ssl_conf_authmode(&session->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(&session->conf, &session->caChain, NULL);
+    mbedtls_ssl_conf_ca_chain(&session->conf, caChain, NULL);
     mbedtls_ssl_conf_rng(&session->conf, mbedtls_ctr_drbg_random, &session->ctrDrbg);
     mbedtls_ssl_conf_read_timeout(&session->conf, (uint32_t)(ZCMbedTLSIOTimeout * 1000));
 
@@ -585,6 +621,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
                       url:(NSURL *)url
                  response:(NSHTTPURLResponse **)outResponse
                      body:(NSData **)outBody
+                setCookies:(NSArray **)outSetCookies
                     error:(NSError **)outError {
     const unsigned char *bytes = raw.bytes;
     NSUInteger length = raw.length;
@@ -646,8 +683,10 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
             headers[key] = value;
         }
     }
-    if (setCookies.count > 0) {
-        headers[@"Set-Cookie-ZC"] = setCookies;
+    // NOTE: Set-Cookie lines stay OUT of the NSHTTPURLResponse headerFields
+    // (only NSString values are allowed there); they are returned separately.
+    if (outSetCookies) {
+        *outSetCookies = setCookies;
     }
 
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url
@@ -738,13 +777,12 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
     }
 }
 
-- (void)storeCookiesFromResponse:(NSHTTPURLResponse *)response url:(NSURL *)url {
-    id raw = response.allHeaderFields[@"Set-Cookie-ZC"];
-    if (![raw isKindOfClass:[NSArray class]]) {
+- (void)storeCookiesFromSetCookieLines:(NSArray *)lines url:(NSURL *)url {
+    if (![lines isKindOfClass:[NSArray class]] || lines.count == 0) {
         return;
     }
     NSMutableArray *cookies = [NSMutableArray array];
-    for (NSString *line in (NSArray *)raw) {
+    for (NSString *line in lines) {
         NSArray *segments = [line componentsSeparatedByString:@";"];
         if (segments.count == 0) {
             continue;
