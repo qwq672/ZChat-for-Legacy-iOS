@@ -17,9 +17,9 @@
 
 // MBEDTLS_NET_C is disabled (we use our own sockets); reuse the same
 // numeric error codes so mbedtls_strerror stays meaningful.
-#define ZC_ZC_MBEDTLS_ERR_NET_RECV_FAILED  (-0x004C)
-#define ZC_ZC_MBEDTLS_ERR_NET_SEND_FAILED  (-0x004E)
-#define ZC_ZC_MBEDTLS_ERR_NET_CONN_RESET   (-0x0050)
+#define ZC_MBEDTLS_ERR_NET_RECV_FAILED  (-0x004C)
+#define ZC_MBEDTLS_ERR_NET_SEND_FAILED  (-0x004E)
+#define ZC_MBEDTLS_ERR_NET_CONN_RESET   (-0x0050)
 
 static const NSTimeInterval ZCMbedTLSConnectTimeout = 20.0;
 static const NSTimeInterval ZCMbedTLSIOTimeout = 45.0;
@@ -221,7 +221,6 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         dispatch_release(_workQueue);
         _workQueue = NULL;
     }
-    [super dealloc];
 }
 
 + (NSString *)caBundlePath {
