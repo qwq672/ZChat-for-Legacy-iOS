@@ -289,6 +289,38 @@
     }
 }
 
+#pragma mark - Device management (演示数据)
+
+- (void)listDevicesWithCompletion:(ZCDevicesCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSDate *now = [NSDate date];
+    NSArray *devices = @[
+        @{@"id": @"1", @"label": @"本机（演示）", @"ip": @"127.0.0.1",
+          @"last_seen_at": now, @"created_at": now, @"is_current": @YES},
+        @{@"id": @"2", @"label": @"iPhone 4s", @"ip": @"192.168.1.20",
+          @"last_seen_at": [now dateByAddingTimeInterval:-3600.0], @"created_at": [now dateByAddingTimeInterval:-86400.0], @"is_current": @NO}
+    ];
+    if (completion) completion(devices, nil);
+}
+
+- (void)kickDeviceWithID:(NSString *)deviceID
+                 password:(NSString *)password
+               completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (deviceID.length == 0 || password.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"设备或密码无效"));
+        return;
+    }
+    // 离线演示模式不校验密码，直接提示成功。
+    if (completion) completion(nil);
+}
+
 - (void)fetchContactsWithCompletion:(ZCContactsCompletion)completion {
     if (!self.loggedIn) {
         if (completion) {

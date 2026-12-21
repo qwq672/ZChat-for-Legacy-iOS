@@ -82,8 +82,10 @@ void ZCSetNoticeEnabled(BOOL enabled) {
             if ([ZCChatClient sharedClient].service == nil) {
                 [self showLoginInterfaceAnimated:YES];
             }
-            if (error) {
-                ZCShowAlert(@"自动登录失败", error.localizedDescription ?: @"请重新登录");
+            // 登录过期属于正常情况：静默回退到登录页即可，不再弹出吓人的「自动登录失败」。
+            // 真正的网络 / 服务器异常才提示用户，避免每次启动都被误导为失败。
+            if (error && error.code != ZCChatServiceErrorAuth) {
+                ZCShowAlert(@"自动登录失败", error.localizedDescription ?: @"请稍后重试");
             }
         }];
     } else {

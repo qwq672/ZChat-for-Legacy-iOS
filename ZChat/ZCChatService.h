@@ -45,6 +45,8 @@ typedef void (^ZCRedeemCompletion)(NSInteger credit, NSError *error);
 typedef void (^ZCMiniAppsCompletion)(NSArray *mine, NSArray *all, NSError *error);
 typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 typedef void (^ZCAppDogeAppsCompletion)(NSArray *apps, NSError *error);
+// 登录设备管理：返回设备字典数组（id、label、ip、last_seen_at、created_at、is_current）
+typedef void (^ZCDevicesCompletion)(NSArray *devices, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -76,6 +78,12 @@ typedef void (^ZCAppDogeAppsCompletion)(NSArray *apps, NSError *error);
                completion:(ZCLoginCompletion)completion;
 - (void)resumeWithCompletion:(ZCLoginCompletion)completion;
 - (void)logoutWithCompletion:(ZCErrorCompletion)completion;
+
+// 登录设备管理（对应官方 list_devices / kick_device，仅在线模式有效）
+- (void)listDevicesWithCompletion:(ZCDevicesCompletion)completion;
+- (void)kickDeviceWithID:(NSString *)deviceID
+                 password:(NSString *)password
+               completion:(ZCErrorCompletion)completion;
 
 - (void)fetchContactsWithCompletion:(ZCContactsCompletion)completion;
 - (void)refreshOnlineStatusWithCompletion:(ZCErrorCompletion)completion;

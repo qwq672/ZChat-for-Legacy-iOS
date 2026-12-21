@@ -9,6 +9,7 @@
 #import "ZCFriendInfoViewController.h"
 #import "ZCPointsViewController.h"
 #import "ZCTransportLogViewController.h"
+#import "ZCDevicesViewController.h"
 #import "ZCLegacyTextInputAlertView.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
@@ -440,7 +441,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 7;
+    if (section == 0) return 8;
     if (section == 1) return 3;
     if (section == 2) return 4;
     if (section == 3) return 2;
@@ -514,11 +515,15 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             [cell configureWithTitle:@"隐身到期时间"
                                value:ZCInvisibleUntilString(service.invisibleUntil, service.invisibleEnabled)
                          showChevron:YES];
-        } else {
+        } else if (indexPath.row == 6) {
             [cell configureWithTitle:@"账号可被搜索"
                             switchOn:service.accountSearchable
                               target:self
                               action:@selector(searchableSwitchChanged:)];
+        } else {
+            [cell configureWithTitle:@"登录设备管理"
+                               value:@""
+                         showChevron:YES];
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row == 0) {
@@ -576,6 +581,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             }
         } else if (indexPath.row == 5) {
             [self extendInvisibleTapped];
+        } else if (indexPath.row == 7) {
+            ZCDevicesViewController *devices = [[ZCDevicesViewController alloc] init];
+            [self.navigationController pushViewController:devices animated:YES];
         }
     } else if (indexPath.section == 1) {
         return;

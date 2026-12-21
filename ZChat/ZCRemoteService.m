@@ -39,6 +39,31 @@ static NSString *ZCMatchFirst(NSString *string, NSString *pattern) {
     return value.length > 0 ? value : nil;
 }
 
+// 站点 CSRF 早期使用 `var CSRF_TOKEN = "..."`，新版页面改为
+// `window.ZC_CSRF = "..."` 或隐藏表单 `<input name="csrf" value="...">`。
+// 同时兼容多种写法，避免页面改版后登录/恢复登录误判为「登录已过期」。
+static NSString *ZCExtractCSRFToken(NSString *html) {
+    if (html.length == 0) {
+        return nil;
+    }
+    NSArray *patterns = @[
+        @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"",
+        @"CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"",
+        @"window\\.ZC_CSRF\\s*=\\s*\"([^\"]+)\"",
+        @"ZC_CSRF\\s*=\\s*\"([^\"]+)\"",
+        @"<input[^>]*name=[\"']csrf_token[\"'][^>]*value=[\"']([^\"']+)[\"']",
+        @"<input[^>]*name=[\"']csrf[\"'][^>]*value=[\"']([^\"']+)[\"']",
+        @"<input[^>]*value=[\"']([^\"']+)[\"'][^>]*name=[\"']csrf[\"']"
+    ];
+    for (NSString *pattern in patterns) {
+        NSString *token = ZCMatchFirst(html, pattern);
+        if (token.length > 0) {
+            return token;
+        }
+    }
+    return nil;
+}
+
 static NSDictionary *ZCJSONDictionaryFromData(NSData *data) {
     if (data.length == 0) {
         return nil;
@@ -474,7 +499,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             }
             ZCEventTrace(loginError ? @"remote_login_post_error" : @"remote_login_post_done");
             NSString *loginHTML = [[NSString alloc] initWithData:loginData encoding:NSUTF8StringEncoding];
-            NSString *token = ZCMatchFirst(loginHTML, @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"");
+            NSString *token = ZCExtractCSRFToken(loginHTML);
             if (!token) {
                 ZCEventTrace(@"remote_login_missing_csrf");
                 if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录失败，请检查账号和密码"));
@@ -520,12 +545,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             return;
         }
         NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        NSString *token = ZCMatchFirst(html, @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"");
-        if (!token) {
-            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录已过期，请重新登录"));
-            return;
+        NSString *token = ZCExtractCSRFToken(html);
+        if (token.length > 0) {
+            self.csrfToken = token;
         }
-        self.csrfToken = token;
+        // 会话是否有效以 get_initial_data 的结果为准：即使页面改版后未能识别
+        // CSRF 变量，只要 Cookie 仍有效就应恢复登录，而不是直接判定为过期。
         [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *actionResponse, NSError *actionError) {
             if (actionError) {
                 if (completion) completion(nil, actionError);
@@ -580,6 +605,78 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (completion) {
         completion(nil);
     }
+}
+
+#pragma mark - Device management
+
+- (void)listDevicesWithCompletion:(ZCDevicesCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"list_devices" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSArray *devices = [data[@"devices"] isKindOfClass:[NSArray class]] ? data[@"devices"] : @[];
+        NSMutableArray *result = [NSMutableArray arrayWithCapacity:devices.count];
+        for (id raw in devices) {
+            if (![raw isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            NSDictionary *item = (NSDictionary *)raw;
+            NSString *label = ZCStringValue(item[@"label"]);
+            NSString *deviceID = ZCStringValue(item[@"id"]);
+            if (deviceID.length == 0) {
+                deviceID = ZCStringValue(item[@"device_id"]);
+            }
+            if (deviceID.length == 0 && label.length == 0) {
+                continue;
+            }
+            NSMutableDictionary *device = [NSMutableDictionary dictionaryWithDictionary:item];
+            device[@"id"] = deviceID;
+            device[@"label"] = label.length > 0 ? label : @"未命名设备";
+            [result addObject:device];
+        }
+        if (completion) completion(result, nil);
+    }];
+}
+
+- (void)kickDeviceWithID:(NSString *)deviceID
+                 password:(NSString *)password
+               completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (deviceID.length == 0 || password.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"设备或密码无效"));
+        return;
+    }
+    [self postAction:@"kick_device"
+              params:@{@"device_id": deviceID, @"password": password}
+          completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        id kicked = data[@"kicked_current"];
+        BOOL kickedCurrent = NO;
+        if ([kicked isKindOfClass:[NSNumber class]]) {
+            kickedCurrent = [kicked boolValue];
+        } else {
+            NSString *kickedString = [[ZCStringValue(kicked) lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            kickedCurrent = [kickedString isEqualToString:@"1"] || [kickedString isEqualToString:@"true"] || [kickedString isEqualToString:@"yes"];
+        }
+        if (kickedCurrent && self.loggedIn) {
+            // 官方网页端跳转到 logout_url；原生端直接走本地退出流程即可。
+            [self notifySessionExpiredWithMessage:@"当前设备已被下线，请重新登录"];
+        }
+        if (completion) completion(nil);
+    }];
 }
 
 #pragma mark - Initial data & contacts
