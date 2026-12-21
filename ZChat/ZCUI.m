@@ -358,7 +358,11 @@ void ZCApplyTabBarAppearance(UITabBar *tabBar) {
     }
     BOOL flat = ZCIsFlatStyle();
     BOOL dark = ZCIsDarkModeEnabled();
-    tabBar.tintColor = ZCPrimaryBlueColor();
+    // UITabBar.tintColor is iOS 5.0+; on iOS 4 setting it throws
+    // unrecognized selector when the main tab bar is first shown.
+    if ([tabBar respondsToSelector:@selector(setTintColor:)]) {
+        tabBar.tintColor = ZCPrimaryBlueColor();
+    }
     if (flat) {
         if ([tabBar respondsToSelector:@selector(setBarTintColor:)]) {
             tabBar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCSurfaceColor();
