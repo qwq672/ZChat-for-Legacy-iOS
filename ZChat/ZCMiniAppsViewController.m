@@ -5,6 +5,7 @@
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCListCell.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 @interface ZCMiniAppsViewController () <UITableViewDataSource, UITableViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -42,7 +43,26 @@
                                                                      style:UIBarButtonItemStyleBordered
                                                                     target:self
                                                                     action:@selector(createTapped)];
-    self.navigationItem.rightBarButtonItems = @[createButton, refreshButton];
+    if ([self.navigationItem respondsToSelector:@selector(setRightBarButtonItems:)]) {
+        self.navigationItem.rightBarButtonItems = @[createButton, refreshButton];
+    } else {
+        UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 32.0)];
+        UIButton *createButtonView = [UIButton buttonWithType:UIButtonTypeCustom];
+        createButtonView.frame = CGRectMake(0.0, 0.0, 46.0, 32.0);
+        createButtonView.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+        [createButtonView setTitle:@"新建" forState:UIControlStateNormal];
+        [createButtonView setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [createButtonView addTarget:self action:@selector(createTapped) forControlEvents:UIControlEventTouchUpInside];
+        [container addSubview:createButtonView];
+        UIButton *refreshButtonView = [UIButton buttonWithType:UIButtonTypeCustom];
+        refreshButtonView.frame = CGRectMake(54.0, 0.0, 46.0, 32.0);
+        refreshButtonView.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+        [refreshButtonView setTitle:@"刷新" forState:UIControlStateNormal];
+        [refreshButtonView setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [refreshButtonView addTarget:self action:@selector(loadApps) forControlEvents:UIControlEventTouchUpInside];
+        [container addSubview:refreshButtonView];
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:container];
+    }
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -284,7 +304,7 @@
             [strongSelf loadApps];
         }];
     } else if ([title isEqualToString:@"举报"]) {
-        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"举报小程序"
+        UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"举报小程序"
                                                         message:@"可填写举报理由（选填）"
                                                        delegate:self
                                               cancelButtonTitle:@"取消"

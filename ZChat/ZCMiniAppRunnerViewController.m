@@ -2,6 +2,7 @@
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 @interface ZCMiniAppRunnerViewController () <UIWebViewDelegate, UIActionSheetDelegate, UIAlertViewDelegate>
 @property (nonatomic, copy) NSDictionary *appInfo;
@@ -112,7 +113,7 @@
             ZCShowAlert(@"无法打开", @"请检查网络后重试");
         }
     } else if ([title isEqualToString:@"举报"]) {
-        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"举报小程序"
+        UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"举报小程序"
                                                         message:@"可填写举报理由（选填）"
                                                        delegate:self
                                               cancelButtonTitle:@"取消"
@@ -134,7 +135,8 @@
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service) return;
     NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
-    BOOL isReport = alertView.alertViewStyle == UIAlertViewStylePlainTextInput;
+    BOOL isReport = [alertView isKindOfClass:[ZCLegacyTextInputAlertView class]] &&
+                    alertView.alertViewStyle == UIAlertViewStylePlainTextInput;
     if (isReport) {
         NSString *reason = [[alertView textFieldAtIndex:0] text];
         [ZCHUD showWithText:@"提交中…"];

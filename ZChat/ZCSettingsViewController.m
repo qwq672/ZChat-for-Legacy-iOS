@@ -9,6 +9,7 @@
 #import "ZCFriendInfoViewController.h"
 #import "ZCPointsViewController.h"
 #import "ZCTransportLogViewController.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
@@ -884,7 +885,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         return;
     }
     BOOL online = [[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline];
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"修改用户名"
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"修改用户名"
                                                     message:(online ? @"需为 3-15 位中文、英文、数字或下划线" : @"请输入 1-20 个字符的昵称")
                                                    delegate:self
                                           cancelButtonTitle:@"取消"

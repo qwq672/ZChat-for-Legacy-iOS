@@ -2,6 +2,7 @@
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 @interface ZCPointsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -166,7 +167,7 @@
 }
 
 - (void)redeemTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"兑换码"
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"兑换码"
                                                     message:@"输入范例：Z10-9MPGT-3V66T-373"
                                                    delegate:self
                                           cancelButtonTitle:@"取消"

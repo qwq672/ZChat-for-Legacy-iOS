@@ -5,6 +5,7 @@
 #import "ZCChatViewController.h"
 #import "ZCListCell.h"
 #import "ZCImageLoader.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 static const NSInteger kZCUserAlertAddFriend = 1;
 static const NSInteger kZCUserAlertRemark = 2;
@@ -367,7 +368,7 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
 }
 
 - (void)showInputAlertWithTitle:(NSString *)title message:(NSString *)message text:(NSString *)text tag:(NSInteger)tag {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:title
                                                     message:message
                                                    delegate:self
                                           cancelButtonTitle:@"取消"

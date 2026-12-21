@@ -5,6 +5,7 @@
 #import "ZCListCell.h"
 #import "ZCFriendInfoViewController.h"
 #import "ZCGroupInfoViewController.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 @interface ZCContactSearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -142,7 +143,7 @@
 
 - (void)createGroupTapped {
     if (![self service]) return;
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"创建群聊"
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"创建群聊"
                                                     message:@"请输入群名称"
                                                    delegate:self
                                           cancelButtonTitle:@"取消"

@@ -7,6 +7,7 @@
 #import "ZCFriendInfoViewController.h"
 #import "ZCListCell.h"
 #import "ZCImageLoader.h"
+#import "ZCLegacyTextInputAlertView.h"
 
 static const NSInteger kZCGroupAlertRename = 301;
 static const NSInteger kZCGroupAlertAnnouncement = 302;
@@ -463,7 +464,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
 }
 
 - (void)joinGroupTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"加入群聊"
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"加入群聊"
                                                     message:@"可选：填写入群理由"
                                                    delegate:self
                                           cancelButtonTitle:@"取消"
@@ -474,7 +475,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
 }
 
 - (void)renameGroupTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"修改群名称"
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"修改群名称"
                                                     message:nil
                                                    delegate:self
                                           cancelButtonTitle:@"取消"
@@ -486,7 +487,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
 }
 
 - (void)announcementTapped {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"修改群公告"
+    UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"修改群公告"
                                                     message:nil
                                                    delegate:self
                                           cancelButtonTitle:@"取消"

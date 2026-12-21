@@ -293,7 +293,26 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
                                                                 style:UIBarButtonItemStyleBordered
                                                                target:self
                                                                action:@selector(refreshTapped)];
-    self.navigationItem.rightBarButtonItems = @[compose, refresh];
+    if ([self.navigationItem respondsToSelector:@selector(setRightBarButtonItems:)]) {
+        self.navigationItem.rightBarButtonItems = @[compose, refresh];
+    } else {
+        UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 100.0, 32.0)];
+        UIButton *composeButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        composeButton.frame = CGRectMake(0.0, 0.0, 46.0, 32.0);
+        composeButton.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+        [composeButton setTitle:@"发布" forState:UIControlStateNormal];
+        [composeButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [composeButton addTarget:self action:@selector(composeTapped) forControlEvents:UIControlEventTouchUpInside];
+        [container addSubview:composeButton];
+        UIButton *refreshButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        refreshButton.frame = CGRectMake(54.0, 0.0, 46.0, 32.0);
+        refreshButton.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+        [refreshButton setTitle:@"刷新" forState:UIControlStateNormal];
+        [refreshButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [refreshButton addTarget:self action:@selector(refreshTapped) forControlEvents:UIControlEventTouchUpInside];
+        [container addSubview:refreshButton];
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:container];
+    }
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
