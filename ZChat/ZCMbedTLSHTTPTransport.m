@@ -36,6 +36,55 @@ mbedtls_ms_time_t mbedtls_ms_time(void) {
     return (mbedtls_ms_time_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+#pragma mark - iOS 4 HTTP response compatibility
+
+// NSHTTPURLResponse's statusCode/headerFields initializer is iOS 5.0+.
+// On iOS 4 construct a compatible response via the older NSURLResponse
+// initializer and override the HTTP accessors.
+@interface ZCMbedTLSCompatHTTPURLResponse : NSHTTPURLResponse
+@property (nonatomic, assign) NSInteger zcStatusCode;
+@property (nonatomic, strong) NSDictionary *zcHeaderFields;
+- (instancetype)initWithURL:(NSURL *)url
+                 statusCode:(NSInteger)statusCode
+               headerFields:(NSDictionary *)headerFields;
+@end
+
+@implementation ZCMbedTLSCompatHTTPURLResponse
+
+- (instancetype)initWithURL:(NSURL *)url
+                 statusCode:(NSInteger)statusCode
+               headerFields:(NSDictionary *)headerFields {
+    self = [super initWithURL:url MIMEType:nil expectedContentLength:-1 textEncodingName:nil];
+    if (self) {
+        _zcStatusCode = statusCode;
+        _zcHeaderFields = [headerFields copy];
+    }
+    return self;
+}
+
+- (NSInteger)statusCode {
+    return self.zcStatusCode;
+}
+
+- (NSDictionary *)allHeaderFields {
+    return self.zcHeaderFields;
+}
+
+@end
+
+static NSHTTPURLResponse *ZCMakeHTTPURLResponse(NSURL *url, NSInteger statusCode, NSDictionary *headers) {
+    SEL modernSelector = @selector(initWithURL:statusCode:HTTPVersion:headerFields:);
+    if ([[NSHTTPURLResponse class] instancesRespondToSelector:modernSelector]) {
+        return [[NSHTTPURLResponse alloc] initWithURL:url
+                                            statusCode:statusCode
+                                           HTTPVersion:@"HTTP/1.1"
+                                          headerFields:headers];
+    }
+    return [[ZCMbedTLSCompatHTTPURLResponse alloc] initWithURL:url
+                                                      statusCode:statusCode
+                                                    headerFields:headers];
+}
+
 #pragma mark - Error helpers
 
 static NSString *const ZCMbedTLSErrorDomain = @"ZCMbedTLSErrorDomain";
@@ -967,10 +1016,7 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
         *outSetCookies = setCookies;
     }
 
-    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url
-                                                              statusCode:statusCode
-                                                             HTTPVersion:@"HTTP/1.1"
-                                                            headerFields:headers];
+    NSHTTPURLResponse *response = ZCMakeHTTPURLResponse(url, statusCode, headers);
 
     NSUInteger bodyStart = headerEnd + 4;
     NSData *bodyBytes = nil;
