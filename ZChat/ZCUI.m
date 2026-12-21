@@ -198,20 +198,22 @@ UIImage *ZCGlossyGradientImage(unsigned int topHex, unsigned int bottomHex, CGFl
     return result;
 }
 
-UIImage *ZCInsetFieldBackgroundImage(void) {
+UIImage *ZCInsetFieldBackgroundImageForCapsule(BOOL capsule) {
     BOOL dark = ZCIsDarkModeEnabled();
-    CGFloat radius = 6.0;
-    CGSize size = CGSizeMake(30.0, 40.0);
+    CGFloat radius = capsule ? 13.0 : 6.0;
+    CGSize size = CGSizeMake(36.0, 28.0);
+    CGFloat cap = capsule ? 13.0 : 10.0;
+    NSString *cacheKey = [NSString stringWithFormat:@"inset-field-%d-%d", dark ? 1 : 0, capsule ? 1 : 0];
+    UIImage *cached = [ZCUIResourceCache() objectForKey:cacheKey];
+    if (cached) return cached;
+
     UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGRect rect = CGRectMake(0.5, 0.5, size.width - 1.0, size.height - 1.0);
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
-
-    // 底色：浅色纯白，深色近黑
     [ZCColorFromHex(dark ? 0x1C1C1E : 0xFFFFFF) setFill];
     [path fill];
 
-    // 顶部轻微内阴影：保留 iOS 6 输入框「嵌进去」的层次，但不要形成明显的暗色遮罩
     CGContextSaveGState(context);
     [path addClip];
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
@@ -225,23 +227,31 @@ UIImage *ZCInsetFieldBackgroundImage(void) {
         CGGradientRelease(gradient);
     }
     CGColorSpaceRelease(colorSpace);
+    // A fine upper highlight keeps the capsule recognisably skeuomorphic.
+    [[UIColor colorWithWhite:1.0 alpha:dark ? 0.08 : 0.55] setFill];
+    CGContextFillRect(context, CGRectMake(radius, 1.0, size.width - radius * 2.0, 0.5));
     CGContextRestoreGState(context);
 
-    // 描边
     [ZCColorFromHex(dark ? 0x3A3A3C : 0xB9BEC7) setStroke];
     path.lineWidth = 1.0;
     [path stroke];
 
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    if (!image) {
-        return nil;
-    }
+    if (!image) return nil;
+    UIImage *result = nil;
     if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
-        return [image resizableImageWithCapInsets:UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0)
-                                     resizingMode:UIImageResizingModeStretch];
+        result = [image resizableImageWithCapInsets:UIEdgeInsetsMake(cap, cap, cap, cap)
+                                       resizingMode:UIImageResizingModeStretch];
+    } else {
+        result = [image stretchableImageWithLeftCapWidth:(NSInteger)cap topCapHeight:(NSInteger)cap];
     }
-    return [image stretchableImageWithLeftCapWidth:12 topCapHeight:12];
+    if (result) [ZCUIResourceCache() setObject:result forKey:cacheKey];
+    return result;
+}
+
+UIImage *ZCInsetFieldBackgroundImage(void) {
+    return ZCInsetFieldBackgroundImageForCapsule(NO);
 }
 
 UIImage *ZCInputBarBackgroundImage(void) {

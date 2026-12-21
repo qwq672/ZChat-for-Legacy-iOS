@@ -14,6 +14,25 @@ static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
 static const NSInteger kZCActionSheetTagAvatarSource = 3;
 static const NSInteger kZCActionSheetTagMessage = 4;
+static const CGFloat kZCAttachmentFunctionPanelHeight = 70.0;
+static const CGFloat kZCAttachmentEmojiPanelHeight = 176.0;
+
+// Rounded artwork keeps the button's outer shadow visible; a rectangular
+// gradient clipped by masksToBounds would also clip the restrained blue glow.
+static UIImage *ZCChatRoundedGradientImage(unsigned int topHex,
+                                           unsigned int bottomHex,
+                                           CGSize size,
+                                           CGFloat radius) {
+    UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
+    UIImage *gradient = ZCGlossyGradientImage(topHex, bottomHex, size.height);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0.0, 0.0, size.width, size.height)
+                                                    cornerRadius:radius];
+    [path addClip];
+    [gradient drawInRect:CGRectMake(0.0, 0.0, size.width, size.height)];
+    UIImage *result = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return result;
+}
 
 typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCPickerPurposeSendImage = 0,
@@ -43,8 +62,20 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, strong) UIImageView *textFieldBackgroundView;
 @property (nonatomic, strong) UIImageView *inputBarBackgroundView;
 @property (nonatomic, strong) UILabel *inputPlaceholderLabel;
+@property (nonatomic, strong) UIButton *plusButton;
 @property (nonatomic, strong) UIButton *imageButton;
+@property (nonatomic, strong) UIButton *emojiButton;
+@property (nonatomic, strong) UIButton *voiceButton;
+@property (nonatomic, strong) UIButton *appDogeButton;
 @property (nonatomic, strong) UIButton *sendButton;
+@property (nonatomic, strong) UIView *attachmentPanel;
+@property (nonatomic, strong) UIView *attachmentTopLine;
+@property (nonatomic, strong) UIView *emojiPanel;
+@property (nonatomic, strong) NSArray *emojiChoices;
+@property (nonatomic, assign) BOOL attachmentPanelVisible;
+@property (nonatomic, assign) BOOL emojiPanelVisible;
+@property (nonatomic, assign) BOOL imageFlowActive;
+@property (nonatomic, assign) BOOL textFieldCapsule;
 @property (nonatomic, strong) UIView *bannerView;
 @property (nonatomic, strong) UILabel *bannerLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *loadingView;
@@ -168,15 +199,16 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.inputPlaceholderLabel.userInteractionEnabled = NO;
     [self.inputBar addSubview:self.inputPlaceholderLabel];
 
-    self.imageButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.imageButton.backgroundColor = ZCSurfaceColor();
-    self.imageButton.layer.cornerRadius = 6.0;
-    self.imageButton.layer.borderWidth = 0.5;
-    self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
-    self.imageButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
-    self.imageButton.imageEdgeInsets = UIEdgeInsetsMake(4.0, 4.0, 4.0, 4.0);
-    [self.imageButton addTarget:self action:@selector(imageButtonTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.inputBar addSubview:self.imageButton];
+    self.plusButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.plusButton.backgroundColor = ZCSurfaceColor();
+    self.plusButton.layer.cornerRadius = 16.0;
+    self.plusButton.layer.borderWidth = 0.5;
+    self.plusButton.layer.borderColor = ZCSeparatorColor().CGColor;
+    self.plusButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.plusButton.imageEdgeInsets = UIEdgeInsetsMake(5.0, 5.0, 5.0, 5.0);
+    self.plusButton.accessibilityLabel = @"更多发送功能";
+    [self.plusButton addTarget:self action:@selector(plusButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.inputBar addSubview:self.plusButton];
 
     self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.sendButton.layer.cornerRadius = 6.0;
@@ -186,6 +218,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.sendButton addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.inputBar addSubview:self.sendButton];
     [self updateSendButtonState];
+    [self setupAttachmentPanel];
     [self.view addSubview:self.inputBar];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -220,6 +253,151 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self updateConnectionBanner];
 }
 
+- (UIButton *)attachmentButtonWithTitle:(NSString *)title
+                                 action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.titleLabel.font = [UIFont systemFontOfSize:10.0];
+    button.titleLabel.textAlignment = NSTextAlignmentCenter;
+    button.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+    button.imageEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 20.0, 0.0);
+    button.titleEdgeInsets = UIEdgeInsetsMake(38.0, -24.0, 0.0, 0.0);
+    button.adjustsImageWhenHighlighted = NO;
+    [button setTitle:title forState:UIControlStateNormal];
+    if (action) {
+        [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    }
+    return button;
+}
+
+- (void)setupAttachmentPanel {
+    self.attachmentPanel = [[UIView alloc] initWithFrame:CGRectZero];
+    self.attachmentPanel.hidden = YES;
+    self.attachmentPanel.clipsToBounds = YES;
+    self.attachmentTopLine = [[UIView alloc] initWithFrame:CGRectZero];
+    [self.attachmentPanel addSubview:self.attachmentTopLine];
+
+    self.emojiButton = [self attachmentButtonWithTitle:@"表情" action:@selector(emojiButtonTapped)];
+    self.imageButton = [self attachmentButtonWithTitle:@"图片" action:@selector(imageButtonTapped)];
+    self.voiceButton = [self attachmentButtonWithTitle:@"语音·后续" action:NULL];
+    self.appDogeButton = [self attachmentButtonWithTitle:@"AppDoge·后续" action:NULL];
+    self.voiceButton.enabled = NO;
+    self.appDogeButton.enabled = NO;
+    self.voiceButton.accessibilityHint = @"语音发送将在完整上传链接入后启用";
+    self.appDogeButton.accessibilityHint = @"AppDoge 卡片发送将在完整接口接入后启用";
+    [self.attachmentPanel addSubview:self.emojiButton];
+    [self.attachmentPanel addSubview:self.imageButton];
+    [self.attachmentPanel addSubview:self.voiceButton];
+    [self.attachmentPanel addSubview:self.appDogeButton];
+
+    self.emojiPanel = [[UIView alloc] initWithFrame:CGRectZero];
+    self.emojiPanel.hidden = YES;
+    [self.attachmentPanel addSubview:self.emojiPanel];
+    self.emojiChoices = @[@"😀", @"😃", @"😄", @"😁", @"😊", @"😍", @"😘", @"😎",
+                          @"😢", @"😭", @"😡", @"👍", @"👎", @"👏", @"🙏", @"❤️"];
+    [self.emojiChoices enumerateObjectsUsingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.tag = (NSInteger)idx;
+        button.titleLabel.font = [UIFont systemFontOfSize:24.0];
+        [button setTitle:obj forState:UIControlStateNormal];
+        button.accessibilityLabel = [NSString stringWithFormat:@"插入表情 %@", obj];
+        [button addTarget:self action:@selector(emojiChoiceTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self.emojiPanel addSubview:button];
+    }];
+    [self.inputBar addSubview:self.attachmentPanel];
+}
+
+- (void)setIconGlowForButton:(UIButton *)button selected:(BOOL)selected {
+    button.layer.shadowColor = selected ? ZCPrimaryBlueColor().CGColor : [UIColor blackColor].CGColor;
+    button.layer.shadowOpacity = selected ? 0.38f : 0.16f;
+    button.layer.shadowRadius = selected ? 4.0 : 1.0;
+    button.layer.shadowOffset = CGSizeMake(0.0, 1.0);
+    button.layer.masksToBounds = NO;
+}
+
+- (void)updateAttachmentPanelAppearance {
+    UIColor *normalColor = ZCTextColor();
+    UIColor *selectedColor = ZCPrimaryBlueColor();
+    UIColor *disabledColor = ZCMutedTextColor();
+    [self.plusButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_plus"],
+                                            self.attachmentPanelVisible ? selectedColor : normalColor)
+                     forState:UIControlStateNormal];
+    [self.emojiButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_emoji"],
+                                             self.emojiPanelVisible ? selectedColor : normalColor)
+                      forState:UIControlStateNormal];
+    [self.imageButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_image"],
+                                             self.imageFlowActive ? selectedColor : normalColor)
+                      forState:UIControlStateNormal];
+    [self.voiceButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_voice"], disabledColor)
+                      forState:UIControlStateDisabled];
+    [self.appDogeButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_appdoge"], disabledColor)
+                        forState:UIControlStateDisabled];
+    [self.emojiButton setTitleColor:self.emojiPanelVisible ? selectedColor : normalColor
+                           forState:UIControlStateNormal];
+    [self.imageButton setTitleColor:self.imageFlowActive ? selectedColor : normalColor
+                           forState:UIControlStateNormal];
+    [self.voiceButton setTitleColor:disabledColor forState:UIControlStateDisabled];
+    [self.appDogeButton setTitleColor:disabledColor forState:UIControlStateDisabled];
+    self.voiceButton.alpha = 0.42;
+    self.appDogeButton.alpha = 0.42;
+    [self setIconGlowForButton:self.plusButton selected:self.attachmentPanelVisible];
+    [self setIconGlowForButton:self.emojiButton selected:self.emojiPanelVisible];
+    [self setIconGlowForButton:self.imageButton selected:self.imageFlowActive];
+}
+
+- (void)setAttachmentPanelVisible:(BOOL)visible
+                     emojiVisible:(BOOL)emojiVisible
+                         animated:(BOOL)animated {
+    self.attachmentPanelVisible = visible;
+    self.emojiPanelVisible = visible && emojiVisible;
+    self.attachmentPanel.hidden = !visible;
+    self.emojiPanel.hidden = !self.emojiPanelVisible;
+    [self updateAttachmentPanelAppearance];
+    void (^changes)(void) = ^{
+        [self layoutContent];
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.20 animations:changes];
+    } else {
+        changes();
+    }
+}
+
+- (void)plusButtonTapped {
+    BOOL show = !self.attachmentPanelVisible;
+    if (show) {
+        // The panel takes the keyboard's place; it never stacks on top of it.
+        [self.view endEditing:YES];
+    }
+    [self setAttachmentPanelVisible:show emojiVisible:NO animated:YES];
+}
+
+- (void)emojiButtonTapped {
+    [self setAttachmentPanelVisible:YES emojiVisible:!self.emojiPanelVisible animated:YES];
+}
+
+- (BOOL)textViewShouldBeginEditing:(UITextView *)textView {
+    if (self.attachmentPanelVisible) {
+        [self setAttachmentPanelVisible:NO emojiVisible:NO animated:YES];
+    }
+    return YES;
+}
+
+- (void)emojiChoiceTapped:(UIButton *)button {
+    if (button.tag < 0 || (NSUInteger)button.tag >= self.emojiChoices.count) return;
+    NSString *emoji = self.emojiChoices[(NSUInteger)button.tag];
+    NSMutableString *text = [self.textView.text mutableCopy];
+    NSRange range = self.textView.selectedRange;
+    if (range.location == NSNotFound || NSMaxRange(range) > text.length) {
+        range = NSMakeRange(text.length, 0);
+    }
+    [text replaceCharactersInRange:range withString:emoji];
+    self.textView.text = text;
+    self.textView.selectedRange = NSMakeRange(range.location + emoji.length, 0);
+    // Programmatic UITextView edits do not emit textViewDidChange on old iOS.
+    [self textViewDidChange:self.textView];
+}
+
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
@@ -233,9 +411,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.inputPlaceholderLabel.textColor = ZCMutedTextColor();
     [self.historyHeader applyTheme];
 
-    // 相机图标：资源是纯黑 + alpha，按主题染色后使用（兼容 iOS 5/6）
-    UIImage *camera = [UIImage imageNamed:@"tab_camera"];
-    [self.imageButton setImage:ZCTintedImage(camera, ZCTextColor()) forState:UIControlStateNormal];
+    self.attachmentPanel.backgroundColor = ZCInputBarColor();
+    self.attachmentTopLine.backgroundColor = ZCSeparatorColor();
+    self.emojiPanel.backgroundColor = [UIColor clearColor];
 
     if (ZCIsFlatStyle()) {
         self.inputBar.backgroundColor = ZCInputBarColor();
@@ -247,13 +425,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.textView.layer.borderWidth = 0.5;
         self.textView.layer.borderColor = ZCSeparatorColor().CGColor;
         self.textView.layer.masksToBounds = YES;
-        self.imageButton.backgroundColor = ZCSurfaceColor();
-        [self.imageButton setBackgroundImage:nil forState:UIControlStateNormal];
-        [self.imageButton setBackgroundImage:nil forState:UIControlStateHighlighted];
-        self.imageButton.layer.cornerRadius = 6.0;
-        self.imageButton.layer.borderWidth = 0.5;
-        self.imageButton.layer.borderColor = ZCSeparatorColor().CGColor;
-        self.imageButton.adjustsImageWhenHighlighted = YES;
+        self.plusButton.backgroundColor = ZCSurfaceColor();
+        [self.plusButton setBackgroundImage:nil forState:UIControlStateNormal];
+        [self.plusButton setBackgroundImage:nil forState:UIControlStateHighlighted];
+        self.plusButton.layer.cornerRadius = 6.0;
+        self.plusButton.layer.borderWidth = 0.5;
+        self.plusButton.layer.borderColor = ZCSeparatorColor().CGColor;
+        self.plusButton.adjustsImageWhenHighlighted = YES;
         [self.sendButton setBackgroundImage:nil forState:UIControlStateNormal];
         [self.sendButton setBackgroundImage:nil forState:UIControlStateHighlighted];
         self.sendButton.backgroundColor = ZCPrimaryBlueColor();
@@ -272,39 +450,42 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
         // 输入框：凹槽样式（描边 + 轻微顶部内阴影）
         self.textFieldBackgroundView.hidden = NO;
-        self.textFieldBackgroundView.image = ZCInsetFieldBackgroundImage();
+        self.textFieldBackgroundView.image = ZCInsetFieldBackgroundImageForCapsule(self.textFieldCapsule);
         self.textView.backgroundColor = [UIColor clearColor];
         self.textView.layer.borderWidth = 0.0;
 
-        // 相机按钮：与发送按钮一致的玻璃渐变、描边和按压态
-        unsigned int cameraBase = dark ? 0x4A4A4F : 0xEDF0F5;
-        UIImage *cameraBg = ZCGlossyGradientImage(ZCShadedHex(cameraBase, 20),
-                                                  ZCShadedHex(cameraBase, -20),
-                                                  32.0);
-        UIImage *cameraPressedBg = ZCGlossyGradientImage(ZCShadedHex(cameraBase, -8),
-                                                         ZCShadedHex(cameraBase, -38),
-                                                         32.0);
-        self.imageButton.backgroundColor = [UIColor clearColor];
-        [self.imageButton setBackgroundImage:cameraBg forState:UIControlStateNormal];
-        [self.imageButton setBackgroundImage:cameraPressedBg forState:UIControlStateHighlighted];
-        self.imageButton.layer.cornerRadius = 7.0;
-        self.imageButton.layer.borderWidth = 0.5;
-        self.imageButton.layer.borderColor = ZCColorFromHex(ZCShadedHex(cameraBase, -55)).CGColor;
-        self.imageButton.layer.masksToBounds = YES;
-        self.imageButton.adjustsImageWhenHighlighted = NO;
+        // 加号：32pt 圆形金属按钮；透明圆角图避免为裁剪渐变而牺牲外发光。
+        unsigned int plusBase = dark ? 0x4A4A4F : 0xEDF0F5;
+        CGSize plusSize = CGSizeMake(32.0, 32.0);
+        UIImage *plusBg = ZCChatRoundedGradientImage(ZCShadedHex(plusBase, 20),
+                                                     ZCShadedHex(plusBase, -20),
+                                                     plusSize, 16.0);
+        UIImage *plusPressedBg = ZCChatRoundedGradientImage(ZCShadedHex(plusBase, -8),
+                                                            ZCShadedHex(plusBase, -38),
+                                                            plusSize, 16.0);
+        self.plusButton.backgroundColor = [UIColor clearColor];
+        [self.plusButton setBackgroundImage:plusBg forState:UIControlStateNormal];
+        [self.plusButton setBackgroundImage:plusPressedBg forState:UIControlStateHighlighted];
+        self.plusButton.layer.cornerRadius = 16.0;
+        self.plusButton.layer.borderWidth = 0.5;
+        self.plusButton.layer.borderColor = ZCColorFromHex(ZCShadedHex(plusBase, -55)).CGColor;
+        self.plusButton.adjustsImageWhenHighlighted = NO;
 
-        // 发送按钮：玻璃蓝渐变 + 文字刻痕阴影，深色模式用亮一档的蓝
+        // 发送按钮：经典 16pt 胶囊渐变 + 文字刻痕阴影。
         unsigned int sendBase = dark ? 0x4A9BFF : 0x2E7CF6;
-        UIImage *sendBg = ZCGlossyGradientImage(ZCShadedHex(sendBase, 36), ZCShadedHex(sendBase, -24), 32.0);
+        UIImage *sendBg = ZCChatRoundedGradientImage(ZCShadedHex(sendBase, 36),
+                                                     ZCShadedHex(sendBase, -24),
+                                                     CGSizeMake(58.0, 32.0), 16.0);
         self.sendButton.backgroundColor = [UIColor clearColor];
         [self.sendButton setBackgroundImage:sendBg forState:UIControlStateNormal];
-        self.sendButton.layer.cornerRadius = 7.0;
+        self.sendButton.layer.cornerRadius = 16.0;
         self.sendButton.layer.borderWidth = 0.5;
         self.sendButton.layer.borderColor = ZCColorFromHex(ZCShadedHex(sendBase, -48)).CGColor;
-        self.sendButton.layer.masksToBounds = YES;
+        self.sendButton.layer.masksToBounds = NO;
         self.sendButton.titleLabel.shadowColor = [UIColor colorWithWhite:0.0 alpha:0.35];
         self.sendButton.titleLabel.shadowOffset = CGSizeMake(0.0, -1.0);
     }
+    [self updateAttachmentPanelAppearance];
     [self.tableView reloadData];
 }
 
@@ -382,21 +563,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     BOOL wasNearBottom = [self isNearBottom];
     CGFloat inputBarTopBeforeLayout = CGRectGetMinY(self.inputBar.frame);
 
-    // 输入框排版：使用固定的 textContainerInset，并让 placeholder 与首行文本共用同一基线起点
-    CGFloat fieldX = 52.0;
-    CGFloat fieldY = 4.0;
-    CGFloat outerPaddingX = 3.0;
+    // The compact bar is 40pt at rest. A capsule gets extra horizontal
+    // breathing room; as soon as text wraps, both shape and inset change.
+    CGFloat fieldX = 46.0;
     CGFloat outerPaddingY = 0.0;
-    CGFloat textInsetTop = 2.0;
+    CGFloat textInsetTop = 4.0;
     CGFloat lineFragmentPadding = 5.0;
-    CGFloat fieldWidth = MAX(80.0, width - 52.0 - 8.0 - 58.0 - 6.0);
-    CGFloat textWidth = MAX(60.0, fieldWidth - outerPaddingX * 2.0);
+    CGFloat fieldWidth = MAX(80.0, width - fieldX - 8.0 - 58.0 - 6.0);
     UIFont *inputFont = self.textView.font ?: [UIFont systemFontOfSize:15.0];
     CGFloat lineHeight = ceil(inputFont.lineHeight);
-    if (lineHeight <= 0.0) {
-        lineHeight = 18.0;
-    }
-    CGFloat minTextHeight = lineHeight + textInsetTop * 2.0;
+    if (lineHeight <= 0.0) lineHeight = 18.0;
+    CGFloat minTextHeight = MAX(26.0, lineHeight + textInsetTop * 2.0);
     CGFloat maxTextHeight = 76.0;
 
     self.textView.contentInset = UIEdgeInsetsZero;
@@ -405,28 +582,45 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     self.textView.scrollEnabled = NO;
     self.textView.showsVerticalScrollIndicator = NO;
+
+    CGFloat outerPaddingX = self.textFieldCapsule ? 6.0 : 2.0;
+    CGFloat textWidth = MAX(60.0, fieldWidth - outerPaddingX * 2.0);
     self.textView.frame = CGRectMake(0.0, 0.0, textWidth, minTextHeight);
     CGSize fittingSize = [self.textView sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
     CGFloat rawTextHeight = MAX(minTextHeight, ceil(fittingSize.height));
+    BOOL capsule = rawTextHeight <= minTextHeight + 1.0;
+    if (capsule != self.textFieldCapsule) {
+        self.textFieldCapsule = capsule;
+        if (!ZCIsFlatStyle()) {
+            self.textFieldBackgroundView.image = ZCInsetFieldBackgroundImageForCapsule(capsule);
+        }
+        outerPaddingX = capsule ? 6.0 : 2.0;
+        textWidth = MAX(60.0, fieldWidth - outerPaddingX * 2.0);
+        self.textView.frame = CGRectMake(0.0, 0.0, textWidth, minTextHeight);
+        fittingSize = [self.textView sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
+        rawTextHeight = MAX(minTextHeight, ceil(fittingSize.height));
+    }
     CGFloat textHeight = MIN(maxTextHeight, rawTextHeight);
     BOOL needsScroll = rawTextHeight > maxTextHeight;
     self.textView.scrollEnabled = needsScroll;
     self.textView.showsVerticalScrollIndicator = needsScroll;
-    if (!needsScroll) {
-        self.textView.contentOffset = CGPointZero;
-    }
+    if (!needsScroll) self.textView.contentOffset = CGPointZero;
 
     CGFloat fieldHeight = textHeight + outerPaddingY * 2.0;
-    CGFloat inputBarHeight = fieldHeight + 8.0;
+    CGFloat baseInputBarHeight = MAX(40.0, fieldHeight + 8.0);
+    CGFloat attachmentHeight = self.attachmentPanelVisible
+        ? (self.emojiPanelVisible ? kZCAttachmentEmojiPanelHeight : kZCAttachmentFunctionPanelHeight) : 0.0;
+    CGFloat inputBarHeight = baseInputBarHeight + attachmentHeight;
     CGFloat availableHeight = MAX(inputBarHeight, height - self.keyboardHeight);
     CGFloat inputBarTop = availableHeight - inputBarHeight;
+    CGFloat fieldY = (baseInputBarHeight - fieldHeight) / 2.0;
 
     self.inputBar.frame = CGRectMake(0.0, inputBarTop, width, inputBarHeight);
     self.inputTopLine.frame = CGRectMake(0.0, 0.0, width, 0.5);
     self.inputBarBackgroundView.frame = self.inputBar.bounds;
     CGFloat controlHeight = 32.0;
-    CGFloat controlY = fieldY + fieldHeight - controlHeight - 1.0;
-    self.imageButton.frame = CGRectMake(8.0, controlY, 40.0, controlHeight);
+    CGFloat controlY = (baseInputBarHeight - controlHeight) / 2.0;
+    self.plusButton.frame = CGRectMake(8.0, controlY, 32.0, controlHeight);
     self.textFieldBackgroundView.frame = CGRectMake(fieldX, fieldY, fieldWidth, fieldHeight);
     CGRect textFrame = CGRectMake(fieldX + outerPaddingX,
                                   fieldY + outerPaddingY,
@@ -449,6 +643,24 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                                   textWidth - (placeholderX - textFrame.origin.x),
                                                   lineHeight);
     self.sendButton.frame = CGRectMake(width - 66.0, controlY, 58.0, controlHeight);
+
+    self.attachmentPanel.frame = CGRectMake(0.0, baseInputBarHeight, width, attachmentHeight);
+    self.attachmentTopLine.frame = CGRectMake(0.0, 0.0, width, 0.5);
+    CGFloat featureWidth = width / 4.0;
+    self.emojiButton.frame = CGRectMake(0.0, 4.0, featureWidth, 62.0);
+    self.imageButton.frame = CGRectMake(featureWidth, 4.0, featureWidth, 62.0);
+    self.voiceButton.frame = CGRectMake(featureWidth * 2.0, 4.0, featureWidth, 62.0);
+    self.appDogeButton.frame = CGRectMake(featureWidth * 3.0, 4.0, featureWidth, 62.0);
+    self.emojiPanel.frame = CGRectMake(0.0, kZCAttachmentFunctionPanelHeight,
+                                       width, MAX(0.0, attachmentHeight - kZCAttachmentFunctionPanelHeight));
+    CGFloat emojiWidth = width / 8.0;
+    for (UIView *subview in self.emojiPanel.subviews) {
+        if (![subview isKindOfClass:[UIButton class]]) continue;
+        NSInteger index = subview.tag;
+        NSInteger row = index / 8;
+        NSInteger column = index % 8;
+        subview.frame = CGRectMake(column * emojiWidth, 7.0 + row * 48.0, emojiWidth, 46.0);
+    }
 
     self.bannerView.frame = CGRectMake(0.0, 0.0, width, 22.0);
     self.bannerLabel.frame = CGRectMake(8.0, 3.0, width - 16.0, 16.0);
@@ -655,6 +867,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)imageButtonTapped {
     [self.view endEditing:YES];
+    self.imageFlowActive = YES;
+    [self updateAttachmentPanelAppearance];
     self.pickerPurpose = ZCPickerPurposeSendImage;
     UIActionSheet *sheet = nil;
     if ([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
@@ -723,6 +937,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         }
         return;
     }
+    if (actionSheet.tag == kZCActionSheetTagImageSource && buttonIndex == actionSheet.cancelButtonIndex) {
+        self.imageFlowActive = NO;
+        [self updateAttachmentPanelAppearance];
+        return;
+    }
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
     if (actionSheet.tag == kZCActionSheetTagMore) {
         if ([title isEqualToString:@"修改我的头像"]) {
@@ -760,6 +979,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     NSInteger purpose = self.pickerPurpose;
     ZCDismissModalController(picker, YES, ^{
+        if (purpose == ZCPickerPurposeSendImage) {
+            self.imageFlowActive = NO;
+            [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+        }
         if (!image) {
             return;
         }
@@ -772,7 +995,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
-    ZCDismissModalController(picker, YES, nil);
+    BOOL wasSendingImage = self.pickerPurpose == ZCPickerPurposeSendImage;
+    ZCDismissModalController(picker, YES, ^{
+        if (wasSendingImage) {
+            self.imageFlowActive = NO;
+            [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+        }
+    });
 }
 
 - (void)sendPickedImage:(UIImage *)image {
@@ -849,6 +1078,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)tableViewTapped:(UITapGestureRecognizer *)gesture {
+    if (self.attachmentPanelVisible) {
+        [self setAttachmentPanelVisible:NO emojiVisible:NO animated:YES];
+    }
     if (self.memberPanelVisible) {
         return;
     }
@@ -920,6 +1152,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 #pragma mark - Keyboard
 
 - (void)keyboardWillShow:(NSNotification *)notification {
+    if (self.attachmentPanelVisible) {
+        [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+    }
     NSValue *frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
     CGRect keyboardFrame = CGRectZero;
     if ([frameValue isKindOfClass:[NSValue class]]) {
