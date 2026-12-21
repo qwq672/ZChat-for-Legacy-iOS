@@ -79,6 +79,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, strong) UIButton *voiceHoldButton;
 @property (nonatomic, strong) AVAudioRecorder *voiceRecorder;
 @property (nonatomic, strong) NSDate *voiceStartedAt;
+@property (nonatomic, copy) NSString *voiceRecordingPath;
 @property (nonatomic, strong) NSTimer *voiceTimer;
 @property (nonatomic, assign) BOOL voiceTouchActive;
 @property (nonatomic, strong) NSArray *emojiChoices;
@@ -454,11 +455,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     recorder.delegate = self;
     if (error || !recorder || ![recorder prepareToRecord] || ![recorder record]) {
         [session setActive:NO error:NULL];
+        [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
         self.voiceTouchActive = NO;
         ZCShowAlert(@"无法录音", error.localizedDescription ?: @"当前设备无法创建 AAC 录音");
         return;
     }
     self.voiceRecorder = recorder;
+    self.voiceRecordingPath = path;
     self.voiceStartedAt = [NSDate date];
     self.voiceStatusLabel.text = @"0.0 / 15 秒";
     [self.voiceHoldButton setTitle:@"松开发送" forState:UIControlStateNormal];
@@ -515,12 +518,14 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.voiceTimer invalidate];
     self.voiceTimer = nil;
     AVAudioRecorder *recorder = self.voiceRecorder;
+    NSString *recordingPath = self.voiceRecordingPath;
     self.voiceRecorder = nil;
+    self.voiceRecordingPath = nil;
     self.voiceStartedAt = nil;
     if (recorder) {
         recorder.delegate = nil;
         [recorder stop];
-        [[NSFileManager defaultManager] removeItemAtURL:recorder.URL error:NULL];
+        if (recordingPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:recordingPath error:NULL];
     }
     [[AVAudioSession sharedInstance] setActive:NO error:NULL];
     self.voiceHoldButton.enabled = YES;
@@ -534,7 +539,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     NSTimeInterval elapsed = MAX(0.0, -[self.voiceStartedAt timeIntervalSinceNow]);
     [self.voiceTimer invalidate];
     self.voiceTimer = nil;
+    NSString *localPath = self.voiceRecordingPath;
     self.voiceRecorder = nil;
+    self.voiceRecordingPath = nil;
     self.voiceStartedAt = nil;
     self.voiceTouchActive = NO;
     recorder.delegate = nil;
@@ -542,14 +549,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [[AVAudioSession sharedInstance] setActive:NO error:NULL];
     [self.voiceHoldButton setTitle:@"按住 说话" forState:UIControlStateNormal];
     if (!shouldSend || elapsed < 0.4) {
-        [[NSFileManager defaultManager] removeItemAtURL:recorder.URL error:NULL];
+        if (localPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
         self.voiceStatusLabel.text = elapsed < 0.4 ? @"录音太短，请重新按住说话" : @"已取消录音";
         return;
     }
     self.voiceHoldButton.enabled = NO;
     self.voiceStatusLabel.text = @"正在准备语音…";
     NSInteger duration = MAX(1, MIN(15, (NSInteger)ceil(elapsed)));
-    NSString *localPath = recorder.URL.path;
     NSString *peerID = self.peerID;
     id<ZCChatService> service = [self service];
     if (!service) {
