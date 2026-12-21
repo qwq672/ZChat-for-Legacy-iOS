@@ -9,6 +9,8 @@
 #import "ZCFriendInfoViewController.h"
 #import "ZCGroupInfoViewController.h"
 #import "ZCPullRefreshHeader.h"
+#import "ZCAppDogePickerViewController.h"
+#import <AVFoundation/AVFoundation.h>
 
 static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
@@ -16,6 +18,7 @@ static const NSInteger kZCActionSheetTagAvatarSource = 3;
 static const NSInteger kZCActionSheetTagMessage = 4;
 static const CGFloat kZCAttachmentFunctionPanelHeight = 70.0;
 static const CGFloat kZCAttachmentEmojiPanelHeight = 176.0;
+static const CGFloat kZCAttachmentVoicePanelHeight = 150.0;
 
 // Rounded artwork keeps the button's outer shadow visible; a rectangular
 // gradient clipped by masksToBounds would also clip the restrained blue glow.
@@ -40,7 +43,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCPickerPurposeGroupAvatar
 };
 
-@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate>
+@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate, AVAudioRecorderDelegate>
 @property (nonatomic, strong) ZCMessage *pendingActionMessage;
 @property (nonatomic, strong) UIView *memberPanel;
 @property (nonatomic, strong) UITextField *memberSearchField;
@@ -71,9 +74,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, strong) UIView *attachmentPanel;
 @property (nonatomic, strong) UIView *attachmentTopLine;
 @property (nonatomic, strong) UIView *emojiPanel;
+@property (nonatomic, strong) UIView *voicePanel;
+@property (nonatomic, strong) UILabel *voiceStatusLabel;
+@property (nonatomic, strong) UIButton *voiceHoldButton;
+@property (nonatomic, strong) AVAudioRecorder *voiceRecorder;
+@property (nonatomic, strong) NSDate *voiceStartedAt;
+@property (nonatomic, strong) NSTimer *voiceTimer;
+@property (nonatomic, assign) BOOL voiceTouchActive;
 @property (nonatomic, strong) NSArray *emojiChoices;
 @property (nonatomic, assign) BOOL attachmentPanelVisible;
 @property (nonatomic, assign) BOOL emojiPanelVisible;
+@property (nonatomic, assign) BOOL voicePanelVisible;
 @property (nonatomic, assign) BOOL imageFlowActive;
 @property (nonatomic, assign) BOOL textFieldCapsule;
 @property (nonatomic, strong) UIView *bannerView;
@@ -279,12 +290,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
     self.emojiButton = [self attachmentButtonWithTitle:@"表情" action:@selector(emojiButtonTapped)];
     self.imageButton = [self attachmentButtonWithTitle:@"图片" action:@selector(imageButtonTapped)];
-    self.voiceButton = [self attachmentButtonWithTitle:@"语音·后续" action:NULL];
-    self.appDogeButton = [self attachmentButtonWithTitle:@"AppDoge·后续" action:NULL];
-    self.voiceButton.enabled = NO;
-    self.appDogeButton.enabled = NO;
-    self.voiceButton.accessibilityHint = @"语音发送将在完整上传链接入后启用";
-    self.appDogeButton.accessibilityHint = @"AppDoge 卡片发送将在完整接口接入后启用";
+    self.voiceButton = [self attachmentButtonWithTitle:@"语音" action:@selector(voiceButtonTapped)];
+    self.appDogeButton = [self attachmentButtonWithTitle:@"AppDoge" action:@selector(appDogeButtonTapped)];
+    self.voiceButton.accessibilityHint = @"打开按住说话面板，最长十五秒";
+    self.appDogeButton.accessibilityHint = @"搜索并发送 AppDoge 软件卡片";
     [self.attachmentPanel addSubview:self.emojiButton];
     [self.attachmentPanel addSubview:self.imageButton];
     [self.attachmentPanel addSubview:self.voiceButton];
@@ -304,6 +313,26 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [button addTarget:self action:@selector(emojiChoiceTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self.emojiPanel addSubview:button];
     }];
+
+    self.voicePanel = [[UIView alloc] initWithFrame:CGRectZero];
+    self.voicePanel.hidden = YES;
+    self.voiceStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.voiceStatusLabel.backgroundColor = [UIColor clearColor];
+    self.voiceStatusLabel.font = [UIFont systemFontOfSize:12.0];
+    self.voiceStatusLabel.textAlignment = NSTextAlignmentCenter;
+    self.voiceStatusLabel.text = @"按住说话，松开发送，最长 15 秒";
+    [self.voicePanel addSubview:self.voiceStatusLabel];
+    self.voiceHoldButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.voiceHoldButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
+    self.voiceHoldButton.layer.cornerRadius = 7.0;
+    [self.voiceHoldButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [self.voiceHoldButton setTitle:@"按住 说话" forState:UIControlStateNormal];
+    [self.voiceHoldButton addTarget:self action:@selector(voiceHoldBegan) forControlEvents:UIControlEventTouchDown];
+    [self.voiceHoldButton addTarget:self action:@selector(voiceHoldEnded) forControlEvents:UIControlEventTouchUpInside];
+    [self.voiceHoldButton addTarget:self action:@selector(voiceHoldCancelled)
+                   forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+    [self.voicePanel addSubview:self.voiceHoldButton];
+    [self.attachmentPanel addSubview:self.voicePanel];
     [self.inputBar addSubview:self.attachmentPanel];
 }
 
@@ -318,7 +347,6 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (void)updateAttachmentPanelAppearance {
     UIColor *normalColor = ZCTextColor();
     UIColor *selectedColor = ZCPrimaryBlueColor();
-    UIColor *disabledColor = ZCMutedTextColor();
     [self.plusButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_plus"],
                                             self.attachmentPanelVisible ? selectedColor : normalColor)
                      forState:UIControlStateNormal];
@@ -328,30 +356,45 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.imageButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_image"],
                                              self.imageFlowActive ? selectedColor : normalColor)
                       forState:UIControlStateNormal];
-    [self.voiceButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_voice"], disabledColor)
-                      forState:UIControlStateDisabled];
-    [self.appDogeButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_appdoge"], disabledColor)
-                        forState:UIControlStateDisabled];
+    [self.voiceButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_voice"],
+                                             self.voicePanelVisible ? selectedColor : normalColor)
+                      forState:UIControlStateNormal];
+    [self.appDogeButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_appdoge"], normalColor)
+                        forState:UIControlStateNormal];
     [self.emojiButton setTitleColor:self.emojiPanelVisible ? selectedColor : normalColor
                            forState:UIControlStateNormal];
     [self.imageButton setTitleColor:self.imageFlowActive ? selectedColor : normalColor
                            forState:UIControlStateNormal];
-    [self.voiceButton setTitleColor:disabledColor forState:UIControlStateDisabled];
-    [self.appDogeButton setTitleColor:disabledColor forState:UIControlStateDisabled];
-    self.voiceButton.alpha = 0.42;
-    self.appDogeButton.alpha = 0.42;
+    [self.voiceButton setTitleColor:self.voicePanelVisible ? selectedColor : normalColor forState:UIControlStateNormal];
+    [self.appDogeButton setTitleColor:normalColor forState:UIControlStateNormal];
+    self.voiceButton.alpha = 1.0;
+    self.appDogeButton.alpha = 1.0;
     [self setIconGlowForButton:self.plusButton selected:self.attachmentPanelVisible];
     [self setIconGlowForButton:self.emojiButton selected:self.emojiPanelVisible];
     [self setIconGlowForButton:self.imageButton selected:self.imageFlowActive];
+    [self setIconGlowForButton:self.voiceButton selected:self.voicePanelVisible];
+    [self setIconGlowForButton:self.appDogeButton selected:NO];
 }
 
 - (void)setAttachmentPanelVisible:(BOOL)visible
                      emojiVisible:(BOOL)emojiVisible
                          animated:(BOOL)animated {
+    [self setAttachmentPanelVisible:visible emojiVisible:emojiVisible voiceVisible:NO animated:animated];
+}
+
+- (void)setAttachmentPanelVisible:(BOOL)visible
+                     emojiVisible:(BOOL)emojiVisible
+                     voiceVisible:(BOOL)voiceVisible
+                         animated:(BOOL)animated {
+    BOOL keepVoice = visible && voiceVisible;
+    if (!keepVoice && self.voiceRecorder) [self discardVoiceRecording];
+    self.voiceTouchActive = NO;
     self.attachmentPanelVisible = visible;
     self.emojiPanelVisible = visible && emojiVisible;
+    self.voicePanelVisible = keepVoice;
     self.attachmentPanel.hidden = !visible;
     self.emojiPanel.hidden = !self.emojiPanelVisible;
+    self.voicePanel.hidden = !self.voicePanelVisible;
     [self updateAttachmentPanelAppearance];
     void (^changes)(void) = ^{
         [self layoutContent];
@@ -374,6 +417,173 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)emojiButtonTapped {
     [self setAttachmentPanelVisible:YES emojiVisible:!self.emojiPanelVisible animated:YES];
+}
+
+- (void)voiceButtonTapped {
+    BOOL show = !self.voicePanelVisible;
+    [self.view endEditing:YES];
+    [self setAttachmentPanelVisible:YES emojiVisible:NO voiceVisible:show animated:YES];
+}
+
+- (void)appDogeButtonTapped {
+    [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+    ZCAppDogePickerViewController *picker = [[ZCAppDogePickerViewController alloc] initWithPeerID:self.peerID];
+    [self.navigationController pushViewController:picker animated:YES];
+}
+
+- (NSString *)newVoiceRecordingPath {
+    NSString *cache = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *directory = [cache stringByAppendingPathComponent:@"ZChatVoice"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *name = [NSString stringWithFormat:@"voice-%.0f-%u.m4a", [[NSDate date] timeIntervalSince1970] * 1000.0, (unsigned int)arc4random()];
+    return [directory stringByAppendingPathComponent:name];
+}
+
+- (void)startVoiceRecordingNow {
+    if (self.voiceRecorder || !self.voiceTouchActive) return;
+    NSError *error = nil;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryRecord error:&error];
+    [session setActive:YES error:&error];
+    NSString *path = [self newVoiceRecordingPath];
+    NSDictionary *settings = @{AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+                               AVSampleRateKey: @16000.0,
+                               AVNumberOfChannelsKey: @1,
+                               AVEncoderBitRateKey: @32000};
+    AVAudioRecorder *recorder = [[AVAudioRecorder alloc] initWithURL:[NSURL fileURLWithPath:path] settings:settings error:&error];
+    recorder.delegate = self;
+    if (error || !recorder || ![recorder prepareToRecord] || ![recorder record]) {
+        [session setActive:NO error:NULL];
+        self.voiceTouchActive = NO;
+        ZCShowAlert(@"无法录音", error.localizedDescription ?: @"当前设备无法创建 AAC 录音");
+        return;
+    }
+    self.voiceRecorder = recorder;
+    self.voiceStartedAt = [NSDate date];
+    self.voiceStatusLabel.text = @"0.0 / 15 秒";
+    [self.voiceHoldButton setTitle:@"松开发送" forState:UIControlStateNormal];
+    self.voiceTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(voiceTimerFired:) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.voiceTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)voiceHoldBegan {
+    self.voiceTouchActive = YES;
+    if (self.voiceRecorder) return;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    if ([session respondsToSelector:@selector(requestRecordPermission:)]) {
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+        [session requestRecordPermission:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCChatViewController *strongSelf = [weakSelf object];
+                if (!strongSelf || !strongSelf.voiceTouchActive) return;
+                if (!granted) {
+                    strongSelf.voiceTouchActive = NO;
+                    ZCShowAlert(@"无法使用麦克风", @"请在系统设置中允许 ZChat 使用麦克风");
+                    return;
+                }
+                [strongSelf startVoiceRecordingNow];
+            });
+        }];
+    } else {
+        [self startVoiceRecordingNow];
+    }
+}
+
+- (void)voiceHoldEnded {
+    self.voiceTouchActive = NO;
+    if (self.voiceRecorder) [self finishVoiceRecordingAndSend:YES];
+}
+
+- (void)voiceHoldCancelled {
+    self.voiceTouchActive = NO;
+    if (self.voiceRecorder) [self discardVoiceRecording];
+}
+
+- (void)voiceTimerFired:(NSTimer *)timer {
+    if (!self.voiceRecorder || !self.voiceStartedAt) return;
+    NSTimeInterval elapsed = MAX(0.0, -[self.voiceStartedAt timeIntervalSinceNow]);
+    self.voiceStatusLabel.text = [NSString stringWithFormat:@"%.1f / 15 秒", MIN(15.0, elapsed)];
+    if (elapsed >= 15.0) {
+        self.voiceTouchActive = NO;
+        [self finishVoiceRecordingAndSend:YES];
+        [ZCHUD showToastWithText:@"已到 15 秒，自动发送"];
+    }
+}
+
+- (void)discardVoiceRecording {
+    self.voiceTouchActive = NO;
+    [self.voiceTimer invalidate];
+    self.voiceTimer = nil;
+    AVAudioRecorder *recorder = self.voiceRecorder;
+    self.voiceRecorder = nil;
+    self.voiceStartedAt = nil;
+    if (recorder) {
+        recorder.delegate = nil;
+        [recorder stop];
+        [[NSFileManager defaultManager] removeItemAtURL:recorder.URL error:NULL];
+    }
+    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    self.voiceHoldButton.enabled = YES;
+    [self.voiceHoldButton setTitle:@"按住 说话" forState:UIControlStateNormal];
+    self.voiceStatusLabel.text = @"按住说话，松开发送，最长 15 秒";
+}
+
+- (void)finishVoiceRecordingAndSend:(BOOL)shouldSend {
+    AVAudioRecorder *recorder = self.voiceRecorder;
+    if (!recorder) return;
+    NSTimeInterval elapsed = MAX(0.0, -[self.voiceStartedAt timeIntervalSinceNow]);
+    [self.voiceTimer invalidate];
+    self.voiceTimer = nil;
+    self.voiceRecorder = nil;
+    self.voiceStartedAt = nil;
+    self.voiceTouchActive = NO;
+    recorder.delegate = nil;
+    [recorder stop];
+    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    [self.voiceHoldButton setTitle:@"按住 说话" forState:UIControlStateNormal];
+    if (!shouldSend || elapsed < 0.4) {
+        [[NSFileManager defaultManager] removeItemAtURL:recorder.URL error:NULL];
+        self.voiceStatusLabel.text = elapsed < 0.4 ? @"录音太短，请重新按住说话" : @"已取消录音";
+        return;
+    }
+    self.voiceHoldButton.enabled = NO;
+    self.voiceStatusLabel.text = @"正在准备语音…";
+    NSInteger duration = MAX(1, MIN(15, (NSInteger)ceil(elapsed)));
+    NSString *localPath = recorder.URL.path;
+    NSString *peerID = self.peerID;
+    id<ZCChatService> service = [self service];
+    if (!service) {
+        self.voiceStatusLabel.text = @"当前未连接，暂时无法发送";
+        return;
+    }
+    [ZCHUD showWithText:@"正在发送语音…"];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSData *audioData = [NSData dataWithContentsOfFile:localPath];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.voiceHoldButton.enabled = YES;
+            if (audioData.length == 0) {
+                [ZCHUD hide];
+                self.voiceStatusLabel.text = @"语音读取失败，请重试";
+                return;
+            }
+            [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+            [service sendVoiceData:audioData localPath:localPath duration:duration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
+                [ZCHUD hide];
+                if (error) ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
+            }];
+        });
+    });
+}
+
+- (void)audioRecorderBeginInterruption:(AVAudioRecorder *)recorder {
+    if (recorder == self.voiceRecorder) [self discardVoiceRecording];
+}
+
+- (void)audioRecorderDidFinishRecording:(AVAudioRecorder *)recorder successfully:(BOOL)flag {
+    if (!flag && recorder == self.voiceRecorder) {
+        [self discardVoiceRecording];
+        ZCShowAlert(@"录音失败", @"录音被系统中断，请重试");
+    }
 }
 
 - (BOOL)textViewShouldBeginEditing:(UITextView *)textView {
@@ -414,6 +624,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.attachmentPanel.backgroundColor = ZCInputBarColor();
     self.attachmentTopLine.backgroundColor = ZCSeparatorColor();
     self.emojiPanel.backgroundColor = [UIColor clearColor];
+    self.voicePanel.backgroundColor = [UIColor clearColor];
+    self.voiceStatusLabel.textColor = ZCMutedTextColor();
+    self.voiceHoldButton.backgroundColor = ZCPrimaryBlueColor();
 
     if (ZCIsFlatStyle()) {
         self.inputBar.backgroundColor = ZCInputBarColor();
@@ -437,6 +650,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.sendButton.backgroundColor = ZCPrimaryBlueColor();
         self.sendButton.layer.borderWidth = 0.0;
         self.sendButton.titleLabel.shadowColor = nil;
+        [self.voiceHoldButton setBackgroundImage:nil forState:UIControlStateNormal];
     } else {
         // iOS 5/6：输入栏整体拟物化，深色模式换一组暗色参数
         BOOL dark = ZCIsDarkModeEnabled();
@@ -484,6 +698,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.sendButton.layer.masksToBounds = NO;
         self.sendButton.titleLabel.shadowColor = [UIColor colorWithWhite:0.0 alpha:0.35];
         self.sendButton.titleLabel.shadowOffset = CGSizeMake(0.0, -1.0);
+        self.voiceHoldButton.backgroundColor = [UIColor clearColor];
+        [self.voiceHoldButton setBackgroundImage:ZCChatRoundedGradientImage(ZCShadedHex(sendBase, 36),
+                                                                            ZCShadedHex(sendBase, -24),
+                                                                            CGSizeMake(200.0, 40.0), 7.0)
+                                        forState:UIControlStateNormal];
     }
     [self updateAttachmentPanelAppearance];
     [self.tableView reloadData];
@@ -498,6 +717,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_voiceTimer invalidate];
+    _voiceRecorder.delegate = nil;
+    [_voiceRecorder stop];
 }
 
 - (id<ZCChatService>)service {
@@ -544,6 +766,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    if (self.voiceRecorder) [self discardVoiceRecording];
+    self.voiceTouchActive = NO;
     [self.view endEditing:YES];
     [[self service] setActivePeerID:nil];
 }
@@ -609,7 +833,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     CGFloat fieldHeight = textHeight + outerPaddingY * 2.0;
     CGFloat baseInputBarHeight = MAX(40.0, fieldHeight + 8.0);
     CGFloat attachmentHeight = self.attachmentPanelVisible
-        ? (self.emojiPanelVisible ? kZCAttachmentEmojiPanelHeight : kZCAttachmentFunctionPanelHeight) : 0.0;
+        ? (self.emojiPanelVisible ? kZCAttachmentEmojiPanelHeight
+           : (self.voicePanelVisible ? kZCAttachmentVoicePanelHeight : kZCAttachmentFunctionPanelHeight)) : 0.0;
     CGFloat inputBarHeight = baseInputBarHeight + attachmentHeight;
     CGFloat availableHeight = MAX(inputBarHeight, height - self.keyboardHeight);
     CGFloat inputBarTop = availableHeight - inputBarHeight;
@@ -653,6 +878,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.appDogeButton.frame = CGRectMake(featureWidth * 3.0, 4.0, featureWidth, 62.0);
     self.emojiPanel.frame = CGRectMake(0.0, kZCAttachmentFunctionPanelHeight,
                                        width, MAX(0.0, attachmentHeight - kZCAttachmentFunctionPanelHeight));
+    self.voicePanel.frame = self.emojiPanel.frame;
+    self.voiceStatusLabel.frame = CGRectMake(10.0, 10.0, width - 20.0, 20.0);
+    self.voiceHoldButton.frame = CGRectMake(MAX(12.0, (width - 200.0) / 2.0), 34.0,
+                                            MIN(200.0, width - 24.0), 40.0);
     CGFloat emojiWidth = width / 8.0;
     for (UIView *subview in self.emojiPanel.subviews) {
         if (![subview isKindOfClass:[UIButton class]]) continue;

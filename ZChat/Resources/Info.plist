@@ -17,11 +17,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>v261220-31</string>
+	<string>v261220-32</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>261220-31</string>
+	<string>261220-32</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
@@ -70,6 +70,8 @@
 			<true/>
 		</dict>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>录制并通过 ZChat 发送语音消息</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

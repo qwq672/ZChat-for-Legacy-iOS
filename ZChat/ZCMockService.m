@@ -495,6 +495,47 @@
     }
 }
 
+- (void)sendVoiceData:(NSData *)audioData
+            localPath:(NSString *)localPath
+             duration:(NSInteger)duration
+               toPeer:(NSString *)peerID
+           completion:(ZCSendCompletion)completion {
+    if (!self.loggedIn || audioData.length == 0 || !self.contactsByID[peerID]) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"语音或联系人无效"));
+        return;
+    }
+    self.seqCounter += 1;
+    ZCMessage *message = [[ZCMessage alloc] init];
+    message.messageID = [NSString stringWithFormat:@"mock-voice-%ld", (long)self.seqCounter];
+    message.clientSeq = self.seqCounter;
+    message.fromID = self.currentUserID;
+    message.toID = peerID;
+    message.senderName = self.currentUsername;
+    message.senderAvatar = self.currentUserAvatar;
+    message.text = localPath;
+    message.msgType = @"voice";
+    message.createdAt = [NSDate date];
+    [self.store upsertMessage:message forPeer:peerID];
+    [self refreshDerivedState];
+    [self notifyMessagesChangedForPeer:peerID];
+    [self notifyContactsChanged];
+    if (completion) completion(message, nil);
+}
+
+- (void)fetchAppDogeAppsWithKeyword:(NSString *)keyword completion:(ZCAppDogeAppsCompletion)completion {
+    NSArray *apps = @[@{@"id": @1, @"name": @"AppDoge 示例", @"version": @"1.0",
+                        @"size_text": @"1 MB", @"download_page": @"https://appdoge.cn/app/1"}];
+    if (completion) completion(apps, nil);
+}
+
+- (void)sendAppDogeApp:(NSDictionary *)app toPeer:(NSString *)peerID completion:(ZCSendCompletion)completion {
+    NSMutableDictionary *card = [app mutableCopy];
+    card[@"__zchat_app_card"] = @1;
+    NSData *data = ZCJSONSerializeObject(card);
+    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+    [self sendText:text toPeer:peerID completion:completion];
+}
+
 - (void)uploadAvatarData:(NSData *)jpegData
                localPath:(NSString *)localPath
               completion:(ZCAvatarCompletion)completion {

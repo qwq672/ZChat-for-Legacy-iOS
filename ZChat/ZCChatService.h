@@ -44,6 +44,7 @@ typedef void (^ZCPointHistoryCompletion)(NSArray *items, NSError *error);
 typedef void (^ZCRedeemCompletion)(NSInteger credit, NSError *error);
 typedef void (^ZCMiniAppsCompletion)(NSArray *mine, NSArray *all, NSError *error);
 typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
+typedef void (^ZCAppDogeAppsCompletion)(NSArray *apps, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -89,6 +90,15 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
             localPath:(NSString *)localPath
                toPeer:(NSString *)peerID
            completion:(ZCSendCompletion)completion;
+// 语音使用 AAC/M4A 数据与官方 voice JSON（url、duration），最长 15 秒。
+- (void)sendVoiceData:(NSData *)audioData
+            localPath:(NSString *)localPath
+             duration:(NSInteger)duration
+               toPeer:(NSString *)peerID
+           completion:(ZCSendCompletion)completion;
+// AppDoge 官方软件目录与 __zchat_app_card 文本消息。
+- (void)fetchAppDogeAppsWithKeyword:(NSString *)keyword completion:(ZCAppDogeAppsCompletion)completion;
+- (void)sendAppDogeApp:(NSDictionary *)app toPeer:(NSString *)peerID completion:(ZCSendCompletion)completion;
 - (void)uploadAvatarData:(NSData *)jpegData
                localPath:(NSString *)localPath
               completion:(ZCAvatarCompletion)completion;

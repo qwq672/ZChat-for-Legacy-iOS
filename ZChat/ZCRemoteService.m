@@ -216,6 +216,56 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
+- (void)postMultipartAction:(NSString *)action
+                     params:(NSDictionary *)params
+                  fileField:(NSString *)fileField
+                   fileName:(NSString *)fileName
+                   mimeType:(NSString *)mimeType
+                   fileData:(NSData *)fileData
+                 completion:(ZCActionCompletion)completion {
+    NSMutableDictionary *allParams = [NSMutableDictionary dictionary];
+    allParams[@"action"] = action ?: @"";
+    if (self.csrfToken.length > 0) allParams[@"csrf_token"] = self.csrfToken;
+    if (params) [allParams addEntriesFromDictionary:params];
+    [[ZCHTTPClient sharedClient] POSTMultipart:kZChatBaseURL
+                                    parameters:allParams
+                                     fileField:fileField
+                                      fileName:fileName
+                                      mimeType:mimeType
+                                      fileData:fileData
+                                       headers:[self actionHeaders]
+                                    completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        if (response.statusCode >= 500) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer,
+                [NSString stringWithFormat:@"服务器错误（%ld）", (long)response.statusCode]));
+            return;
+        }
+        NSDictionary *json = ZCJSONDictionaryFromData(data);
+        if (!json) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+            return;
+        }
+        id successValue = json[@"success"];
+        BOOL ok = [successValue isKindOfClass:[NSNumber class]] ? [successValue boolValue]
+            : ([successValue boolValue] || [[ZCStringValue(successValue) lowercaseString] isEqualToString:@"true"]);
+        if (!ok) {
+            NSString *message = ZCStringValue(json[@"msg"]);
+            if (ZCIsAuthErrorMessage(message)) {
+                if (self.loggedIn) [self notifySessionExpiredWithMessage:message.length > 0 ? message : @"登录已过期，请重新登录"];
+                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
+                return;
+            }
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, message.length > 0 ? message : @"请求失败"));
+            return;
+        }
+        if (completion) completion(json, nil);
+    }];
+}
+
 - (void)notifySessionExpiredWithMessage:(NSString *)message {
     [self stopTimers];
     [self closeSocketQuietly];
@@ -1189,6 +1239,164 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             completion(stored, nil);
         }
     }];
+}
+
+- (void)sendVoiceData:(NSData *)audioData
+            localPath:(NSString *)localPath
+             duration:(NSInteger)duration
+               toPeer:(NSString *)peerID
+           completion:(ZCSendCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (audioData.length == 0 || localPath.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"语音数据无效"));
+        return;
+    }
+    if (audioData.length > 1024 * 1024) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"语音太大，请缩短后重试"));
+        return;
+    }
+    ZCContact *contact = [self ensureContactForPeerIfOfficial:peerID];
+    if (!contact) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"联系人不存在"));
+        return;
+    }
+    duration = MAX(1, MIN(15, duration));
+    BOOL isGroup = ZCIsGroupChatKey(peerID);
+    self.seqCounter += 1;
+    NSInteger seq = self.seqCounter;
+    self.seqPeerMap[@(seq)] = peerID;
+
+    ZCMessage *optimistic = [[ZCMessage alloc] init];
+    optimistic.messageID = [NSString stringWithFormat:@"local-%ld", (long)seq];
+    optimistic.clientSeq = seq;
+    optimistic.fromID = self.currentUserID;
+    optimistic.toID = peerID;
+    optimistic.senderName = self.currentUsername;
+    optimistic.senderAvatar = self.currentUserAvatar;
+    optimistic.text = ZCJSONStringFromDictionary(@{@"url": localPath, @"duration": @(duration)});
+    optimistic.msgType = @"voice";
+    optimistic.createdAt = [NSDate date];
+    optimistic.pending = YES;
+    [self.store upsertMessage:optimistic forPeer:peerID];
+    [self updateContact:contact withMessage:optimistic];
+    [self sortContactsAndNotify:YES];
+    [self notifyMessagesChangedForPeer:peerID];
+
+    NSMutableDictionary *params = [NSMutableDictionary dictionaryWithObject:@(duration) forKey:@"duration"];
+    NSString *action = nil;
+    if (isGroup) {
+        action = @"upload_group_voice";
+        params[@"group_id"] = @([ZCChatIDFromKey(peerID) longLongValue]);
+    } else {
+        action = @"upload_private_voice";
+        params[@"receiver_id"] = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+    }
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [self postMultipartAction:action
+                       params:params
+                    fileField:@"audio_file"
+                     fileName:@"voice.m4a"
+                     mimeType:@"audio/mp4"
+                     fileData:audioData
+                   completion:^(NSDictionary *response, NSError *uploadError) {
+        ZCRemoteService *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        ZCMessage *stored = [strongSelf.store messageForPeer:peerID clientSeq:seq];
+        NSDictionary *data = [response isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSString *url = [data isKindOfClass:[NSDictionary class]] ? ZCStringValue(data[@"url"]) : @"";
+        if (uploadError || url.length == 0) {
+            if (stored) {
+                stored.pending = NO;
+                stored.failed = YES;
+                [strongSelf.store upsertMessage:stored forPeer:peerID];
+                [strongSelf notifyMessagesChangedForPeer:peerID];
+                [strongSelf notifyContactsChanged];
+            }
+            if (completion) completion(nil, uploadError ?: ZCMakeError(ZCChatServiceErrorProtocol, @"语音上传结果异常"));
+            return;
+        }
+        NSString *content = ZCJSONStringFromDictionary(@{@"url": url, @"duration": @(duration)});
+        if (stored) {
+            stored.text = content;
+            stored.pending = YES;
+            stored.failed = NO;
+            [strongSelf.store upsertMessage:stored forPeer:peerID];
+        } else {
+            stored = optimistic;
+            stored.text = content;
+        }
+        ZCContact *currentContact = strongSelf.contactsByID[peerID];
+        if (currentContact) [strongSelf updateContact:currentContact withMessage:stored];
+        [strongSelf sortContactsAndNotify:YES];
+        [strongSelf notifyMessagesChangedForPeer:peerID];
+
+        NSTimer *timer = [NSTimer timerWithTimeInterval:30.0 target:strongSelf selector:@selector(ackTimerFired:)
+                                               userInfo:@(seq) repeats:NO];
+        strongSelf.ackTimers[@(seq)] = timer;
+        ZCAddTimerToMainRunLoop(timer);
+        NSDictionary *frame = nil;
+        if (isGroup) {
+            frame = @{@"type": @"send_group", @"group_id": @([ZCChatIDFromKey(peerID) longLongValue]),
+                      @"msg_type": @"voice", @"content": content, @"client_seq": @(seq)};
+        } else {
+            id receiverValue = ZCIsDigits(peerID) ? @([peerID longLongValue]) : peerID;
+            frame = @{@"type": @"send_private", @"receiver_id": receiverValue,
+                      @"msg_type": @"voice", @"content": content, @"client_seq": @(seq)};
+        }
+        [strongSelf sendWebSocketFrameOrQueue:frame];
+        if (completion) completion(stored, nil);
+    }];
+}
+
+- (void)fetchAppDogeAppsWithKeyword:(NSString *)keyword completion:(ZCAppDogeAppsCompletion)completion {
+    NSString *query = ZCFormEncodeParameters(@{@"q": [keyword stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @""});
+    NSString *url = [@"https://appdoge.cn/api/public.php" stringByAppendingString:query.length > 0 ? [@"?" stringByAppendingString:query] : @""];
+    [[ZCHTTPClient sharedClient] GET:url headers:@{@"Accept": @"application/json"} completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *json = ZCJSONDictionaryFromData(data);
+        if (response.statusCode < 200 || response.statusCode >= 300 || ![json[@"ok"] boolValue]) {
+            id rawError = [json isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
+            NSString *message = [rawError isKindOfClass:[NSDictionary class]] ? ZCStringValue(rawError[@"message"]) : ZCStringValue(rawError);
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, message.length > 0 ? message : @"AppDoge 软件列表加载失败"));
+            return;
+        }
+        NSArray *apps = [json[@"apps"] isKindOfClass:[NSArray class]] ? json[@"apps"] : @[];
+        if (completion) completion(apps, nil);
+    }];
+}
+
+- (void)sendAppDogeApp:(NSDictionary *)app toPeer:(NSString *)peerID completion:(ZCSendCompletion)completion {
+    NSInteger appID = [app[@"id"] integerValue];
+    NSString *name = [ZCStringValue(app[@"name"]) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (appID <= 0 || name.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"软件信息不完整"));
+        return;
+    }
+    NSString *iconURL = ZCStringValue(app[@"icon_url"]);
+    NSString *downloadPage = ZCStringValue(app[@"download_page"]);
+    if (![iconURL hasPrefix:@"http://"] && ![iconURL hasPrefix:@"https://"]) iconURL = @"";
+    if (![downloadPage hasPrefix:@"http://"] && ![downloadPage hasPrefix:@"https://"]) downloadPage = @"";
+    NSDictionary *card = @{@"__zchat_app_card": @1,
+                           @"id": @(appID),
+                           @"name": [name substringToIndex:MIN(120, name.length)],
+                           @"icon_url": iconURL,
+                           @"version": [ZCStringValue(app[@"version"]) substringToIndex:MIN(40, ZCStringValue(app[@"version"]).length)],
+                           @"size_text": [ZCStringValue(app[@"size_text"]) substringToIndex:MIN(40, ZCStringValue(app[@"size_text"]).length)],
+                           @"downloads": @(MAX(0, [app[@"downloads"] integerValue])),
+                           @"download_page": downloadPage,
+                           @"updated_at": [ZCStringValue(app[@"updated_at"]) substringToIndex:MIN(32, ZCStringValue(app[@"updated_at"]).length)]};
+    NSString *content = ZCJSONStringFromDictionary(card);
+    if (content.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"软件卡片编码失败"));
+        return;
+    }
+    [self sendText:content toPeer:peerID completion:completion];
 }
 
 - (void)uploadAvatarData:(NSData *)jpegData
