@@ -96,7 +96,11 @@
 
 - (void)keyboardWillChange:(NSNotification *)notification {
     // 只调 contentInset，让长文本能滚到键盘上方；布局交给系统
-    CGRect keyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    NSValue *frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
+    CGRect keyboardFrame = CGRectZero;
+    if ([frameValue isKindOfClass:[NSValue class]]) {
+        [frameValue getValue:&keyboardFrame];
+    }
     keyboardFrame = [self.view convertRect:keyboardFrame fromView:nil];
     CGFloat overlap = CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(keyboardFrame);
     CGFloat inset = MAX(0.0, overlap);

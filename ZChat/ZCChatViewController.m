@@ -920,7 +920,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 #pragma mark - Keyboard
 
 - (void)keyboardWillShow:(NSNotification *)notification {
-    CGRect keyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    NSValue *frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
+    CGRect keyboardFrame = CGRectZero;
+    if ([frameValue isKindOfClass:[NSValue class]]) {
+        [frameValue getValue:&keyboardFrame];
+    }
     keyboardFrame = [self.view convertRect:keyboardFrame fromView:nil];
     CGFloat covered = MAX(0.0, self.view.bounds.size.height - CGRectGetMinY(keyboardFrame));
     self.keyboardHeight = covered;
