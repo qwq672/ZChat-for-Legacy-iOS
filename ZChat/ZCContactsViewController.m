@@ -334,6 +334,7 @@
     id<ZCChatService> service = [self service];
     if (!service) {
         self.statusLabel.text = @"未登录";
+        self.statusLabel.textColor = ZCMutedTextColor();
         return;
     }
     NSString *mode = [ZCChatClient sharedClient].mode;

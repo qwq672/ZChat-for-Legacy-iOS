@@ -34,9 +34,13 @@ static NSString *ZCJuboTimeString(NSDate *date) {
     if (delta < 3600) return [NSString stringWithFormat:@"%d 分钟前", (int)(delta / 60)];
     if (delta < 86400) return [NSString stringWithFormat:@"%d 小时前", (int)(delta / 3600)];
     if (delta < 86400 * 7) return [NSString stringWithFormat:@"%d 天前", (int)(delta / 86400)];
-    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-    [formatter setLocale:[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"]];
-    [formatter setDateFormat:@"yyyy-MM-dd"];
+    static NSDateFormatter *formatter = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        formatter = [[NSDateFormatter alloc] init];
+        [formatter setLocale:[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"]];
+        [formatter setDateFormat:@"yyyy-MM-dd"];
+    });
     return [formatter stringFromDate:date];
 }
 
@@ -255,6 +259,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @interface ZCJuboViewController () <UITableViewDataSource, UITableViewDelegate, ZCJuboCellDelegate, UIActionSheetDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableArray *posts;
+@property (nonatomic, strong) NSMutableDictionary *heightCache;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) UIView *footerView;
 @property (nonatomic, strong) UIActivityIndicatorView *footerSpinner;
@@ -282,6 +287,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     ZCConfigureViewControllerForBars(self);
     self.title = @"巨博";
     self.posts = [NSMutableArray array];
+    self.heightCache = [NSMutableDictionary dictionary];
     self.minID = @"";
     self.hasMore = YES;
 
@@ -429,7 +435,11 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 }
 
 - (void)loadJuboReset:(BOOL)reset {
-    if (self.loading) return;
+    if (self.loading) {
+        // 正在加载时若用户再次下拉，及时结束刷新态，避免头部一直转圈
+        [self.pullHeader endRefreshing];
+        return;
+    }
     if (!reset && !self.hasMore) return;
     self.loading = YES;
     [self updateFooterState];
@@ -455,6 +465,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         }
         if (reset) {
             [strongSelf.posts removeAllObjects];
+            [strongSelf.heightCache removeAllObjects];
             strongSelf.minID = @"";
         }
         NSArray *items = posts ?: @[];
@@ -535,6 +546,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
             }
         }
         [strongSelf.posts removeObjectsInArray:toRemove];
+        [strongSelf.heightCache removeAllObjects];
         strongSelf.emptyLabel.hidden = strongSelf.posts.count > 0;
         [strongSelf.tableView reloadData];
         [ZCHUD showToastWithText:@"已删除"];
@@ -579,7 +591,14 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if ((NSUInteger)indexPath.row >= self.posts.count) return 60.0;
     ZCJuboPost *post = [self.posts objectAtIndex:(NSUInteger)indexPath.row];
-    ZCJuboCellLayout layout = ZCJuboComputeLayout(post, tableView.bounds.size.width, post.mine);
+    CGFloat width = tableView.bounds.size.width;
+    NSString *key = [NSString stringWithFormat:@"%@-%lx-%lu-%d-%.1f", post.postID ?: @"",
+                     (unsigned long)[(post.content ?: @"") hash],
+                     (unsigned long)post.images.count, post.mine ? 1 : 0, width];
+    NSNumber *cached = [self.heightCache objectForKey:key];
+    if (cached) return [cached doubleValue];
+    ZCJuboCellLayout layout = ZCJuboComputeLayout(post, width, post.mine);
+    [self.heightCache setObject:@(layout.cellHeight) forKey:key];
     return layout.cellHeight;
 }
 

@@ -206,6 +206,10 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 @property (nonatomic, copy) NSString *currentImageContent;
 @property (nonatomic, assign) BOOL outgoing;
 @property (nonatomic, assign) BOOL isGroup;
+// 复用最近一次计算好的布局，避免同一宽度下重复测量文本
+@property (nonatomic, assign) ZCMessageLayout cachedLayout;
+@property (nonatomic, assign) CGFloat cachedLayoutWidth;
+@property (nonatomic, assign) BOOL hasCachedLayout;
 @end
 
 @implementation ZCMessageCell
@@ -353,6 +357,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.currentImageContent = nil;
+    self.hasCachedLayout = NO;
     self.messageImageView.image = nil;
     [self.imageSpinner stopAnimating];
     self.imageSpinner.hidden = YES;
@@ -379,6 +384,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.message = message;
     self.outgoing = outgoing;
     self.isGroup = isGroup;
+    self.hasCachedLayout = NO;
     self.bubbleView.outgoing = outgoing;
     self.bubbleView.recalled = message.recalled;
     self.senderLabel.textColor = ZCMutedTextColor();
@@ -536,7 +542,15 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     if (!self.message) {
         return;
     }
-    ZCMessageLayout layout = ZCComputeMessageLayoutForMessage(self.message, self.outgoing, self.isGroup, width);
+    ZCMessageLayout layout;
+    if (self.hasCachedLayout && fabs(width - self.cachedLayoutWidth) < 0.5) {
+        layout = self.cachedLayout;
+    } else {
+        layout = ZCComputeMessageLayoutForMessage(self.message, self.outgoing, self.isGroup, width);
+        self.cachedLayout = layout;
+        self.cachedLayoutWidth = width;
+        self.hasCachedLayout = YES;
+    }
     self.avatarLabel.frame = layout.avatarFrame;
     self.avatarImageView.frame = layout.avatarFrame;
     self.bubbleView.frame = layout.bubbleFrame;

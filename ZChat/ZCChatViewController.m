@@ -55,6 +55,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, assign) BOOL memberPanelLoading;
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, copy) NSString *peerName;
+// 单聊对端头像缓存：避免每个 cell 都线性扫描全部联系人
+@property (nonatomic, copy) NSString *peerAvatarPath;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) ZCPullRefreshHeader *historyHeader;
 @property (nonatomic, assign) BOOL loadingHistory;
@@ -72,6 +74,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, strong) UIButton *appDogeButton;
 @property (nonatomic, strong) UIButton *sendButton;
 @property (nonatomic, strong) UIView *attachmentPanel;
+@property (nonatomic, strong) UIImageView *attachmentPanelBackgroundView;
 @property (nonatomic, strong) UIView *attachmentTopLine;
 @property (nonatomic, strong) UIView *emojiPanel;
 @property (nonatomic, strong) UIView *voicePanel;
@@ -268,14 +271,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (UIButton *)attachmentButtonWithTitle:(NSString *)title
                                  action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.titleLabel.font = [UIFont systemFontOfSize:10.0];
-    button.titleLabel.textAlignment = NSTextAlignmentCenter;
     button.imageView.contentMode = UIViewContentModeScaleAspectFit;
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
-    button.imageEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 20.0, 0.0);
-    button.titleEdgeInsets = UIEdgeInsetsMake(38.0, -24.0, 0.0, 0.0);
     button.adjustsImageWhenHighlighted = NO;
-    [button setTitle:title forState:UIControlStateNormal];
+    // 只保留图标：原文字改作无障碍标签，视觉上更干净
+    button.accessibilityLabel = title;
     if (action) {
         [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     }
@@ -286,6 +286,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.attachmentPanel = [[UIView alloc] initWithFrame:CGRectZero];
     self.attachmentPanel.hidden = YES;
     self.attachmentPanel.clipsToBounds = YES;
+    // iOS 6 拟物：功能面板也铺金属渐变底图，与输入栏保持一体感
+    self.attachmentPanelBackgroundView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    self.attachmentPanelBackgroundView.contentMode = UIViewContentModeScaleToFill;
+    [self.attachmentPanel addSubview:self.attachmentPanelBackgroundView];
     self.attachmentTopLine = [[UIView alloc] initWithFrame:CGRectZero];
     [self.attachmentPanel addSubview:self.attachmentTopLine];
 
@@ -362,12 +366,6 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                       forState:UIControlStateNormal];
     [self.appDogeButton setImage:ZCTintedImage([UIImage imageNamed:@"chat_appdoge"], normalColor)
                         forState:UIControlStateNormal];
-    [self.emojiButton setTitleColor:self.emojiPanelVisible ? selectedColor : normalColor
-                           forState:UIControlStateNormal];
-    [self.imageButton setTitleColor:self.imageFlowActive ? selectedColor : normalColor
-                           forState:UIControlStateNormal];
-    [self.voiceButton setTitleColor:self.voicePanelVisible ? selectedColor : normalColor forState:UIControlStateNormal];
-    [self.appDogeButton setTitleColor:normalColor forState:UIControlStateNormal];
     self.voiceButton.alpha = 1.0;
     self.appDogeButton.alpha = 1.0;
     [self setIconGlowForButton:self.plusButton selected:self.attachmentPanelVisible];
@@ -375,6 +373,36 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self setIconGlowForButton:self.imageButton selected:self.imageFlowActive];
     [self setIconGlowForButton:self.voiceButton selected:self.voicePanelVisible];
     [self setIconGlowForButton:self.appDogeButton selected:NO];
+
+    // 功能按钮：iOS 6 及以下用经典 3D 渐变圆角按钮；扁平系统保持简洁透明
+    NSArray *featureButtons = @[self.emojiButton, self.imageButton, self.voiceButton, self.appDogeButton];
+    if (ZCIsFlatStyle()) {
+        for (UIButton *button in featureButtons) {
+            [button setBackgroundImage:nil forState:UIControlStateNormal];
+            [button setBackgroundImage:nil forState:UIControlStateHighlighted];
+            button.backgroundColor = [UIColor clearColor];
+            button.layer.borderWidth = 0.0;
+            button.layer.cornerRadius = 0.0;
+        }
+    } else {
+        BOOL dark = ZCIsDarkModeEnabled();
+        unsigned int base = dark ? 0x4A4A4F : 0xEDF0F5;
+        CGSize buttonSize = CGSizeMake(48.0, 48.0);
+        UIImage *normalBg = ZCChatRoundedGradientImage(ZCShadedHex(base, 22),
+                                                       ZCShadedHex(base, -22),
+                                                       buttonSize, 12.0);
+        UIImage *pressedBg = ZCChatRoundedGradientImage(ZCShadedHex(base, -8),
+                                                        ZCShadedHex(base, -40),
+                                                        buttonSize, 12.0);
+        for (UIButton *button in featureButtons) {
+            [button setBackgroundImage:normalBg forState:UIControlStateNormal];
+            [button setBackgroundImage:pressedBg forState:UIControlStateHighlighted];
+            button.backgroundColor = [UIColor clearColor];
+            button.layer.cornerRadius = 12.0;
+            button.layer.borderWidth = 0.5;
+            button.layer.borderColor = ZCColorFromHex(ZCShadedHex(base, -55)).CGColor;
+        }
+    }
 }
 
 - (void)setAttachmentPanelVisible:(BOOL)visible
@@ -559,7 +587,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     NSString *peerID = self.peerID;
     id<ZCChatService> service = [self service];
     if (!service) {
+        self.voiceHoldButton.enabled = YES;
         self.voiceStatusLabel.text = @"当前未连接，暂时无法发送";
+        if (localPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
         return;
     }
     [ZCHUD showWithText:@"正在发送语音…"];
@@ -628,6 +658,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.historyHeader applyTheme];
 
     self.attachmentPanel.backgroundColor = ZCInputBarColor();
+    self.attachmentPanelBackgroundView.hidden = YES;
     self.attachmentTopLine.backgroundColor = ZCSeparatorColor();
     self.emojiPanel.backgroundColor = [UIColor clearColor];
     self.voicePanel.backgroundColor = [UIColor clearColor];
@@ -667,6 +698,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.inputTopLine.hidden = YES;
         self.inputBarBackgroundView.hidden = NO;
         self.inputBarBackgroundView.image = ZCInputBarBackgroundImage();
+
+        // 功能面板：沿用同款金属渐变底图，与输入栏构成 iOS 6 风格的整体工具条
+        self.attachmentPanel.backgroundColor = [UIColor clearColor];
+        self.attachmentPanelBackgroundView.hidden = NO;
+        self.attachmentPanelBackgroundView.image = ZCInputBarBackgroundImage();
 
         // 输入框：凹槽样式（描边 + 轻微顶部内阴影）
         self.textFieldBackgroundView.hidden = NO;
@@ -876,12 +912,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.sendButton.frame = CGRectMake(width - 66.0, controlY, 58.0, controlHeight);
 
     self.attachmentPanel.frame = CGRectMake(0.0, baseInputBarHeight, width, attachmentHeight);
+    self.attachmentPanelBackgroundView.frame = self.attachmentPanel.bounds;
     self.attachmentTopLine.frame = CGRectMake(0.0, 0.0, width, 0.5);
+    // 功能按钮改为纯图标 + 居中方形（iOS 6 拟物按钮），触控区 48pt
     CGFloat featureWidth = width / 4.0;
-    self.emojiButton.frame = CGRectMake(0.0, 4.0, featureWidth, 62.0);
-    self.imageButton.frame = CGRectMake(featureWidth, 4.0, featureWidth, 62.0);
-    self.voiceButton.frame = CGRectMake(featureWidth * 2.0, 4.0, featureWidth, 62.0);
-    self.appDogeButton.frame = CGRectMake(featureWidth * 3.0, 4.0, featureWidth, 62.0);
+    CGFloat featureSide = 48.0;
+    CGFloat featureY = MAX(0.0, floor((kZCAttachmentFunctionPanelHeight - featureSide) / 2.0));
+    CGFloat featureInset = MAX(0.0, floor((featureWidth - featureSide) / 2.0));
+    self.emojiButton.frame = CGRectMake(featureInset, featureY, featureSide, featureSide);
+    self.imageButton.frame = CGRectMake(featureWidth + featureInset, featureY, featureSide, featureSide);
+    self.voiceButton.frame = CGRectMake(featureWidth * 2.0 + featureInset, featureY, featureSide, featureSide);
+    self.appDogeButton.frame = CGRectMake(featureWidth * 3.0 + featureInset, featureY, featureSide, featureSide);
     self.emojiPanel.frame = CGRectMake(0.0, kZCAttachmentFunctionPanelHeight,
                                        width, MAX(0.0, attachmentHeight - kZCAttachmentFunctionPanelHeight));
     self.voicePanel.frame = self.emojiPanel.frame;
@@ -924,6 +965,18 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (void)reloadMessagesFromStore {
     NSArray *messages = [[self service] messagesForPeer:self.peerID];
     self.messages = messages ?: @[];
+    if (!ZCIsGroupChatKey(self.peerID)) {
+        NSString *peerAvatar = nil;
+        for (ZCContact *contact in [[self service] contacts]) {
+            if ([contact.userID isEqualToString:self.peerID]) {
+                peerAvatar = contact.avatarPath;
+                break;
+            }
+        }
+        self.peerAvatarPath = peerAvatar;
+    } else {
+        self.peerAvatarPath = nil;
+    }
     [self.tableView reloadData];
 }
 
@@ -1506,12 +1559,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             avatarName = message.senderName.length > 0 ? message.senderName : @"群成员";
         } else {
             if (avatarPath.length == 0) {
-                for (ZCContact *contact in service.contacts) {
-                    if ([contact.userID isEqualToString:self.peerID]) {
-                        avatarPath = contact.avatarPath;
-                        break;
-                    }
-                }
+                avatarPath = self.peerAvatarPath;
             }
             avatarName = message.senderName.length > 0 ? message.senderName : (self.peerName.length > 0 ? self.peerName : self.peerID);
         }
