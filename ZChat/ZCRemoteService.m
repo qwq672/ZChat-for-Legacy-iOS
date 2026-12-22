@@ -990,6 +990,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         NSDictionary *data = response[@"data"];
         NSDictionary *statuses = [data isKindOfClass:[NSDictionary class]] && [data[@"statuses"] isKindOfClass:[NSDictionary class]] ? data[@"statuses"] : nil;
         if ([statuses isKindOfClass:[NSDictionary class]]) {
+            BOOL onlineStatusChanged = NO;
             for (id key in statuses) {
                 NSString *uid = ZCStringValue(key);
                 ZCContact *contact = self.contactsByID[uid];
@@ -998,14 +999,21 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                     continue;
                 }
                 BOOL invisible = [status[@"invisible"] isKindOfClass:[NSNumber class]] ? [status[@"invisible"] boolValue] : NO;
-                contact.online = [status[@"online"] boolValue] && !invisible;
+                BOOL newOnline = [status[@"online"] boolValue] && !invisible;
+                if (contact.online != newOnline) {
+                    onlineStatusChanged = YES;
+                }
+                contact.online = newOnline;
                 NSString *lastActiveString = ZCStringValue(status[@"last_active"]);
                 NSDate *lastActive = ZCParseServerDate(lastActiveString);
                 if (lastActive) {
                     contact.lastActive = lastActive;
                 }
             }
-            [self notifyContactsChanged];
+            // 每 60s 的在线状态轮询只有在好友上下线变化时才广播刷表，减少列表无意义的 reloadData 抖动。
+            if (onlineStatusChanged) {
+                [self notifyContactsChanged];
+            }
         }
         if (completion) completion(nil);
     }];

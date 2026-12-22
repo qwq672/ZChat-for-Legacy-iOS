@@ -174,6 +174,10 @@ void ZCSetNoticeEnabled(BOOL enabled) {
 
 // 站点公告：同一内容只弹一次，可在「我」页面永久关闭
 - (void)maybeShowSiteNotice:(NSNotification *)notification {
+    [self maybeShowSiteNoticeWithAttempt:0];
+}
+
+- (void)maybeShowSiteNoticeWithAttempt:(NSInteger)attempt {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!ZCNoticeEnabled()) return;
         NSString *notice = [ZCChatClient sharedClient].service.siteNotice;
@@ -181,6 +185,16 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         NSString *key = [NSString stringWithFormat:@"%lu", (unsigned long)notice.hash];
         NSString *seen = [[NSUserDefaults standardUserDefaults] stringForKey:kZCNoticeSeenKeyDefaultsKey];
         if ([seen isEqualToString:key]) return;
+        // 只在主 Tab 界面稳定建立后再弹公告；登录转场/splash 阶段先延迟重试，避免弹窗被转场吞掉或压在错误窗口层上。
+        if (![self.window.rootViewController isKindOfClass:[UITabBarController class]] ||
+            self.window.rootViewController.view.window == nil) {
+            if (attempt < 10) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self maybeShowSiteNoticeWithAttempt:attempt + 1];
+                });
+            }
+            return;
+        }
         [[NSUserDefaults standardUserDefaults] setObject:key forKey:kZCNoticeSeenKeyDefaultsKey];
         [[NSUserDefaults standardUserDefaults] synchronize];
         ZCShowAlert(@"公告", notice);

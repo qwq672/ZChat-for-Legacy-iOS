@@ -385,12 +385,15 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 
 - (void)clearCache {
     [self.memoryCache removeAllObjects];
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    NSArray *files = [fileManager contentsOfDirectoryAtPath:self.cacheDirectory error:NULL];
-    for (NSString *file in files) {
-        NSString *path = [self.cacheDirectory stringByAppendingPathComponent:file];
-        [fileManager removeItemAtPath:path error:NULL];
-    }
+    // 文件删除放到解码串行队列：不在主线程逐文件删除造成卡顿，同时与进行中的缓存写入串行化避免边删边写竞争。
+    [self.decodeQueue addOperationWithBlock:^{
+        NSFileManager *fileManager = [NSFileManager defaultManager];
+        NSArray *files = [fileManager contentsOfDirectoryAtPath:self.cacheDirectory error:NULL];
+        for (NSString *file in files) {
+            NSString *path = [self.cacheDirectory stringByAppendingPathComponent:file];
+            [fileManager removeItemAtPath:path error:NULL];
+        }
+    }];
 }
 
 + (NSString *)saveUploadImageData:(NSData *)data {

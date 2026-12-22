@@ -616,8 +616,32 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (player) {
         player.delegate = nil;
         [player stop];
+        // 手动停止不会回调 audioPlayerDidFinishPlaying，这里同步释放音频会话，避免后台占用影响下次录音/播放切换。
+        [[AVAudioSession sharedInstance] setActive:NO error:NULL];
     }
     [self refreshVoiceStatesInVisibleCells];
+}
+
+- (NSString *)voiceCachePathForURLString:(NSString *)absoluteURL {
+    if (absoluteURL.length == 0) {
+        return nil;
+    }
+    NSString *cache = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *dir = [cache stringByAppendingPathComponent:@"ZChatVoiceCache"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    return [dir stringByAppendingPathComponent:[ZCStableHashHex(absoluteURL) stringByAppendingString:@".audio"]];
+}
+
+- (void)cacheVoiceData:(NSData *)data forAbsoluteURL:(NSString *)absoluteURL {
+    if (data.length == 0 || data.length > 2 * 1024 * 1024) {
+        return;
+    }
+    NSString *path = [self voiceCachePathForURLString:absoluteURL];
+    if (path.length > 0) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            [data writeToFile:path atomically:YES];
+        });
+    }
 }
 
 - (void)toggleVoicePlaybackForMessage:(ZCMessage *)message {
@@ -652,6 +676,15 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [ZCHUD showToastWithText:@"语音消息不可用"];
         return;
     }
+    // 已缓存过的语音直接从本地读，秒播且不重复消耗流量（断网也能重听）。
+    NSString *cachePath = [self voiceCachePathForURLString:absolute];
+    if (cachePath.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:cachePath]) {
+        NSData *cachedData = [NSData dataWithContentsOfFile:cachePath];
+        if (cachedData.length > 0) {
+            [self playVoiceData:cachedData messageID:messageID];
+            return;
+        }
+    }
     self.voiceLoadingMessageID = messageID;
     [self refreshVoiceStatesInVisibleCells];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
@@ -659,9 +692,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [[ZCHTTPClient sharedClient] GET:absolute headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
         ZCChatViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
+        BOOL ok = !error && response.statusCode >= 200 && response.statusCode < 300 && data.length > 0;
+        // 即便用户等待中途点了别处取消本次播放，下载成功的语音仍写入缓存供下次秒播。
+        if (ok) {
+            [strongSelf cacheVoiceData:data forAbsoluteURL:absolute];
+        }
         if (![strongSelf.voiceLoadingMessageID isEqualToString:messageID]) return;
         strongSelf.voiceLoadingMessageID = nil;
-        BOOL ok = !error && response.statusCode >= 200 && response.statusCode < 300 && data.length > 0;
         if (!ok) {
             [strongSelf refreshVoiceStatesInVisibleCells];
             [ZCHUD showToastWithText:@"语音加载失败，请检查网络"];
@@ -837,7 +874,16 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             [strongSelf setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
             [service sendVoiceData:audioData localPath:localPath duration:finalDuration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
                 [ZCHUD hide];
-                if (error) ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
+                if (error) {
+                    ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
+                } else if (message.text.length > 0) {
+                    // 上传成功后消息里的 url 已换成服务器地址，把本地录音按该 URL 写入缓存，自己回听无需重新联网下载。
+                    NSString *remoteURL = [ZCParseVoiceContent(message.text) objectForKey:@"url"];
+                    NSString *abs = [ZCImageLoader absoluteImageURLStringForContent:remoteURL];
+                    if (abs.length > 0) {
+                        [strongSelf cacheVoiceData:audioData forAbsoluteURL:abs];
+                    }
+                }
             }];
         });
     });

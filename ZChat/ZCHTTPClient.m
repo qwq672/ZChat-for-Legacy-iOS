@@ -6,6 +6,9 @@
 #import "ZCTransportLog.h"
 #import <Security/Security.h>
 
+// 老设备（如 256MB RAM 的 iPhone 3GS / iPod touch 4）防单次响应无限缓冲导致 OOM 闪退。
+static const NSUInteger kZCHTTPMaxBufferedBytes = 32 * 1024 * 1024;
+
 // iOS 7 以下系统 TLS 栈（SecureTransport）过旧：直接用 mbedTLS 传输。
 // iOS 7+ 默认走系统栈，但一旦遇到 SSL/TLS 相关错误则自动回落 mbedTLS
 // （mbedTLS 使用内置的最新根证书，不受系统根证书过期影响）。
@@ -113,14 +116,33 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
     return request;
 }
 
+
 - (void)connection:(NSURLConnection *)connection didReceiveResponse:(NSURLResponse *)response {
+    if (self.finished) {
+        return;
+    }
     if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
         self.response = (NSHTTPURLResponse *)response;
     }
     [self.buffer setLength:0];
+    long long expectedLength = [response expectedContentLength];
+    if (expectedLength > 0 && (unsigned long long)expectedLength > kZCHTTPMaxBufferedBytes) {
+        [connection cancel];
+        self.connection = nil;
+        [self finishWithError:ZCMakeError(ZCChatServiceErrorNetwork, @"响应数据过大")];
+    }
 }
 
 - (void)connection:(NSURLConnection *)connection didReceiveData:(NSData *)data {
+    if (self.finished) {
+        return;
+    }
+    if (self.buffer.length + data.length > kZCHTTPMaxBufferedBytes) {
+        [connection cancel];
+        self.connection = nil;
+        [self finishWithError:ZCMakeError(ZCChatServiceErrorNetwork, @"响应数据过大")];
+        return;
+    }
     [self.buffer appendData:data];
 }
 

@@ -318,6 +318,7 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
 
 @interface ZCMbedTLSHTTPTransport ()
 @property (nonatomic, strong) NSOperationQueue *operationQueue;
+@property (nonatomic, strong) NSOperationQueue *downloadQueue;
 @property (nonatomic, strong) NSMutableDictionary *idleConnections;
 @end
 
@@ -338,9 +339,12 @@ static int ZCMbedConnectSocket(NSString *host, NSUInteger port, NSError **error)
         // Bounded concurrency: blocking I/O on an unbounded GCD concurrent
         // queue can exhaust the worker thread pool when many image requests
         // fire at once, starving later requests entirely.
+        // 图片/语音等大文件下载走独立队列，避免占满槽位把 API 请求卡在队列里。
         _operationQueue = [[NSOperationQueue alloc] init];
+        _downloadQueue = [[NSOperationQueue alloc] init];
         BOOL legacy = [[[UIDevice currentDevice] systemVersion] compare:@"7.0" options:NSNumericSearch] == NSOrderedAscending;
-        _operationQueue.maxConcurrentOperationCount = legacy ? 2 : 4;
+        _operationQueue.maxConcurrentOperationCount = 4;
+        _downloadQueue.maxConcurrentOperationCount = legacy ? 2 : 4;
         _idleConnections = [NSMutableDictionary dictionary];
     }
     return self;
@@ -411,7 +415,13 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
         return;
     }
     NSURLRequest *capturedRequest = request;
-    [self.operationQueue addOperationWithBlock:^{
+    NSString *method = capturedRequest.HTTPMethod.length > 0 ? capturedRequest.HTTPMethod : @"GET";
+    NSString *accept = [[capturedRequest valueForHTTPHeaderField:@"Accept"] lowercaseString] ?: @"";
+    BOOL isDownload = [method isEqualToString:@"GET"] &&
+        ([capturedRequest.URL.path rangeOfString:@"storage/"].location != NSNotFound ||
+         [accept hasPrefix:@"image/"] || [accept hasPrefix:@"audio/"]);
+    NSOperationQueue *targetQueue = isDownload ? self.downloadQueue : self.operationQueue;
+    [targetQueue addOperationWithBlock:^{
         NSDate *start = [NSDate date];
         NSMutableString *debug = [NSMutableString string];
         NSData *data = nil;
