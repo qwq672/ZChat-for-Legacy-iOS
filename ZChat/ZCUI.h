@@ -17,6 +17,8 @@ void ZCSetMessageNotificationsEnabled(BOOL enabled);
 
 UIColor *ZCColorFromHex(unsigned int hex);
 UIColor *ZCPrimaryBlueColor(void);
+UIColor *ZCNavigationBarTitleColor(void);
+void ZCApplyStatusBarAppearance(void);
 UIColor *ZCLightBackgroundColor(void);
 UIColor *ZCTextColor(void);
 UIColor *ZCMutedTextColor(void);

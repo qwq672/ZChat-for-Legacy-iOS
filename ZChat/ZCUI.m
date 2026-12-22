@@ -95,6 +95,31 @@ UIColor *ZCPrimaryBlueColor(void) {
     return ZCColorFromHex(ZCIsDarkModeEnabled() ? 0x4A9BFF : 0x2E7CF6);
 }
 
+// 顶栏标题颜色：iOS 5/6 黑色拟物顶栏恒白字；iOS 7+ 系统顶栏浅色黑字 / 深色白字
+UIColor *ZCNavigationBarTitleColor(void) {
+    if (!ZCIsFlatStyle()) {
+        return [UIColor whiteColor];
+    }
+    return ZCTextColor();
+}
+
+// 状态栏文字：iOS 5/6 顶栏恒黑 -> 白色文字；iOS 7+ 浅色模式默认深色、深色模式白色
+void ZCApplyStatusBarAppearance(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (![app respondsToSelector:@selector(setStatusBarStyle:)]) {
+        return;
+    }
+    UIStatusBarStyle style;
+    if (!ZCIsFlatStyle()) {
+        style = UIStatusBarStyleBlackOpaque;
+    } else {
+        style = ZCIsDarkModeEnabled() ? UIStatusBarStyleLightContent : UIStatusBarStyleDefault;
+    }
+    if (app.statusBarStyle != style) {
+        [app setStatusBarStyle:style];
+    }
+}
+
 UIColor *ZCLightBackgroundColor(void) {
     BOOL dark = ZCIsDarkModeEnabled();
     if (ZCIsFlatStyle()) {
@@ -356,36 +381,35 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     }
     BOOL flat = ZCIsFlatStyle();
     BOOL dark = ZCIsDarkModeEnabled();
-    bar.translucent = NO;
-    // 浅色模式：近白浅灰顶栏（微信浅色风格）+ 深色标题；深色模式保持黑色顶栏 + 白色标题
-    bar.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
-    UIColor *titleColor = dark ? ZCColorFromHex(0xF2F2F7) : ZCColorFromHex(0x1C1C1E);
+    // 标题颜色：iOS 5/6 黑色拟物顶栏恒白字；iOS 7+ 系统顶栏浅色黑字 / 深色白字
+    UIColor *titleColor = ZCNavigationBarTitleColor();
     if ([bar respondsToSelector:@selector(setTitleTextAttributes:)]) {
         NSString *titleColorKey = flat ? NSForegroundColorAttributeName : UITextAttributeTextColor;
         [bar setTitleTextAttributes:@{ titleColorKey: titleColor }];
     }
     if (flat) {
+        // iOS 7+：交还系统原生半透明顶栏，保留系统自带的毛玻璃（亚克力）效果
+        bar.translucent = YES;
+        bar.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
         if ([bar respondsToSelector:@selector(setBarTintColor:)]) {
-            bar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCColorFromHex(0xF7F7F7);
+            bar.barTintColor = nil;
         }
-        bar.tintColor = ZCPrimaryBlueColor();
+        bar.tintColor = dark ? [UIColor whiteColor] : nil;
     } else {
-        // iOS 6：用带高光的渐变图做导航栏背景，恢复经典拟物玻璃质感
-        unsigned int baseHex = dark ? 0x2A2A2C : 0xF2F2F2;
-        NSInteger topDelta = dark ? 42 : 10;
-        NSInteger bottomDelta = dark ? -28 : -22;
+        // iOS 5/6：经典黑色拟物玻璃渐变顶栏（浅色 / 深色模式统一黑顶栏，参考 QQ1.0 / 微信2.5）
+        bar.translucent = NO;
+        bar.barStyle = UIBarStyleBlack;
+        unsigned int baseHex = 0x2A2A2C;
         if ([bar respondsToSelector:@selector(setBackgroundImage:forBarMetrics:)]) {
-            UIImage *background = ZCGlossyGradientImage(ZCShadedHex(baseHex, topDelta),
-                                                         ZCShadedHex(baseHex, bottomDelta), 44.0);
+            UIImage *background = ZCGlossyGradientImage(ZCShadedHex(baseHex, 42),
+                                                         ZCShadedHex(baseHex, -28), 44.0);
             [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
-        } else {
-            bar.tintColor = nil;
-            bar.tintColor = dark ? ZCColorFromHex(0x2A2A2C) : ZCColorFromHex(0xF2F2F2);
         }
-        bar.tintColor = ZCPrimaryBlueColor();
+        bar.tintColor = nil; // 由 UIBarStyleBlack 生成系统深色拟物按钮（白字）
         [bar setNeedsLayout];
         [bar setNeedsDisplay];
     }
+    ZCApplyStatusBarAppearance();
 }
 
 void ZCApplyTabBarAppearance(UITabBar *tabBar) {
@@ -400,12 +424,14 @@ void ZCApplyTabBarAppearance(UITabBar *tabBar) {
         tabBar.tintColor = ZCPrimaryBlueColor();
     }
     if (flat) {
-        if ([tabBar respondsToSelector:@selector(setBarTintColor:)]) {
-            tabBar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCSurfaceColor();
-        }
+        // iOS 7+：交还系统原生半透明 TabBar，保留系统自带的毛玻璃（亚克力）效果
         if ([tabBar respondsToSelector:@selector(setTranslucent:)]) {
-            tabBar.translucent = NO;
+            tabBar.translucent = YES;
         }
+        if ([tabBar respondsToSelector:@selector(setBarTintColor:)]) {
+            tabBar.barTintColor = nil;
+        }
+        tabBar.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
     } else {
         if ([tabBar respondsToSelector:@selector(setBackgroundImage:)]) {
             tabBar.backgroundImage = ZCGlossyGradientImage(dark ? 0x262628 : 0x4B4B4E,

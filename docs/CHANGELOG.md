@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261220-38（Pre-release）
+- 浅色模式顶栏改黑：iOS 5/6 浅色、深色模式统一为黑色拟物玻璃渐变顶栏（白字、系统深色拟物按钮），更贴近早期 QQ 1.0 / 微信 2.5 的 iPhone 4S 观感
+- iOS 7+ 扁平风格改为交还系统原生半透明顶栏与 TabBar（`translucent = YES`、不再铺不透明底色），保证系统自带的毛玻璃/亚克力效果可用；浅色深字、深色白字
+- 状态栏随顶栏适配：iOS 5/6 白字（`UIStatusBarStyleBlackOpaque`）；iOS 7+ 浅色模式深色字、深色模式白字（`UIStatusBarStyleLightContent`）
+- 登录页标题颜色改用统一顶栏标题配色（`ZCNavigationBarTitleColor`）
+- 版本号更新为 `v261220-38`
+
 ## v261220-37（Pre-release）
 - 浅色模式导航栏由高饱和蓝色改为近白浅灰（iOS 7+ 扁平 `#F7F7F7`；iOS 5/6 拟物浅灰玻璃渐变），标题改为深色文字、按钮保留蓝色；深色模式维持黑色顶栏
 - 登录页顶栏与「关于」页图标改用官方无背景透明 `zchat_logo.png` / `zchat_logo@2x.png`（144×144 透明双气泡，1x 为 72×72），去掉原来的圆角遮罩与水彩底板；App 图标（Icon.png / Icon-180.png 等）保持不变

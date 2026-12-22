@@ -73,7 +73,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 
     self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(32.0, 0, 60.0, 32.0)];
     self.titleLabel.backgroundColor = [UIColor clearColor];
-    self.titleLabel.textColor = ZCTextColor();
+    self.titleLabel.textColor = ZCNavigationBarTitleColor();
     self.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
     self.titleLabel.text = @"ZChat";
     [titleView addSubview:self.titleLabel];
@@ -222,7 +222,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     ZCApplyNavigationBarAppearance(self.topBar);
-    self.titleLabel.textColor = ZCTextColor();
+    self.titleLabel.textColor = ZCNavigationBarTitleColor();
     ZCApplyCardAppearance(self.formCard);
     ZCApplyCardAppearance(self.rememberCard);
     self.accountLabel.textColor = ZCTextColor();
