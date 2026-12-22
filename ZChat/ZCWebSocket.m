@@ -591,6 +591,10 @@ static const NSUInteger ZCWebSocketMaxFrameSize = 4 * 1024 * 1024;
             return;
         }
         if (!fin) {
+            if (self.fragmentData.length + payload.length > ZCWebSocketMaxFrameSize) {
+                [self failWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadServerResponse userInfo:@{NSLocalizedDescriptionKey: @"收到的分片消息过大"}]];
+                return;
+            }
             self.fragmentOpcode = opcode;
             self.fragmentData = [NSMutableData dataWithData:payload];
             return;

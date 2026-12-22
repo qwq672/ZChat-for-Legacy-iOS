@@ -288,21 +288,27 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)buttonPressDown:(UIButton *)sender {
+    // 不用 transform 缩放按钮本体：模型层 frame 会立即缩小，导致点在边缘的手指触发 TouchUpOutside 而丢点击。
+    // 改为透明度过渡反馈，保持触摸命中区域不变。
     [UIView animateWithDuration:0.09
                           delay:0.0
                         options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
                      animations:^{
-                         sender.transform = CGAffineTransformMakeScale(0.90, 0.90);
+                         sender.alpha = 0.65;
                      }
                      completion:nil];
 }
 
 - (void)buttonPressUp:(UIButton *)sender {
-    [UIView animateWithDuration:0.20
+    if (sender == self.sendButton) {
+        [self updateSendButtonState];
+        return;
+    }
+    [UIView animateWithDuration:0.2
                           delay:0.0
                         options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
                      animations:^{
-                         sender.transform = CGAffineTransformIdentity;
+                         sender.alpha = 1.0;
                      }
                      completion:nil];
 }
@@ -1761,19 +1767,39 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     CGFloat covered = MAX(0.0, self.view.bounds.size.height - CGRectGetMinY(keyboardFrame));
     self.keyboardHeight = covered;
     NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    [UIView animateWithDuration:duration animations:^{
-        [self layoutContent];
-    } completion:^(BOOL finished) {
-        [self scrollToBottomAnimated:YES];
-    }];
+    UIViewAnimationCurve curve = [notification.userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue];
+    // 把滚动放在键盘动画块内同步完成，避免键盘停稳后列表才慢半拍跳动。
+    [UIView animateWithDuration:duration
+                          delay:0.0
+                        options:(UIViewAnimationOptions)(curve << 16) | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+                         [self layoutContent];
+                         [self.tableView layoutIfNeeded];
+                         if (self.messages.count > 0) {
+                             NSIndexPath *last = [NSIndexPath indexPathForRow:(NSInteger)self.messages.count - 1 inSection:0];
+                             [self.tableView scrollToRowAtIndexPath:last atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+                         }
+                     }
+                     completion:nil];
 }
 
 - (void)keyboardWillHide:(NSNotification *)notification {
+    BOOL nearBottom = [self isNearBottom];
     self.keyboardHeight = 0;
     NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    [UIView animateWithDuration:duration animations:^{
-        [self layoutContent];
-    }];
+    UIViewAnimationCurve curve = [notification.userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue];
+    [UIView animateWithDuration:duration
+                          delay:0.0
+                        options:(UIViewAnimationOptions)(curve << 16) | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+                         [self layoutContent];
+                         [self.tableView layoutIfNeeded];
+                         if (nearBottom && self.messages.count > 0) {
+                             NSIndexPath *last = [NSIndexPath indexPathForRow:(NSInteger)self.messages.count - 1 inSection:0];
+                             [self.tableView scrollToRowAtIndexPath:last atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+                         }
+                     }
+                     completion:nil];
 }
 
 #pragma mark - UITableView

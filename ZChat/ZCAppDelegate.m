@@ -3,13 +3,17 @@
 #import "ZCUtil.h"
 #import "ZCSession.h"
 #import "ZCChatClient.h"
+#import "ZCChatService.h"
+#import "ZCContact.h"
 #import "ZCLoginViewController.h"
 #import "ZCContactsViewController.h"
+#import "ZCChatViewController.h"
 #import "ZCAddressBookViewController.h"
 #import "ZCDiscoverViewController.h"
 #import "ZCSettingsViewController.h"
 #import "ZCImageLoader.h"
 #import "ZCBootTrace.h"
+#import <objc/message.h>
 
 static NSString * const kZCNoticeEnabledDefaultsKey = @"zchat.settings.noticeEnabled";
 static NSString * const kZCNoticeSeenKeyDefaultsKey = @"zchat.settings.noticeSeenKey";
@@ -40,6 +44,12 @@ void ZCSetNoticeEnabled(BOOL enabled) {
             [client.service refreshOnlineStatusWithCompletion:nil];
         }
     }];
+    // iOS 8+ 本地通知需显式申请授权；用 NSClassFromString + objc_msgSend，避免在 iOS 7 以下硬链接新类符号导致 dyld 崩溃。
+    Class settingsClass = NSClassFromString(@"UIUserNotificationSettings");
+    if (settingsClass && [application respondsToSelector:@selector(registerUserNotificationSettings:)]) {
+        id settings = ((id (*)(id, SEL, NSUInteger, NSArray *))objc_msgSend)(settingsClass, @selector(settingsForTypes:categories:), 7, nil);
+        ((void (*)(id, SEL, id))objc_msgSend)(application, @selector(registerUserNotificationSettings:), settings);
+    }
     ZCBootTrace(@"app_keepalive_register_end");
 }
 
@@ -98,6 +108,54 @@ void ZCSetNoticeEnabled(BOOL enabled) {
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
     [[ZCImageLoader sharedLoader] clearMemoryCache];
+}
+
+- (void)application:(UIApplication *)application didReceiveLocalNotification:(UILocalNotification *)notification {
+    NSDictionary *userInfo = [notification.userInfo isKindOfClass:[NSDictionary class]] ? notification.userInfo : nil;
+    NSString *peerID = [userInfo[@"peerID"] isKindOfClass:[NSString class]] ? userInfo[@"peerID"] : nil;
+    if (peerID.length == 0) {
+        return;
+    }
+    [self openChatForPeerFromNotification:peerID attempts:0];
+}
+
+- (void)openChatForPeerFromNotification:(NSString *)peerID attempts:(NSInteger)attempts {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        UIViewController *root = self.window.rootViewController;
+        UITabBarController *tab = [root isKindOfClass:[UITabBarController class]] ? (UITabBarController *)root : nil;
+        if (!service || !tab) {
+            // 冷启动从通知进入时，自动登录尚未完成、主界面未建立，稍等重试。
+            if (attempts < 20) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self openChatForPeerFromNotification:peerID attempts:attempts + 1];
+                });
+            }
+            return;
+        }
+        NSString *peerName = peerID;
+        for (ZCContact *contact in [service contacts]) {
+            if ([contact.userID isEqualToString:peerID]) {
+                peerName = contact.displayName.length > 0 ? contact.displayName : (contact.username.length > 0 ? contact.username : peerID);
+                break;
+            }
+        }
+        UINavigationController *nav = nil;
+        for (UIViewController *vc in tab.viewControllers) {
+            if ([vc isKindOfClass:[UINavigationController class]]) {
+                nav = (UINavigationController *)vc;
+                break;
+            }
+        }
+        if (!nav) {
+            return;
+        }
+        tab.selectedViewController = nav;
+        [nav popToRootViewControllerAnimated:NO];
+        ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:peerID peerName:peerName];
+        chat.hidesBottomBarWhenPushed = YES;
+        [nav pushViewController:chat animated:NO];
+    });
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {

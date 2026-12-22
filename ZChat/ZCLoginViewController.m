@@ -279,8 +279,14 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     if (width <= 0 || height <= 0) {
         return;
     }
-    self.topBar.frame = CGRectMake(0, 0, width, kZCLoginTopBarHeight);
-    self.scrollView.frame = CGRectMake(0, kZCLoginTopBarHeight, width, MAX(0.0, height - kZCLoginTopBarHeight));
+    // iOS 7+ 裸 root VC 的视图会延伸到状态栏下方，裸 UINavigationBar 需手动避开状态栏（iOS 5/6 窗口已在状态栏之下）。
+    CGFloat topOffset = 0.0;
+    if (ZCIsFlatStyle()) {
+        CGRect statusFrame = [[UIApplication sharedApplication] statusBarFrame];
+        topOffset = MIN(statusFrame.size.width, statusFrame.size.height);
+    }
+    self.topBar.frame = CGRectMake(0, topOffset, width, kZCLoginTopBarHeight);
+    self.scrollView.frame = CGRectMake(0, topOffset + kZCLoginTopBarHeight, width, MAX(0.0, height - topOffset - kZCLoginTopBarHeight));
 
     CGFloat cardW = MIN(width - 28.0, 520.0);
     CGFloat cardX = floor((width - cardW) / 2.0);

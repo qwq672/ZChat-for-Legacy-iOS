@@ -384,7 +384,9 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     // 标题颜色：iOS 5/6 黑色拟物顶栏恒白字；iOS 7+ 系统顶栏浅色黑字 / 深色白字
     UIColor *titleColor = ZCNavigationBarTitleColor();
     if ([bar respondsToSelector:@selector(setTitleTextAttributes:)]) {
-        NSString *titleColorKey = flat ? NSForegroundColorAttributeName : UITextAttributeTextColor;
+        // 不直接引用 NSForegroundColorAttributeName 全局符号（iOS 6+ 才导出），
+        // 避免 iOS 5/4 启动时 dyld 非懒绑定失败导致启动即闪退。
+        NSString *titleColorKey = flat ? @"NSForegroundColorAttributeName" : UITextAttributeTextColor;
         [bar setTitleTextAttributes:@{ titleColorKey: titleColor }];
     }
     if (flat) {

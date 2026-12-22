@@ -1144,14 +1144,6 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     [self sortContactsAndNotify:YES];
     [self notifyMessagesChangedForPeer:peerID];
 
-    NSTimer *timer = [NSTimer timerWithTimeInterval:15.0
-                                             target:self
-                                           selector:@selector(ackTimerFired:)
-                                           userInfo:@(seq)
-                                            repeats:NO];
-    self.ackTimers[@(seq)] = timer;
-    ZCAddTimerToMainRunLoop(timer);
-
     NSDictionary *frame = nil;
     if (ZCIsGroupChatKey(peerID)) {
         NSString *groupID = ZCChatIDFromKey(peerID);
@@ -1187,10 +1179,19 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (self.socket.isOpen) {
         sent = [self.socket sendText:json];
     }
-    if (!sent) {
+    if (sent) {
+        [self startAckTimerForFrameDictionary:frame];
+    } else {
+        // 仍在本地排队（未真正发出）时不启动 ack 超时，避免还没重连成功就先被判“发送失败”、随后重连又把消息发出去。
         [self.pendingFrames addObject:json];
         if (self.pendingFrames.count > 200) {
+            NSString *evicted = self.pendingFrames[0];
             [self.pendingFrames removeObjectAtIndex:0];
+            NSDictionary *evictedDict = ZCJSONDictionaryFromData([evicted dataUsingEncoding:NSUTF8StringEncoding]);
+            NSInteger evictedSeq = [evictedDict[@"client_seq"] integerValue];
+            if (evictedSeq > 0) {
+                [self failPendingMessageForSeq:evictedSeq];
+            }
         }
         if (self.socket == nil) {
             [self connectWebSocket];
@@ -1304,13 +1305,6 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         [strongSelf sortContactsAndNotify:YES];
         [strongSelf notifyMessagesChangedForPeer:peerID];
 
-        NSTimer *timer = [NSTimer timerWithTimeInterval:30.0
-                                                 target:strongSelf
-                                               selector:@selector(ackTimerFired:)
-                                               userInfo:@(seq)
-                                                repeats:NO];
-        strongSelf.ackTimers[@(seq)] = timer;
-        ZCAddTimerToMainRunLoop(timer);
 
         NSDictionary *frame = nil;
         if (isGroup) {
@@ -1430,10 +1424,6 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         [strongSelf sortContactsAndNotify:YES];
         [strongSelf notifyMessagesChangedForPeer:peerID];
 
-        NSTimer *timer = [NSTimer timerWithTimeInterval:30.0 target:strongSelf selector:@selector(ackTimerFired:)
-                                               userInfo:@(seq) repeats:NO];
-        strongSelf.ackTimers[@(seq)] = timer;
-        ZCAddTimerToMainRunLoop(timer);
         NSDictionary *frame = nil;
         if (isGroup) {
             frame = @{@"type": @"send_group", @"group_id": @([ZCChatIDFromKey(peerID) longLongValue]),
@@ -2232,6 +2222,41 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
+- (void)startAckTimerForFrameDictionary:(NSDictionary *)frame {
+    NSInteger seq = [frame[@"client_seq"] integerValue];
+    if (seq <= 0) {
+        return;
+    }
+    NSTimer *old = self.ackTimers[@(seq)];
+    [old invalidate];
+    NSString *msgType = [frame[@"msg_type"] isKindOfClass:[NSString class]] ? frame[@"msg_type"] : nil;
+    NSTimeInterval timeout = ([msgType isEqualToString:@"image"] || [msgType isEqualToString:@"voice"]) ? 30.0 : 15.0;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:timeout
+                                             target:self
+                                           selector:@selector(ackTimerFired:)
+                                           userInfo:@(seq)
+                                            repeats:NO];
+    self.ackTimers[@(seq)] = timer;
+    ZCAddTimerToMainRunLoop(timer);
+}
+
+- (void)failPendingMessageForSeq:(NSInteger)seq {
+    NSTimer *timer = self.ackTimers[@(seq)];
+    [timer invalidate];
+    [self.ackTimers removeObjectForKey:@(seq)];
+    NSString *peerID = self.seqPeerMap[@(seq)];
+    if (peerID.length == 0) {
+        return;
+    }
+    ZCMessage *message = [self.store messageForPeer:peerID clientSeq:seq];
+    if (message && message.pending) {
+        message.pending = NO;
+        message.failed = YES;
+        [self.store upsertMessage:message forPeer:peerID];
+        [self notifyMessagesChangedForPeer:peerID];
+    }
+}
+
 - (void)ackTimerFired:(NSTimer *)timer {
     NSInteger seq = [timer.userInfo integerValue];
     [self.ackTimers removeObjectForKey:@(seq)];
@@ -2464,6 +2489,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             break;
         }
         [self.pendingFrames removeObject:json];
+        NSDictionary *dict = ZCJSONDictionaryFromData([json dataUsingEncoding:NSUTF8StringEncoding]);
+        [self startAckTimerForFrameDictionary:dict];
     }
 }
 

@@ -164,6 +164,22 @@
                 break;
             }
         }
+        // ack 之前先收到历史拉取或 WebSocket 自消息回显时，把还在 pending 的本地乐观气泡认领合并，
+        // 避免同一内容同时存在 local-<seq> 和真实服务器 ID 两条气泡（残留一条最后被判失败）。
+        if (!existing) {
+            for (ZCMessage *message in list) {
+                if (!message.pending || ![message.messageID hasPrefix:@"local-"]) {
+                    continue;
+                }
+                BOOL textMatch = (incoming.text == message.text) || [incoming.text isEqualToString:message.text];
+                BOOL typeMatch = (incoming.msgType == message.msgType) || [incoming.msgType isEqualToString:message.msgType];
+                BOOL senderMatch = message.fromID.length == 0 || incoming.fromID.length == 0 || [message.fromID isEqualToString:incoming.fromID];
+                if (textMatch && typeMatch && senderMatch && message.text.length > 0) {
+                    existing = message;
+                    break;
+                }
+            }
+        }
     }
     if (!existing && incoming.clientSeq > 0) {
         for (ZCMessage *message in list) {
