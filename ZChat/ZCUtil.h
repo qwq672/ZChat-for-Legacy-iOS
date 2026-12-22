@@ -29,6 +29,9 @@ BOOL ZCIsVoiceMessage(NSString *msgType, NSString *text);
 
 BOOL ZCIsValidOnlineUsername(NSString *name);
 
+// 把登录/自动登录的网络或认证错误转换成明确的中文说明，用于弹窗提示。
+NSString *ZCLoginErrorMessageForError(NSError *error);
+
 // Modal presentation helpers with iOS 4 implementations.
 void ZCPresentModalController(UIViewController *parent, UIViewController *controller, BOOL animated);
 void ZCDismissModalController(UIViewController *controller, BOOL animated, void (^completion)(void));

@@ -90,9 +90,16 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
 - (NSArray *)officialCookies {
     NSMutableArray *result = [NSMutableArray array];
     NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-    for (NSHTTPCookie *cookie in [storage cookies]) {
-        NSString *domain = cookie.domain.lowercaseString ?: @"";
-        if ([domain hasSuffix:@"appdoge.cn"]) {
+    @synchronized (storage) {
+        for (NSHTTPCookie *cookie in [storage cookies]) {
+            NSString *domain = cookie.domain.lowercaseString ?: @"";
+            if (![domain hasSuffix:@"appdoge.cn"]) {
+                continue;
+            }
+            NSDate *expires = cookie.expiresDate;
+            if (expires && [expires timeIntervalSinceNow] <= 0) {
+                continue;
+            }
             [result addObject:cookie];
         }
     }
@@ -129,18 +136,30 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
 }
 
 - (void)restoreOfficialCookies {
-    NSArray *propertiesList = [[NSUserDefaults standardUserDefaults] arrayForKey:kOnlineCookiesKey];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![self onlineRemember]) {
+        [defaults removeObjectForKey:kOnlineCookiesKey];
+        [defaults synchronize];
+        return;
+    }
+    NSArray *propertiesList = [defaults arrayForKey:kOnlineCookiesKey];
     if (propertiesList.count == 0) {
         return;
     }
     NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-    for (NSDictionary *props in propertiesList) {
-        if (![props isKindOfClass:[NSDictionary class]]) {
-            continue;
-        }
-        NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:props];
-        if (cookie) {
-            [storage setCookie:cookie];
+    @synchronized (storage) {
+        for (NSDictionary *props in propertiesList) {
+            if (![props isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:props];
+            if (cookie) {
+                NSDate *expires = cookie.expiresDate;
+                if (expires && [expires timeIntervalSinceNow] <= 0) {
+                    continue;
+                }
+                [storage setCookie:cookie];
+            }
         }
     }
 }
@@ -152,10 +171,12 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
 
 - (void)clearOfficialCookies {
     NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-    for (NSHTTPCookie *cookie in [[storage cookies] copy]) {
-        NSString *domain = cookie.domain.lowercaseString ?: @"";
-        if ([domain hasSuffix:@"appdoge.cn"]) {
-            [storage deleteCookie:cookie];
+    @synchronized (storage) {
+        for (NSHTTPCookie *cookie in [[storage cookies] copy]) {
+            NSString *domain = cookie.domain.lowercaseString ?: @"";
+            if ([domain hasSuffix:@"appdoge.cn"]) {
+                [storage deleteCookie:cookie];
+            }
         }
     }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kOnlineCookiesKey];

@@ -64,6 +64,51 @@ static NSString *ZCExtractCSRFToken(NSString *html) {
     return nil;
 }
 
+// 登录成功后跳到主站页面才会出现 CSRF_TOKEN / csrf_token；
+// ZeroID 登录表单自身的 <input name="csrf"> 在登录失败页同样存在，不能作为成功依据。
+static NSString *ZCExtractSiteCSRFToken(NSString *html) {
+    if (html.length == 0) {
+        return nil;
+    }
+    NSArray *patterns = @[
+        @"var\\s+CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"",
+        @"CSRF_TOKEN\\s*=\\s*\"([^\"]+)\"",
+        @"window\\.ZC_CSRF\\s*=\\s*\"([^\"]+)\"",
+        @"ZC_CSRF\\s*=\\s*\"([^\"]+)\"",
+        @"<input[^>]*name=[\"']csrf_token[\"'][^>]*value=[\"']([^\"']+)[\"']"
+    ];
+    for (NSString *pattern in patterns) {
+        NSString *token = ZCMatchFirst(html, pattern);
+        if (token.length > 0) {
+            return token;
+        }
+    }
+    return nil;
+}
+
+// ZeroID 登录失败时通过 window.ZC_FLASH_ERR 下发明确原因（如「账号或密码不正确」）。
+static NSString *ZCExtractFlashError(NSString *html) {
+    if (html.length == 0) {
+        return nil;
+    }
+    NSString *err = ZCMatchFirst(html, @"window\\.ZC_FLASH_ERR\\s*=\\s*\"([^\"]*)\"");
+    if (err.length == 0) {
+        err = ZCMatchFirst(html, @"ZC_FLASH_ERR\\s*=\\s*'([^']*)'");
+    }
+    return err.length > 0 ? err : nil;
+}
+
+// 仅对可恢复的网络/服务器抖动重试，认证失败与业务错误不重试。
+static BOOL ZCIsTransientError(NSError *error) {
+    if (!error) {
+        return NO;
+    }
+    if ([error.domain isEqualToString:ZCChatServiceErrorDomain]) {
+        return error.code == ZCChatServiceErrorNetwork || error.code == ZCChatServiceErrorServer;
+    }
+    return [error.domain isEqualToString:NSURLErrorDomain];
+}
+
 static NSDictionary *ZCJSONDictionaryFromData(NSData *data) {
     if (data.length == 0) {
         return nil;
@@ -86,11 +131,15 @@ static BOOL ZCIsAuthErrorMessage(NSString *message) {
     }
     if ([message rangeOfString:@"未登录"].location != NSNotFound ||
         [message rangeOfString:@"登录已过期"].location != NSNotFound ||
+        [message rangeOfString:@"会话已过期"].location != NSNotFound ||
+        [message rangeOfString:@"会话过期"].location != NSNotFound ||
         [message rangeOfString:@"请先登录"].location != NSNotFound ||
         [message rangeOfString:@"重新登录"].location != NSNotFound) {
         return YES;
     }
-    return [[message lowercaseString] rangeOfString:@"session"].location != NSNotFound;
+    NSString *lower = [message lowercaseString];
+    return [lower rangeOfString:@"session expired"].location != NSNotFound ||
+           [lower rangeOfString:@"invalid session"].location != NSNotFound;
 }
 
 typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
@@ -138,6 +187,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, assign) NSInteger reconnectDelay;
 @property (nonatomic, assign) NSInteger failCount;
 @property (nonatomic, assign) BOOL refreshingToken;
+@property (nonatomic, assign) NSInteger refreshGeneration;
+@property (nonatomic, strong) NSTimer *refreshTokenWatchdog;
 @property (nonatomic, assign) BOOL intentionalDisconnect;
 @end
 
@@ -187,6 +238,15 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)postAction:(NSString *)action params:(NSDictionary *)params completion:(ZCActionCompletion)completion {
+    [self postAction:action params:params notifyAuthFailure:YES completion:completion];
+}
+
+// notifyAuthFailure=NO 用于 token 刷新等探测性请求：偶发认证提示不直接把用户踢下线，
+// 由调用方二次确认会话状态后再决定是否过期，避免弱网下「总是掉登录」。
+- (void)postAction:(NSString *)action
+            params:(NSDictionary *)params
+ notifyAuthFailure:(BOOL)notifyAuthFailure
+        completion:(ZCActionCompletion)completion {
     NSMutableDictionary *allParams = [NSMutableDictionary dictionary];
     allParams[@"action"] = action ?: @"";
     if (self.csrfToken.length > 0) {
@@ -224,7 +284,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (!ok) {
             NSString *message = ZCStringValue(json[@"msg"]);
             if (ZCIsAuthErrorMessage(message)) {
-                if (self.loggedIn) {
+                if (notifyAuthFailure && self.loggedIn) {
                     [self notifySessionExpiredWithMessage:(message.length > 0 ? message : @"登录已过期，请重新登录")];
                 }
                 if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
@@ -238,6 +298,19 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) {
             completion(json, nil);
         }
+    }];
+}
+
+// get_initial_data 是幂等的，弱网下按 1s / 2s / 4s 退避重试，避免一次抖动就登录失败或掉线。
+- (void)loadInitialDataWithAttempts:(NSInteger)attemptsLeft completion:(ZCActionCompletion)completion {
+    [self postAction:@"get_initial_data" params:@{} notifyAuthFailure:YES completion:^(NSDictionary *response, NSError *error) {
+        if (error && ZCIsTransientError(error) && attemptsLeft > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((attemptsLeft == 3 ? 1.0 : (attemptsLeft == 2 ? 2.0 : 4.0)) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self loadInitialDataWithAttempts:attemptsLeft - 1 completion:completion];
+            });
+            return;
+        }
+        if (completion) completion(response, error);
     }];
 }
 
@@ -447,6 +520,22 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 
 #pragma mark - Auth
 
+- (void)fetchHTMLWithAttempts:(NSInteger)attemptsLeft
+                          URL:(NSString *)urlString
+                      headers:(NSDictionary *)headers
+                   completion:(void (^)(NSData *data, NSHTTPURLResponse *response, NSError *error))completion {
+    [[ZCHTTPClient sharedClient] GET:urlString headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error && ZCIsTransientError(error) && attemptsLeft > 0) {
+            NSTimeInterval delay = attemptsLeft >= 2 ? 1.0 : 2.0;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self fetchHTMLWithAttempts:attemptsLeft - 1 URL:urlString headers:headers completion:completion];
+            });
+            return;
+        }
+        if (completion) completion(data, response, error);
+    }];
+}
+
 - (void)loginWithUsername:(NSString *)username
                  password:(NSString *)password
                  remember:(BOOL)remember
@@ -462,18 +551,16 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         @"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         @"Referer": [kZeroIDOrigin stringByAppendingString:@"/"]
     };
-    [[ZCHTTPClient sharedClient] GET:kZeroIDLoginPage headers:htmlHeaders completion:^(NSData *pageData, NSHTTPURLResponse *pageResponse, NSError *pageError) {
+    [self fetchHTMLWithAttempts:2 URL:kZeroIDLoginPage headers:htmlHeaders completion:^(NSData *pageData, NSHTTPURLResponse *pageResponse, NSError *pageError) {
         if (pageError) {
             if (completion) completion(nil, pageError);
             return;
         }
-        ZCEventTrace(pageError ? @"remote_login_page_error" : @"remote_login_page_ok");
+        ZCEventTrace(@"remote_login_page_ok");
         NSString *pageHTML = [[NSString alloc] initWithData:pageData encoding:NSUTF8StringEncoding];
-        NSString *csrf = ZCMatchFirst(pageHTML, @"<input[^>]*name=\"csrf\"[^>]*value=\"([^\"]+)\"");
-        if (!csrf) {
-            csrf = ZCMatchFirst(pageHTML, @"<input[^>]*value=\"([^\"]+)\"[^>]*name=\"csrf\"");
-        }
-        if (!csrf) {
+        // 兼容 <input name="csrf"> 属性顺序颠倒与 window.ZC_CSRF 等多种页面写法。
+        NSString *csrf = ZCExtractCSRFToken(pageHTML);
+        if (csrf.length == 0) {
             if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"无法解析登录页面，请稍后重试"));
             return;
         }
@@ -493,41 +580,65 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             @"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         };
         [[ZCHTTPClient sharedClient] POSTForm:kZeroIDLoginAction parameters:params headers:loginHeaders completion:^(NSData *loginData, NSHTTPURLResponse *loginResponse, NSError *loginError) {
-            if (loginError) {
-                if (completion) completion(nil, loginError);
+            if (loginError && ZCIsTransientError(loginError)) {
+                // 登录表单 POST 遇瞬时网络错误可安全重试一次。
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [[ZCHTTPClient sharedClient] POSTForm:kZeroIDLoginAction parameters:params headers:loginHeaders completion:^(NSData *retryData, NSHTTPURLResponse *retryResponse, NSError *retryError) {
+                        [self handleLoginResponseData:retryData error:retryError remember:remember completion:completion];
+                    }];
+                });
                 return;
             }
-            ZCEventTrace(loginError ? @"remote_login_post_error" : @"remote_login_post_done");
-            NSString *loginHTML = [[NSString alloc] initWithData:loginData encoding:NSUTF8StringEncoding];
-            NSString *token = ZCExtractCSRFToken(loginHTML);
-            if (!token) {
-                ZCEventTrace(@"remote_login_missing_csrf");
-                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录失败，请检查账号和密码"));
-                return;
-            }
-            self.csrfToken = token;
-            [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *response, NSError *error) {
-                ZCEventTrace(error ? @"remote_login_initial_error" : @"remote_login_initial_done");
-                if (error) {
-                    if (completion) completion(nil, error);
-                    return;
-                }
-                NSDictionary *data = response[@"data"];
-                if (![data isKindOfClass:[NSDictionary class]]) {
-                    if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
-                    return;
-                }
-                [self applyInitialData:data];
-                self.loggedIn = YES;
-                [[ZCSession sharedSession] saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:remember];
-                [[ZCSession sharedSession] saveOfficialCookies];
-                [self startPolling];
-                [self connectWebSocket];
-                if (completion) {
-                    completion(@{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""}, nil);
-                }
-            }];
+            [self handleLoginResponseData:loginData error:loginError remember:remember completion:completion];
         }];
+    }];
+}
+
+- (void)handleLoginResponseData:(NSData *)loginData
+                          error:(NSError *)loginError
+                       remember:(BOOL)remember
+                     completion:(ZCLoginCompletion)completion {
+    if (loginError) {
+        if (completion) completion(nil, loginError);
+        return;
+    }
+    ZCEventTrace(@"remote_login_post_done");
+    NSString *loginHTML = [[NSString alloc] initWithData:loginData encoding:NSUTF8StringEncoding];
+    // ZeroID 登录失败会 302 回登录页并在 window.ZC_FLASH_ERR 中给出「账号或密码不正确」等明确原因；
+    // 失败页同样包含登录表单的 <input name="csrf">，必须先判断 FLASH_ERR 再认定成功。
+    NSString *flashError = ZCExtractFlashError(loginHTML);
+    if (flashError.length > 0) {
+        ZCEventTrace(@"remote_login_flash_error");
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, flashError));
+        return;
+    }
+    NSString *token = ZCExtractSiteCSRFToken(loginHTML);
+    if (token.length == 0) {
+        ZCEventTrace(@"remote_login_missing_csrf");
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录失败，请检查账号和密码"));
+        return;
+    }
+    self.csrfToken = token;
+    [self loadInitialDataWithAttempts:3 completion:^(NSDictionary *response, NSError *error) {
+        ZCEventTrace(error ? @"remote_login_initial_error" : @"remote_login_initial_done");
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = response[@"data"];
+        if (![data isKindOfClass:[NSDictionary class]]) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
+            return;
+        }
+        [self applyInitialData:data];
+        self.loggedIn = YES;
+        [[ZCSession sharedSession] saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:remember];
+        [[ZCSession sharedSession] saveOfficialCookies];
+        [self startPolling];
+        [self connectWebSocket];
+        if (completion) {
+            completion(@{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""}, nil);
+        }
     }];
 }
 
@@ -539,7 +650,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         return;
     }
     NSDictionary *headers = @{@"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"};
-    [[ZCHTTPClient sharedClient] GET:kZChatBaseURL headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+    [self fetchHTMLWithAttempts:2 URL:kZChatBaseURL headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
         if (error) {
             if (completion) completion(nil, error);
             return;
@@ -551,7 +662,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
         // 会话是否有效以 get_initial_data 的结果为准：即使页面改版后未能识别
         // CSRF 变量，只要 Cookie 仍有效就应恢复登录，而不是直接判定为过期。
-        [self postAction:@"get_initial_data" params:@{} completion:^(NSDictionary *actionResponse, NSError *actionError) {
+        [self loadInitialDataWithAttempts:3 completion:^(NSDictionary *actionResponse, NSError *actionError) {
             if (actionError) {
                 if (completion) completion(nil, actionError);
                 return;
@@ -590,6 +701,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.lastGroupMsgID = 0;
     self.reconnectDelay = 1;
     self.failCount = 0;
+    self.refreshGeneration += 1;
     self.refreshingToken = NO;
     [self.contactsByID removeAllObjects];
     [self.avatarsByUserID removeAllObjects];
@@ -980,10 +1092,17 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil);
         return;
     }
-    [self postAction:@"get_online_status" params:@{@"user_ids": [ids componentsJoinedByString:@","]} completion:^(NSDictionary *response, NSError *error) {
+    [self postAction:@"get_online_status" params:@{@"user_ids": [ids componentsJoinedByString:@","]} notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
         self.onlineRequestInFlight = NO;
         ZCEventTrace(error ? @"remote_online_error" : @"remote_online_done");
         if (error) {
+            if (error.code == ZCChatServiceErrorAuth && self.loggedIn) {
+                [self confirmSessionStillValidWithCompletion:^(BOOL valid) {
+                    if (!valid && self.loggedIn) {
+                        [self notifySessionExpiredWithMessage:error.localizedDescription];
+                    }
+                }];
+            }
             if (completion) completion(error);
             return;
         }
@@ -2334,6 +2453,18 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.pingTimer = nil;
     [self.reconnectTimer invalidate];
     self.reconnectTimer = nil;
+    [self.refreshTokenWatchdog invalidate];
+    self.refreshTokenWatchdog = nil;
+    // 会话停止/切换时让在途的 token 刷新回调失效，避免把旧会话的 wsToken 应用到新会话。
+    self.refreshGeneration += 1;
+    self.refreshingToken = NO;
+}
+
+// 后台轮询/探测请求偶发认证提示时，二次确认会话是否真的失效，避免弱网下误踢下线。
+- (void)confirmSessionStillValidWithCompletion:(void (^)(BOOL valid))completion {
+    [self postAction:@"get_initial_data" params:@{} notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
+        if (completion) completion(!error || error.code != ZCChatServiceErrorAuth);
+    }];
 }
 
 - (void)pollTimerFired {
@@ -2349,10 +2480,18 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     [self refreshOnlineStatusWithCompletion:nil];
     if (self.socket == nil) {
+        // 回到前台时立即重连：清掉退避等待与过长的重连间隔，避免「重连半天连不上」。
+        [self.reconnectTimer invalidate];
+        self.reconnectTimer = nil;
         self.reconnectDelay = 1;
         [self connectWebSocket];
-    } else if (self.socket.isOpen && self.lastPongAt && [[NSDate date] timeIntervalSinceDate:self.lastPongAt] > 60.0) {
-        [self.socket close];
+    } else if (self.socket.isOpen) {
+        if (self.lastPongAt && [[NSDate date] timeIntervalSinceDate:self.lastPongAt] > 60.0) {
+            [self.socket close];
+        }
+    } else if (self.reconnectTimer == nil && !self.refreshingToken) {
+        // socket 对象仍在但尚未 connected（例如后台被挂起的连接），补一次重连调度。
+        [self scheduleReconnect];
     }
 }
 
@@ -2427,6 +2566,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         return;
     }
     ZCEventTrace(@"remote_ws_down");
+    // 断开后立刻摘除 delegate，防止迟到的 CFStream 回调重复触发重连。
+    self.socket.delegate = nil;
     self.socket = nil;
     [self.pingTimer invalidate];
     self.pingTimer = nil;
@@ -2441,16 +2582,55 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
 }
 
+- (void)invalidateRefreshTokenWatchdog {
+    [self.refreshTokenWatchdog invalidate];
+    self.refreshTokenWatchdog = nil;
+}
+
+- (void)refreshTokenWatchdogFired {
+    self.refreshTokenWatchdog = nil;
+    if (!self.refreshingToken) {
+        return;
+    }
+    // 与官方 Web 端 _refreshingToken 的 16s 解锁一致：请求卡死时自动解锁，
+    // 否则 refreshingToken 会永久为 YES，再也不会刷新 ws_token，导致「重连还连不上」。
+    ZCEventTrace(@"remote_refresh_token_watchdog");
+    self.refreshGeneration += 1;
+    self.refreshingToken = NO;
+    [self scheduleReconnect];
+}
+
 - (void)refreshWSToken {
     if (self.refreshingToken || !self.loggedIn) {
         return;
     }
     self.refreshingToken = YES;
+    self.refreshGeneration += 1;
+    NSInteger generation = self.refreshGeneration;
     ZCEventTrace(@"remote_refresh_token_begin");
-    [self postAction:@"refresh_ws_token" params:@{} completion:^(NSDictionary *response, NSError *error) {
+    [self invalidateRefreshTokenWatchdog];
+    self.refreshTokenWatchdog = [NSTimer timerWithTimeInterval:16.0
+                                                        target:self
+                                                      selector:@selector(refreshTokenWatchdogFired)
+                                                      userInfo:nil
+                                                       repeats:NO];
+    ZCAddTimerToMainRunLoop(self.refreshTokenWatchdog);
+    // 探测性请求不直接触发会话过期，避免弱网下一次认证提示就把用户踢回登录页。
+    [self postAction:@"refresh_ws_token" params:@{} notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
+        if (generation != self.refreshGeneration) {
+            return;
+        }
+        [self invalidateRefreshTokenWatchdog];
         self.refreshingToken = NO;
         ZCEventTrace(error ? @"remote_refresh_token_error" : @"remote_refresh_token_done");
         if (error) {
+            if (error.code == ZCChatServiceErrorAuth && self.loggedIn) {
+                [self confirmSessionStillValidWithCompletion:^(BOOL valid) {
+                    if (!valid && self.loggedIn) {
+                        [self notifySessionExpiredWithMessage:error.localizedDescription];
+                    }
+                }];
+            }
             return;
         }
         NSDictionary *data = response[@"data"];
@@ -2463,6 +2643,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             self.reconnectTimer = nil;
             [self closeSocketQuietly];
             [self connectWebSocket];
+            if (self.socket == nil && self.loggedIn) {
+                [self scheduleReconnect];
+            }
         }
     }];
 }

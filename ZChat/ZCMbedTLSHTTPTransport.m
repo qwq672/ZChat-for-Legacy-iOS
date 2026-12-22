@@ -733,12 +733,20 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
         [head appendFormat:@"Host: %@:%lu\r\n", host, (unsigned long)port];
     }
     [head appendString:keepAlive ? @"Connection: keep-alive\r\n" : @"Connection: close\r\n"];
-    [head appendString:@"Accept: */*\r\n"];
 
     NSDictionary *headers = request.allHTTPHeaderFields ?: @{};
+    NSString *acceptHeader = nil;
+    for (NSString *key in headers) {
+        if ([[key lowercaseString] isEqualToString:@"accept"]) {
+            acceptHeader = headers[key];
+            break;
+        }
+    }
+    [head appendFormat:@"Accept: %@\r\n", acceptHeader.length > 0 ? acceptHeader : @"*/*"];
     for (NSString *key in headers) {
         NSString *lower = [key lowercaseString];
-        if ([lower isEqualToString:@"host"] || [lower isEqualToString:@"connection"] || [lower isEqualToString:@"cookie"]) {
+        if ([lower isEqualToString:@"host"] || [lower isEqualToString:@"connection"] ||
+            [lower isEqualToString:@"cookie"] || [lower isEqualToString:@"accept"]) {
             continue;
         }
         [head appendFormat:@"%@: %@\r\n", key, headers[key]];
@@ -746,13 +754,23 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
 
     // Match NSURLConnection cookie behaviour via the shared cookie storage.
     if (request.HTTPShouldHandleCookies) {
-        NSArray *cookies = [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookiesForURL:url];
+        NSHTTPCookieStorage *cookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+        NSArray *cookies = nil;
+        @synchronized (cookieStorage) {
+            cookies = [cookieStorage cookiesForURL:url];
+        }
         if (cookies.count > 0) {
             NSMutableArray *pairs = [NSMutableArray arrayWithCapacity:cookies.count];
             for (NSHTTPCookie *cookie in cookies) {
+                NSDate *expires = cookie.expiresDate;
+                if (expires && [expires timeIntervalSinceNow] <= 0) {
+                    continue;
+                }
                 [pairs addObject:[NSString stringWithFormat:@"%@=%@", cookie.name, cookie.value]];
             }
-            [head appendFormat:@"Cookie: %@\r\n", [pairs componentsJoinedByString:@"; "]];
+            if (pairs.count > 0) {
+                [head appendFormat:@"Cookie: %@\r\n", [pairs componentsJoinedByString:@"; "]];
+            }
         }
     }
 
@@ -1151,12 +1169,13 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
         }
         NSString *name = [pair substringToIndex:eq.location];
         NSString *value = [pair substringFromIndex:eq.location + 1];
+        // 只提供 Domain + Path（不同时给 OriginURL），避免老系统 NSHTTPCookie
+        // 同时收到两组域信息时创建失败，导致登录 Cookie 丢失。
         NSMutableDictionary *properties = [NSMutableDictionary dictionaryWithDictionary:@{
             NSHTTPCookieName: name,
             NSHTTPCookieValue: value,
             NSHTTPCookieDomain: url.host ?: @"",
-            NSHTTPCookiePath: @"/",
-            NSHTTPCookieOriginURL: url
+            NSHTTPCookiePath: @"/"
         }];
         for (NSUInteger i = 1; i < segments.count; i++) {
             NSString *attr = [segments[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -1167,7 +1186,13 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
             if ([lower hasPrefix:@"path="]) {
                 properties[NSHTTPCookiePath] = [attr substringFromIndex:5];
             } else if ([lower hasPrefix:@"domain="]) {
-                properties[NSHTTPCookieDomain] = [attr substringFromIndex:7];
+                NSString *domain = [attr substringFromIndex:7];
+                while ([domain hasPrefix:@"."]) {
+                    domain = [domain substringFromIndex:1];
+                }
+                if (domain.length > 0) {
+                    properties[NSHTTPCookieDomain] = domain;
+                }
             } else if ([lower hasPrefix:@"max-age="]) {
                 NSInteger maxAge = [[attr substringFromIndex:8] integerValue];
                 properties[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSinceNow:maxAge];
@@ -1182,7 +1207,10 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
         }
     }
     if (cookies.count > 0) {
-        [[NSHTTPCookieStorage sharedHTTPCookieStorage] setCookies:cookies forURL:url mainDocumentURL:url];
+        NSHTTPCookieStorage *cookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+        @synchronized (cookieStorage) {
+            [cookieStorage setCookies:cookies forURL:url mainDocumentURL:url];
+        }
     }
 }
 

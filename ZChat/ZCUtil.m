@@ -1,4 +1,5 @@
 #import "ZCUtil.h"
+#import "ZCChatService.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
 #import <stdlib.h>
@@ -517,4 +518,67 @@ NSString *ZCChatIDFromKey(NSString *key) {
         return [key substringFromIndex:6];
     }
     return key;
+}
+
+NSString *ZCLoginErrorMessageForError(NSError *error) {
+    if (!error) {
+        return @"登录失败，请稍后重试";
+    }
+    NSString *detail = error.localizedDescription ?: @"";
+    if ([error.domain isEqualToString:ZCChatServiceErrorDomain]) {
+        switch (error.code) {
+            case ZCChatServiceErrorAuth: {
+                // 认证错误优先透传服务器明确原因（如「账号或密码不正确」）。
+                if (detail.length > 0 &&
+                    ([detail rangeOfString:@"密码"].location != NSNotFound ||
+                     [detail rangeOfString:@"账号"].location != NSNotFound ||
+                     [detail rangeOfString:@"未登录"].location != NSNotFound ||
+                     [detail rangeOfString:@"过期"].location != NSNotFound ||
+                     [detail rangeOfString:@"频繁"].location != NSNotFound ||
+                     [detail rangeOfString:@"封禁"].location != NSNotFound ||
+                     [detail rangeOfString:@"次数"].location != NSNotFound)) {
+                    return detail;
+                }
+                return @"账号或密码不正确，或登录状态已失效，请重新输入";
+            }
+            case ZCChatServiceErrorNetwork:
+                if ([detail rangeOfString:@"超时"].location != NSNotFound) {
+                    return @"网络不佳，连接服务器超时，请检查网络后重试";
+                }
+                return @"网络不佳或无法连接服务器，请检查网络后重试";
+            case ZCChatServiceErrorCert:
+                return @"服务器安全证书校验失败，请检查网络或设备时间后重试";
+            case ZCChatServiceErrorServer:
+                return detail.length > 0 ? [NSString stringWithFormat:@"服务器暂时不可用：%@，请稍后重试", detail]
+                                         : @"服务器暂时不可用，请稍后重试";
+            case ZCChatServiceErrorProtocol:
+                return @"服务器返回数据异常，请稍后重试";
+            case ZCChatServiceErrorInvalidInput:
+                return detail.length > 0 ? detail : @"请输入账号和密码";
+            default:
+                break;
+        }
+    }
+    if ([error.domain isEqualToString:NSURLErrorDomain]) {
+        switch (error.code) {
+            case NSURLErrorNotConnectedToInternet:
+                return @"网络不佳（无网络连接），请检查网络后重试";
+            case NSURLErrorTimedOut:
+                return @"网络不佳，连接服务器超时，请检查网络后重试";
+            case NSURLErrorCannotFindHost:
+            case NSURLErrorCannotConnectToHost:
+            case NSURLErrorDNSLookupFailed:
+            case NSURLErrorNetworkConnectionLost:
+                return @"服务器未连接或网络不佳，请检查网络后重试";
+            case NSURLErrorServerCertificateUntrusted:
+            case NSURLErrorServerCertificateHasBadDate:
+            case NSURLErrorServerCertificateNotYetValid:
+            case NSURLErrorServerCertificateHasUnknownRoot:
+            case NSURLErrorSecureConnectionFailed:
+                return @"服务器安全证书校验失败，请检查网络或设备时间后重试";
+            default:
+                break;
+        }
+    }
+    return detail.length > 0 ? detail : @"登录失败，请稍后重试";
 }

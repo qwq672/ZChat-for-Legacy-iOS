@@ -4,6 +4,15 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261222-7（Pre-release）
+- 修复登录失败误判为成功：ZeroID 登录失败页会 302 回登录页并在 `window.ZC_FLASH_ERR` 给出「账号或密码不正确」等明确原因，且同样包含登录表单 `<input name="csrf">`；现在先判断 `ZC_FLASH_ERR`，并区分站点 CSRF 与登录表单 CSRF，避免密码错误被当成登录成功
+- 登录失败弹窗明确说明原因：新增统一错误说明 `ZCLoginErrorMessageForError`，手动登录与冷启动自动登录失败分别提示「账号或密码不正确」「网络不佳/无法连接服务器」「连接超时」「服务器安全证书校验失败」「服务器暂时不可用」等具体原因，不再只显示笼统英文/系统文案
+- 深度修复「总是掉登录」：区分认证失效与瞬时网络抖动，token 刷新、在线状态轮询等探测请求单次认证提示不直接踢下线，改为二次确认 `get_initial_data` 后才判定会话过期；收窄 `session` 关键字匹配，避免无关会话消息误触发过期
+- 深度修复「重连连不上 / 需重启 App」：为 `refresh_ws_token` 增加 16 秒看门狗与代际校验，防止 `refreshingToken` 卡死导致永不刷新 WS token；回到前台立即重连并重置退避间隔；断开时摘除 socket delegate 防止迟到回调重复触发；socket 未连接且无重连定时器时补调度
+- 弱网重试加固：登录页/主站 HTML GET、ZeroID 登录表单 POST 与幂等的 `get_initial_data` 对瞬时网络/服务器错误按 1s/2s/4s 退避重试，减少一次抖动就登录失败或掉线
+- Cookie / mbedTLS 传输加固：过滤过期 Cookie 并同步 `NSHTTPCookieStorage` 访问；mbedTLS 建 Cookie 仅用 Domain + Path 并去掉 Domain 前导点，避免老系统 Cookie 创建失败导致登录态丢失；保留请求原有 `Accept` 头而非强制 `*/*`；仅在「记住登录」时恢复持久化 Cookie
+- 版本号更新为 v261222-7
+
 ## v261222-6（Pre-release）
 - 网络提速与并发优化：mbedTLS HTTP 通道拆分为「API 队列（4 并发）」与「图片/语音下载队列（老系统 2 并发）」，图片/语音下载慢不再占满槽位卡死拉消息、在线状态与操作接口
 - 列表流畅度：每 60 秒在线状态轮询仅在好友上下线状态真正变化时才广播刷新联系人/会话表，减少无意义 `reloadData` 抖动

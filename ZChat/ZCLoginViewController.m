@@ -440,7 +440,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
             [ZCHUD hide];
             [strongSelf setControlsEnabled:YES];
             if (error) {
-                ZCShowAlert(@"登录失败", error.localizedDescription ?: @"登录失败，请稍后重试");
+                ZCShowAlert(@"登录失败", ZCLoginErrorMessageForError(error));
             }
         }];
     } else {
