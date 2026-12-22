@@ -473,7 +473,11 @@
         ZCApplyNavigationBarAppearance(detailNav.navigationBar);
         NSArray *columns = self.splitViewController.viewControllers;
         id master = columns.count > 0 ? columns[0] : self.navigationController;
-        self.splitViewController.viewControllers = @[master, detailNav];
+        if ([master isKindOfClass:[UIViewController class]]) {
+            self.splitViewController.viewControllers = @[master, detailNav];
+        } else {
+            [self.navigationController pushViewController:chat animated:YES];
+        }
     } else {
         [self.navigationController pushViewController:chat animated:YES];
     }

@@ -17,6 +17,41 @@
 
 static NSString * const kZCNoticeEnabledDefaultsKey = @"zchat.settings.noticeEnabled";
 static NSString * const kZCNoticeSeenKeyDefaultsKey = @"zchat.settings.noticeSeenKey";
+// iPad 双栏初始化自愈标记：若上次在构建/显示双栏阶段闪退，下次自动降级为单栏导航。
+static NSString * const kZCIPadSplitPendingDefaultsKey = @"zchat.boot.ipadSplitPending";
+
+// iPad 详情栏占位页：提示文字随分栏宽度/横竖屏实时居中，避免硬编码坐标在横屏下偏左。
+@interface ZCIPadPlaceholderViewController : UIViewController
+@end
+
+@implementation ZCIPadPlaceholderViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"ZChat";
+    self.view.backgroundColor = ZCLightBackgroundColor();
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, 80.0)];
+    hint.tag = 9301;
+    hint.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                            UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    hint.backgroundColor = [UIColor clearColor];
+    hint.textColor = ZCMutedTextColor();
+    hint.font = [UIFont systemFontOfSize:17.0];
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.text = @"从左侧选择一段会话";
+    [self.view addSubview:hint];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UILabel *hint = (UILabel *)[self.view viewWithTag:9301];
+    if ([hint isKindOfClass:[UILabel class]]) {
+        hint.center = CGPointMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0);
+    }
+}
+@end
+
+@interface ZCAppDelegate () <UISplitViewControllerDelegate>
+@end
 
 BOOL ZCNoticeEnabled(void) {
     if ([[NSUserDefaults standardUserDefaults] objectForKey:kZCNoticeEnabledDefaultsKey] == nil) {
@@ -273,27 +308,40 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     UIViewController *messagesItem = nil;
     ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
     UINavigationController *messagesNav = [self navigationControllerWithRoot:contacts title:@"消息" icon:@"tab_messages" tag:0];
-    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL ipadSplitPending = [defaults boolForKey:kZCIPadSplitPendingDefaultsKey];
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad && !ipadSplitPending) {
         // iPad 消息页使用真正的双栏：会话列表常驻，右侧独立聊天导航栈。
-        UIViewController *placeholder = [[UIViewController alloc] init];
-        placeholder.title = @"ZChat";
-        placeholder.view.backgroundColor = ZCLightBackgroundColor();
-        UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(20.0, 0.0, 320.0, 80.0)];
-        hint.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
-        hint.center = CGPointMake(320.0, 240.0);
-        hint.backgroundColor = [UIColor clearColor];
-        hint.textColor = ZCMutedTextColor();
-        hint.font = [UIFont systemFontOfSize:17.0];
-        hint.textAlignment = NSTextAlignmentCenter;
-        hint.text = @"从左侧选择一段会话";
-        [placeholder.view addSubview:hint];
+        // 先在偏好中留下待完成标记，双栏构建并展示完成后清除；若中途在 iOS 8~10 闪退，
+        // 下次启动自动降级为单栏，保证用户能正常进入 App。
+        [defaults setBool:YES forKey:kZCIPadSplitPendingDefaultsKey];
+        [defaults synchronize];
+        ZCIPadPlaceholderViewController *placeholder = [[ZCIPadPlaceholderViewController alloc] init];
         UINavigationController *detailNav = [[UINavigationController alloc] initWithRootViewController:placeholder];
         ZCApplyNavigationBarAppearance(detailNav.navigationBar);
         UISplitViewController *split = [[UISplitViewController alloc] init];
+        split.delegate = self;
+        // iOS 8+ 自动显示模式：用 respondsToSelector + objc_msgSend 调用，
+        // 避免在 iOS 7.1 SDK 中硬链接 iOS 8 新增的枚举/方法符号。
+        if ([split respondsToSelector:@selector(setPreferredDisplayMode:)]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(split, @selector(setPreferredDisplayMode:), 0);
+        }
         split.viewControllers = @[messagesNav, detailNav];
-        split.tabBarItem = messagesNav.tabBarItem;
+        // 不能与 messagesNav 共享同一个 UITabBarItem 实例，否则 iOS 8 的 TabBar 可能异常。
+        UIImage *tabIcon = [UIImage imageNamed:@"tab_messages"];
+        if (ZCIsFlatStyle() && [tabIcon respondsToSelector:@selector(imageWithRenderingMode:)]) {
+            tabIcon = [tabIcon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        }
+        split.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"消息" image:tabIcon tag:0];
         messagesItem = split;
+        [defaults setBool:NO forKey:kZCIPadSplitPendingDefaultsKey];
+        [defaults synchronize];
     } else {
+        if (ipadSplitPending) {
+            ZCBootTrace(@"app_ipad_split_fallback_single_column");
+            [defaults setBool:NO forKey:kZCIPadSplitPendingDefaultsKey];
+            [defaults synchronize];
+        }
         messagesItem = messagesNav;
     }
     UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" icon:@"tab_contacts" tag:1];
@@ -325,6 +373,15 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         NSString *message = ZCStringValue(notification.userInfo[ZCErrorMessageKey]);
         ZCShowAlert(@"登录已过期", message.length > 0 ? message : @"登录已过期，请重新登录");
     });
+}
+
+#pragma mark - UISplitViewControllerDelegate (iOS 8+)
+
+// 竖屏时收起空白详情栏；避免 iOS 8 默认 collapse 把详情导航栈压进会话列表引发异常。
+- (BOOL)splitViewController:(UISplitViewController *)splitViewController
+collapseSecondaryViewController:(UIViewController *)secondaryViewController
+      ontoPrimaryViewController:(UIViewController *)primaryViewController {
+    return YES;
 }
 
 @end

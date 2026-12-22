@@ -93,7 +93,7 @@
     }
     [sheet addButtonWithTitle:@"取消"];
     sheet.cancelButtonIndex = sheet.numberOfButtons - 1;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {

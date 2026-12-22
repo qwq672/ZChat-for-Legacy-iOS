@@ -534,7 +534,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
                                    otherButtonTitles:@"从相册选择", nil];
     }
     sheet.tag = kZCGroupActionSheetAvatar;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {

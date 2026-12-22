@@ -516,7 +516,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
                                                cancelButtonTitle:@"取消"
                                           destructiveButtonTitle:@"删除"
                                                otherButtonTitles:nil];
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {

@@ -2,10 +2,53 @@
 #import "ZCChatService.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 #import <stdlib.h>
+
+static char kZCIPadPopoverControllerKey;
 
 void ZCPresentModalController(UIViewController *parent, UIViewController *controller, BOOL animated) {
     if (!parent || !controller) return;
+    // iPad 上 UIImagePickerController 的相册来源必须以 popover 呈现，直接全屏 modal
+    // 会在 iOS 8~10 上抛 NSInvalidArgumentException 导致闪退；拍照在 iOS 8+ 可全屏。
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad &&
+        [controller isKindOfClass:[UIImagePickerController class]]) {
+        UIImagePickerController *picker = (UIImagePickerController *)controller;
+        BOOL hasPopoverAPI = [controller respondsToSelector:@selector(popoverPresentationController)];
+        BOOL needsPopover = picker.sourceType != UIImagePickerControllerSourceTypeCamera || !hasPopoverAPI;
+        if (needsPopover && parent.view) {
+            CGRect rect = CGRectMake(parent.view.bounds.size.width / 2.0,
+                                     parent.view.bounds.size.height / 2.0, 1.0, 1.0);
+            if (hasPopoverAPI) {
+                // iOS 8+：UIPopoverPresentationController 属于 iOS 8 SDK，
+                // 用 respondsToSelector + KVC 设置锚点，避免在 iOS 7.1 SDK 硬链接新类符号。
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(controller, @selector(setModalPresentationStyle:), 7);
+                id pop = [controller performSelector:@selector(popoverPresentationController)];
+                if (pop) {
+                    [pop setValue:parent.view forKey:@"sourceView"];
+                    [pop setValue:[NSValue valueWithCGRect:rect] forKey:@"sourceRect"];
+                    [pop setValue:@(UIPopoverArrowDirectionAny) forKey:@"permittedArrowDirections"];
+                }
+            } else {
+                // iOS 4~7 iPad：使用 UIPopoverController 并关联到 content VC，防止提前释放。
+                Class popoverClass = NSClassFromString(@"UIPopoverController");
+                if (popoverClass) {
+                    id popover = ((id (*)(id, SEL))objc_msgSend)(popoverClass, @selector(alloc));
+                    popover = ((id (*)(id, SEL, UIViewController *))objc_msgSend)(
+                        popover, @selector(initWithContentViewController:), controller);
+                    if (popover) {
+                        objc_setAssociatedObject(controller, &kZCIPadPopoverControllerKey,
+                                                 popover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        ((void (*)(id, SEL, CGRect, UIView *, NSUInteger, BOOL))objc_msgSend)(
+                            popover, @selector(presentPopoverFromRect:inView:permittedArrowDirections:animated:),
+                            rect, parent.view, (NSUInteger)UIPopoverArrowDirectionAny, animated);
+                        return;
+                    }
+                }
+            }
+        }
+    }
     if ([parent respondsToSelector:@selector(presentViewController:animated:completion:)]) {
         [parent presentViewController:controller animated:animated completion:nil];
     } else {
@@ -18,11 +61,41 @@ void ZCDismissModalController(UIViewController *controller, BOOL animated, void 
         if (completion) completion();
         return;
     }
+    id popover = objc_getAssociatedObject(controller, &kZCIPadPopoverControllerKey);
+    if (popover && [popover respondsToSelector:@selector(dismissPopoverAnimated:)]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(popover, @selector(dismissPopoverAnimated:), animated);
+        objc_setAssociatedObject(controller, &kZCIPadPopoverControllerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (completion) completion();
+        return;
+    }
     if ([controller respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
         [controller dismissViewControllerAnimated:animated completion:completion];
     } else {
         [controller dismissModalViewControllerAnimated:animated];
         if (completion) completion();
+    }
+}
+
+void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView) {
+    if (!sheet) return;
+    UIView *view = anchorView;
+    if (!view || !view.window) {
+        view = [UIApplication sharedApplication].keyWindow.rootViewController.view;
+    }
+    if (!view) {
+        view = [UIApplication sharedApplication].keyWindow;
+    }
+    if (!view) {
+        [sheet showInView:nil];
+        return;
+    }
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+        // iPad 的 UIActionSheet 以 popover 呈现，必须提供锚点矩形，否则可能显示错乱或崩溃。
+        CGRect rect = CGRectMake(view.bounds.size.width / 2.0,
+                                 view.bounds.size.height / 2.0, 1.0, 1.0);
+        [sheet showFromRect:rect inView:view animated:YES];
+    } else {
+        [sheet showInView:view];
     }
 }
 

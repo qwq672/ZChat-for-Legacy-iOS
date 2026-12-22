@@ -4,6 +4,14 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261222-8（Pre-release）
+- 修复 iPad 4（iOS 8.4.1）看见启动图后即闪退：iPad 双栏初始化加入「待完成标记 + 自愈降级」机制——若双栏构建/显示阶段在 iOS 8~10 崩溃，下次冷启动自动回退单栏导航保证可进入；`UISplitViewController` 改用独立 `UITabBarItem`（不再与会话列表共享同一实例）、设置 delegate 实现竖屏 collapse 返回 YES，并通过 `objc_msgSend` 运行时适配 iOS 8+ `preferredDisplayMode`
+- iPad 详情栏占位提示改为随分栏宽度/横竖屏实时居中，不再硬编码 320×240 坐标
+- 修复 iPad 上相册/头像选择直接全屏模态在 iOS 8~10 抛 `NSInvalidArgumentException` 的问题：`ZCPresentModalController` 统一按 iOS 8+ `popoverPresentationController`（KVC 动态设置锚点，避免 iOS 7 SDK 硬链接新类）与 iOS 4~7 `UIPopoverController` 以 popover 呈现，相机在 iOS 8+ 仍可全屏
+- 修复 iPad 上 `UIActionSheet` 使用 `showInView:` 导致 popover 锚点缺失/错位：统一改为 `ZCShowActionSheet`，iPad 以 `showFromRect:inView:animated:` 呈现，iPhone 行为不变
+- 补齐 iPad 竖屏/横屏 1x/2x 启动图（`Default-Portrait~ipad` / `Default-Landscape~ipad`），消除 iPhone 启动图在 iPad 上被拉伸的体验问题
+- 版本号更新为 v261222-8
+
 ## v261222-7（Pre-release）
 - 修复登录失败误判为成功：ZeroID 登录失败页会 302 回登录页并在 `window.ZC_FLASH_ERR` 给出「账号或密码不正确」等明确原因，且同样包含登录表单 `<input name="csrf">`；现在先判断 `ZC_FLASH_ERR`，并区分站点 CSRF 与登录表单 CSRF，避免密码错误被当成登录成功
 - 登录失败弹窗明确说明原因：新增统一错误说明 `ZCLoginErrorMessageForError`，手动登录与冷启动自动登录失败分别提示「账号或密码不正确」「网络不佳/无法连接服务器」「连接超时」「服务器安全证书校验失败」「服务器暂时不可用」等具体原因，不再只显示笼统英文/系统文案

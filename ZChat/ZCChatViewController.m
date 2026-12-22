@@ -1543,7 +1543,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                    otherButtonTitles:@"从相册选择", nil];
     }
     sheet.tag = kZCActionSheetTagImageSource;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)moreTapped {
@@ -1564,7 +1564,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                    otherButtonTitles:@"修改我的头像", nil];
     }
     sheet.tag = kZCActionSheetTagMore;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)showAvatarSourceSheetWithTitle:(NSString *)title {
@@ -1583,7 +1583,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                    otherButtonTitles:@"从相册选择", nil];
     }
     sheet.tag = kZCActionSheetTagAvatarSource;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
@@ -2125,7 +2125,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                                   destructiveButtonTitle:@"删除"
                                                    otherButtonTitles:nil];
         sheet.tag = kZCActionSheetTagMessage;
-        [sheet showInView:self.view];
+        ZCShowActionSheet(sheet, self.view);
         return;
     }
 
@@ -2167,7 +2167,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     [sheet addButtonWithTitle:@"取消"];
     sheet.cancelButtonIndex = sheet.numberOfButtons - 1;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)handleMessageActionWithTitle:(NSString *)title {

@@ -670,7 +670,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                                           destructiveButtonTitle:nil
                                                otherButtonTitles:@"延长 24 小时", @"延长 3 天", @"延长 7 天", @"延长 30 天", nil];
     sheet.tag = 203;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)changeAvatarTapped {
@@ -689,7 +689,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                                    otherButtonTitles:@"从相册选择", nil];
     }
     sheet.tag = kZCSettingsActionSheetAvatar;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
@@ -729,7 +729,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                                               destructiveButtonTitle:nil
                                                otherButtonTitles:@"通过邮箱反馈", @"通过 ZChat 反馈（zzz）", nil];
     sheet.tag = kZCSettingsActionSheetFeedback;
-    [sheet showInView:self.view];
+    ZCShowActionSheet(sheet, self.view);
 }
 
 - (void)emailFeedback {

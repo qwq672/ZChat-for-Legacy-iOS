@@ -35,6 +35,8 @@ NSString *ZCLoginErrorMessageForError(NSError *error);
 // Modal presentation helpers with iOS 4 implementations.
 void ZCPresentModalController(UIViewController *parent, UIViewController *controller, BOOL animated);
 void ZCDismissModalController(UIViewController *controller, BOOL animated, void (^completion)(void));
+// iPad 上 UIActionSheet 需要 popover 锚点，否则在 iOS 8~10 横屏/分栏下可能崩溃或错位。
+void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView);
 
 // Conversation keys: private chats use the raw user ID, groups use "group_<id>".
 NSString *ZCGroupChatKey(NSString *groupID);
