@@ -12,6 +12,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 
 @interface ZCLoginViewController () <UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UINavigationBar *topBar;
+@property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIBarButtonItem *loginButton;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIView *formCard;
@@ -65,19 +66,17 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 
     UINavigationItem *item = [[UINavigationItem alloc] initWithTitle:@"ZChat"];
     UIView *titleView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 92.0, 32.0)];
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon-180.png"]];
-    iconView.frame = CGRectMake(0, 4.0, 24.0, 24.0);
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"zchat_logo.png"]];
+    iconView.frame = CGRectMake(0, 2.0, 28.0, 28.0);
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.layer.cornerRadius = 5.0;
-    iconView.layer.masksToBounds = YES;
     [titleView addSubview:iconView];
 
-    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(30.0, 0, 62.0, 32.0)];
-    titleLabel.backgroundColor = [UIColor clearColor];
-    titleLabel.textColor = [UIColor whiteColor];
-    titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
-    titleLabel.text = @"ZChat";
-    [titleView addSubview:titleLabel];
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(32.0, 0, 60.0, 32.0)];
+    self.titleLabel.backgroundColor = [UIColor clearColor];
+    self.titleLabel.textColor = ZCTextColor();
+    self.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    self.titleLabel.text = @"ZChat";
+    [titleView addSubview:self.titleLabel];
     item.titleView = titleView;
 
     self.loginButton = [[UIBarButtonItem alloc] initWithTitle:@"登录"
@@ -223,6 +222,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     ZCApplyNavigationBarAppearance(self.topBar);
+    self.titleLabel.textColor = ZCTextColor();
     ZCApplyCardAppearance(self.formCard);
     ZCApplyCardAppearance(self.rememberCard);
     self.accountLabel.textColor = ZCTextColor();

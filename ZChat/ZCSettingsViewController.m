@@ -286,11 +286,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320.0, 156.0)];
     header.backgroundColor = [UIColor clearColor];
     CGFloat width = self.view.bounds.size.width;
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon-180.png"]];
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"zchat_logo.png"]];
     iconView.frame = CGRectMake((width - 78.0) / 2.0, 24.0, 78.0, 78.0);
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.layer.cornerRadius = 17.0;
-    iconView.layer.masksToBounds = YES;
     [header addSubview:iconView];
 
     UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 108.0, width - 32.0, 28.0)];

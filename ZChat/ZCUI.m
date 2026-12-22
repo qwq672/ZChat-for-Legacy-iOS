@@ -357,23 +357,32 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
     BOOL flat = ZCIsFlatStyle();
     BOOL dark = ZCIsDarkModeEnabled();
     bar.translucent = NO;
-    bar.barStyle = UIBarStyleBlack;
+    // 浅色模式：近白浅灰顶栏（微信浅色风格）+ 深色标题；深色模式保持黑色顶栏 + 白色标题
+    bar.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
+    UIColor *titleColor = dark ? ZCColorFromHex(0xF2F2F7) : ZCColorFromHex(0x1C1C1E);
+    if ([bar respondsToSelector:@selector(setTitleTextAttributes:)]) {
+        NSString *titleColorKey = flat ? NSForegroundColorAttributeName : UITextAttributeTextColor;
+        [bar setTitleTextAttributes:@{ titleColorKey: titleColor }];
+    }
     if (flat) {
         if ([bar respondsToSelector:@selector(setBarTintColor:)]) {
-            bar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCPrimaryBlueColor();
+            bar.barTintColor = dark ? ZCColorFromHex(0x1C1C1E) : ZCColorFromHex(0xF7F7F7);
         }
-        bar.tintColor = dark ? ZCPrimaryBlueColor() : [UIColor whiteColor];
+        bar.tintColor = ZCPrimaryBlueColor();
     } else {
         // iOS 6：用带高光的渐变图做导航栏背景，恢复经典拟物玻璃质感
-        UIColor *base = dark ? ZCColorFromHex(0x2A2A2C) : ZCPrimaryBlueColor();
-        unsigned int baseHex = dark ? 0x2A2A2C : 0x2E7CF6;
+        unsigned int baseHex = dark ? 0x2A2A2C : 0xF2F2F2;
+        NSInteger topDelta = dark ? 42 : 10;
+        NSInteger bottomDelta = dark ? -28 : -22;
         if ([bar respondsToSelector:@selector(setBackgroundImage:forBarMetrics:)]) {
-            UIImage *background = ZCGlossyGradientImage(ZCShadedHex(baseHex, 42), ZCShadedHex(baseHex, -28), 44.0);
+            UIImage *background = ZCGlossyGradientImage(ZCShadedHex(baseHex, topDelta),
+                                                         ZCShadedHex(baseHex, bottomDelta), 44.0);
             [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
         } else {
             bar.tintColor = nil;
-            bar.tintColor = base;
+            bar.tintColor = dark ? ZCColorFromHex(0x2A2A2C) : ZCColorFromHex(0xF2F2F2);
         }
+        bar.tintColor = ZCPrimaryBlueColor();
         [bar setNeedsLayout];
         [bar setNeedsDisplay];
     }
