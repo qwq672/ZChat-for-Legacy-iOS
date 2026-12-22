@@ -468,7 +468,6 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.attachmentPanelVisible = visible;
     self.emojiPanelVisible = visible && emojiVisible;
     self.voicePanelVisible = keepVoice;
-    self.attachmentPanel.hidden = !visible;
     self.emojiPanel.hidden = !self.emojiPanelVisible;
     self.voicePanel.hidden = !self.voicePanelVisible;
     [self updateAttachmentPanelAppearance];
@@ -476,8 +475,23 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [self layoutContent];
     };
     if (animated) {
-        [UIView animateWithDuration:0.20 animations:changes];
+        // 收起时先保持面板可见，等高度收缩动画结束再 hidden，避免“瞬间消失 + 列表硬跳”。
+        if (visible) {
+            self.attachmentPanel.hidden = NO;
+        }
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+        [UIView animateWithDuration:0.20
+                              delay:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:changes
+                         completion:^(BOOL finished) {
+                             ZCChatViewController *strongSelf = [weakSelf object];
+                             if (strongSelf && !strongSelf.attachmentPanelVisible) {
+                                 strongSelf.attachmentPanel.hidden = YES;
+                             }
+                         }];
     } else {
+        self.attachmentPanel.hidden = !visible;
         changes();
     }
 }
@@ -1297,7 +1311,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         self.bannerView.alpha = 0.0;
         [UIView animateWithDuration:0.2
                               delay:0.0
-                            options:UIViewAnimationOptionAllowUserInteraction
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
                          animations:^{
                              self.bannerView.alpha = 1.0;
                          }

@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261222-5（Pre-release）
+- 输入区功能区 AppDoge 按钮图标改为大写「A」（重绘 `chat_appdoge.png` / `chat_appdoge@2x.png` 透明底图标，沿用统一染色与点击逻辑）
+- 修复 iOS 7+ 顶栏标题颜色 attribute key 误写为变量名导致未生效（真实值为 `NSColor`）
+- 优化功能区收起动画：面板先随输入栏高度收缩，动画结束后再隐藏，不再瞬间消失
+- 断线重连横幅淡入补充 `BeginFromCurrentState`，快速切换状态时不抢动画
+- 版本号更新为 `v261222-5`
+
 ## v261220-39（Pre-release）
 - 修复：iOS 5/4 启动即闪退风险——ZCUI 不再直接硬链接 iOS 6+ 才导出的 `NSForegroundColorAttributeName` 全局符号（改用等价字符串字面量）
 - 修复：断线/弱网排队消息在 15 秒后被误判“发送失败”、随后重连又真实发出——ack 超时改为帧真正写入 WebSocket（立即发送或重连补发 flush）后才启动；本地待发队列超 200 条被丢弃时同步把对应消息标记失败
