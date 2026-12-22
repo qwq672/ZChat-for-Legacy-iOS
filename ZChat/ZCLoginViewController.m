@@ -238,10 +238,15 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    void (^apply)(void) = ^{
         [self applyTheme];
         [self layoutContent];
-    });
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
 }
 
 - (void)dealloc {

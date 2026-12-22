@@ -232,6 +232,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.plusButton.imageEdgeInsets = UIEdgeInsetsMake(5.0, 5.0, 5.0, 5.0);
     self.plusButton.accessibilityLabel = @"更多发送功能";
     [self.plusButton addTarget:self action:@selector(plusButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self attachPressAnimationToButton:self.plusButton];
     [self.inputBar addSubview:self.plusButton];
 
     self.sendButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -240,6 +241,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.sendButton setTitle:@"发送" forState:UIControlStateNormal];
     [self.sendButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [self.sendButton addTarget:self action:@selector(sendTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self attachPressAnimationToButton:self.sendButton];
     [self.inputBar addSubview:self.sendButton];
     [self updateSendButtonState];
     [self setupAttachmentPanel];
@@ -277,6 +279,34 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self updateConnectionBanner];
 }
 
+- (void)attachPressAnimationToButton:(UIButton *)button {
+    [button addTarget:self action:@selector(buttonPressDown:) forControlEvents:UIControlEventTouchDown];
+    [button addTarget:self
+               action:@selector(buttonPressUp:)
+     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside |
+                      UIControlEventTouchCancel | UIControlEventTouchDragExit];
+}
+
+- (void)buttonPressDown:(UIButton *)sender {
+    [UIView animateWithDuration:0.09
+                          delay:0.0
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+                         sender.transform = CGAffineTransformMakeScale(0.90, 0.90);
+                     }
+                     completion:nil];
+}
+
+- (void)buttonPressUp:(UIButton *)sender {
+    [UIView animateWithDuration:0.20
+                          delay:0.0
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+                         sender.transform = CGAffineTransformIdentity;
+                     }
+                     completion:nil];
+}
+
 - (UIButton *)attachmentButtonWithTitle:(NSString *)title
                                  action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -288,6 +318,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (action) {
         [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     }
+    [self attachPressAnimationToButton:button];
     return button;
 }
 
@@ -325,6 +356,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [button setTitle:obj forState:UIControlStateNormal];
         button.accessibilityLabel = [NSString stringWithFormat:@"插入表情 %@", obj];
         [button addTarget:self action:@selector(emojiChoiceTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [self attachPressAnimationToButton:button];
         [self.emojiPanel addSubview:button];
     }];
 
@@ -960,10 +992,15 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    void (^apply)(void) = ^{
         [self applyTheme];
         [self updateConnectionBanner];
-    });
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
 }
 
 - (void)dealloc {
@@ -1174,9 +1211,28 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
 }
 
+- (BOOL)canAnimateAppendFromMessages:(NSArray *)oldMessages toMessages:(NSArray *)newMessages {
+    if (oldMessages.count == 0 || newMessages.count <= oldMessages.count) {
+        return NO;
+    }
+    if (!self.view.window) {
+        return NO;
+    }
+    if ((NSUInteger)[self.tableView numberOfRowsInSection:0] != oldMessages.count) {
+        return NO;
+    }
+    // 只有“在尾部追加了若干条新消息”才走插入动画；顺序或内容变化时退回整表刷新
+    NSUInteger oldCount = oldMessages.count;
+    for (NSUInteger i = 0; i < oldCount; i++) {
+        if (oldMessages[i] != newMessages[i]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 - (void)reloadMessagesFromStore {
-    NSArray *messages = [[self service] messagesForPeer:self.peerID];
-    self.messages = messages ?: @[];
+    NSArray *messages = [[self service] messagesForPeer:self.peerID] ?: @[];
     if (!ZCIsGroupChatKey(self.peerID)) {
         NSString *peerAvatar = nil;
         for (ZCContact *contact in [[self service] contacts]) {
@@ -1189,14 +1245,37 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     } else {
         self.peerAvatarPath = nil;
     }
-    [self.tableView reloadData];
+    NSArray *oldMessages = self.messages ?: @[];
+    BOOL appendAnimated = [self canAnimateAppendFromMessages:oldMessages toMessages:messages];
+    self.messages = messages;
+    if (appendAnimated) {
+        // 新消息只在尾部插入对应行（带淡入动画），避免整表 reloadData 的闪烁与卡顿
+        NSMutableArray *indexPaths = [NSMutableArray arrayWithCapacity:messages.count - oldMessages.count];
+        for (NSUInteger i = oldMessages.count; i < messages.count; i++) {
+            [indexPaths addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
+        }
+        [self.tableView beginUpdates];
+        [self.tableView insertRowsAtIndexPaths:indexPaths withRowAnimation:UITableViewRowAnimationFade];
+        [self.tableView endUpdates];
+    } else {
+        [self.tableView reloadData];
+    }
 }
 
 - (void)updateSendButtonState {
     NSString *trimmed = [self.textView.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     BOOL enabled = trimmed.length > 0;
     self.sendButton.enabled = enabled;
-    self.sendButton.alpha = enabled ? 1.0 : 0.45;
+    CGFloat targetAlpha = enabled ? 1.0 : 0.45;
+    if (fabs(self.sendButton.alpha - targetAlpha) > 0.01) {
+        [UIView animateWithDuration:0.15
+                              delay:0.0
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+                             self.sendButton.alpha = targetAlpha;
+                         }
+                         completion:nil];
+    }
 }
 
 - (void)updateConnectionBanner {
@@ -1206,7 +1285,20 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (service && [mode isEqualToString:ZCModeOnline] && !service.connected) {
         show = YES;
     }
+    BOOL wasHidden = self.bannerView.hidden;
     self.bannerView.hidden = !show;
+    if (show && wasHidden) {
+        self.bannerView.alpha = 0.0;
+        [UIView animateWithDuration:0.2
+                              delay:0.0
+                            options:UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+                             self.bannerView.alpha = 1.0;
+                         }
+                         completion:nil];
+    } else if (show) {
+        self.bannerView.alpha = 1.0;
+    }
     [self layoutContent];
 }
 

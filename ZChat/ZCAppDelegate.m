@@ -130,7 +130,7 @@ void ZCSetNoticeEnabled(BOOL enabled) {
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    void (^apply)(void) = ^{
         UIViewController *root = self.window.rootViewController;
         if ([root isKindOfClass:[UITabBarController class]]) {
             UITabBarController *tab = (UITabBarController *)root;
@@ -143,7 +143,12 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         } else if ([root isKindOfClass:[UINavigationController class]]) {
             ZCApplyNavigationBarAppearance(((UINavigationController *)root).navigationBar);
         }
-    });
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
 }
 
 - (UINavigationController *)navigationControllerWithRoot:(UIViewController *)root title:(NSString *)title icon:(NSString *)iconName tag:(NSInteger)tag {
@@ -157,6 +162,25 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     return nav;
 }
 
+- (void)switchRootViewController:(UIViewController *)controller animated:(BOOL)animated {
+    if (!controller) {
+        return;
+    }
+    BOOL canAnimate = animated && self.window.rootViewController != nil && self.window.isKeyWindow;
+    if (!canAnimate) {
+        self.window.rootViewController = controller;
+        return;
+    }
+    // 登录页 ↔ 主界面切换用交叉淡入，避免硬切突兀
+    [UIView transitionWithView:self.window
+                      duration:0.26
+                       options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+                        self.window.rootViewController = controller;
+                    }
+                    completion:nil];
+}
+
 - (void)showLoginInterfaceAnimated:(BOOL)animated {
     if ([self.window.rootViewController isKindOfClass:[ZCLoginViewController class]]) {
         return;
@@ -166,7 +190,7 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     // before first layout is known to crash on iOS 6.
     ZCLoginViewController *login = [[ZCLoginViewController alloc] init];
     ZCBootTrace(@"app_showLogin_setRoot");
-    self.window.rootViewController = login;
+    [self switchRootViewController:login animated:animated];
 }
 
 - (void)showMainInterfaceAnimated:(BOOL)animated {
@@ -207,7 +231,7 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     UITabBarController *tab = [[UITabBarController alloc] init];
     tab.viewControllers = @[messagesItem, contactsNav, discoverNav, meNav];
     ZCApplyTabBarAppearance(tab.tabBar);
-    self.window.rootViewController = tab;
+    [self switchRootViewController:tab animated:animated];
     ZCBootTrace(@"app_showMain_end");
 }
 

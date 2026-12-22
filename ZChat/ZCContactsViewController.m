@@ -100,6 +100,7 @@
 
     NSString *avatarPath = contact.avatarPath ?: @"";
     self.currentAvatarPath = avatarPath;
+    self.avatarImageView.alpha = 1.0;
     self.avatarImageView.image = nil;
     self.avatarImageView.hidden = YES;
     if (avatarPath.length > 0) {
@@ -115,8 +116,16 @@
                     return;
                 }
                 if (image) {
+                    strongSelf.avatarImageView.alpha = 0.0;
                     strongSelf.avatarImageView.image = image;
                     strongSelf.avatarImageView.hidden = NO;
+                    [UIView animateWithDuration:0.18
+                                          delay:0.0
+                                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                                     animations:^{
+                                         strongSelf.avatarImageView.alpha = 1.0;
+                                     }
+                                     completion:nil];
                 }
             }];
         }
@@ -252,6 +261,10 @@
 }
 
 - (void)applyTheme {
+    [self applyThemeReloading:YES];
+}
+
+- (void)applyThemeReloading:(BOOL)reload {
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
     [self.pullHeader applyTheme];
@@ -265,7 +278,10 @@
     [self.friendRequestsButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     [self updateStatusLabel];
-    [self.tableView reloadData];
+    // viewWillAppear 紧接着会 reloadContacts，这里跳过重复的整表刷新
+    if (reload) {
+        [self.tableView reloadData];
+    }
 }
 
 - (void)searchTapped {
@@ -279,9 +295,13 @@
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    if ([NSThread isMainThread]) {
         [self applyTheme];
-    });
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self applyTheme];
+        });
+    }
 }
 
 - (void)dealloc {
@@ -291,7 +311,7 @@
 - (void)viewWillAppear:(BOOL)animated {
     ZCEventTrace(@"contacts_viewWillAppear");
     [super viewWillAppear:animated];
-    [self applyTheme];
+    [self applyThemeReloading:NO];
     [self reloadContacts];
     [self updateStatusLabel];
 }

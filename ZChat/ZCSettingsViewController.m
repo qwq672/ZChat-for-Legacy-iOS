@@ -419,9 +419,13 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    if ([NSThread isMainThread]) {
         [self applyTheme];
-    });
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self applyTheme];
+        });
+    }
 }
 
 - (void)serviceDataDidChange:(NSNotification *)notification {

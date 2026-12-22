@@ -71,20 +71,35 @@ static const CGFloat kPullRefreshTrigger = 64.0;
     }
 }
 
+- (void)setStatusText:(NSString *)text {
+    if (text.length == 0 || [self.statusLabel.text isEqualToString:text]) {
+        return;
+    }
+    [UIView transitionWithView:self.statusLabel
+                      duration:0.14
+                       options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+                        self.statusLabel.text = text;
+                    }
+                    completion:nil];
+}
+
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     if (self.refreshing) return;
     CGFloat offset = scrollView.contentOffset.y;
+    // 箭头随下拉距离连续旋转（0°→180°），比到达阈值后突然翻转更跟手顺滑
+    CGFloat progress = MIN(1.0, MAX(0.0, -offset / kPullRefreshTrigger));
+    self.arrowLabel.transform = CGAffineTransformMakeRotation((CGFloat)M_PI * progress);
+    self.arrowLabel.alpha = 0.55 + 0.45 * progress;
     if (offset < -kPullRefreshTrigger && scrollView.isDragging) {
         if (!self.ready) {
             self.ready = YES;
-            self.statusLabel.text = self.readyTitle.length > 0 ? self.readyTitle : @"松开刷新";
-            [self setArrowUp:YES animated:YES];
+            [self setStatusText:self.readyTitle.length > 0 ? self.readyTitle : @"松开刷新"];
         }
     } else {
         if (self.ready) {
             self.ready = NO;
-            self.statusLabel.text = self.idleTitle.length > 0 ? self.idleTitle : @"下拉刷新";
-            [self setArrowUp:NO animated:YES];
+            [self setStatusText:self.idleTitle.length > 0 ? self.idleTitle : @"下拉刷新"];
         }
     }
 }
@@ -112,6 +127,7 @@ static const CGFloat kPullRefreshTrigger = 64.0;
     self.refreshing = NO;
     self.statusLabel.text = self.idleTitle.length > 0 ? self.idleTitle : @"下拉刷新";
     self.arrowLabel.hidden = NO;
+    self.arrowLabel.alpha = 1.0;
     [self.spinner stopAnimating];
     [self setArrowUp:NO animated:NO];
     UIScrollView *scrollView = self.scrollView;

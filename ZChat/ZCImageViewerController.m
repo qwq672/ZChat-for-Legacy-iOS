@@ -94,8 +94,16 @@
         }
         [strongSelf.spinner stopAnimating];
         if (image) {
+            strongSelf.imageView.alpha = 0.0;
             strongSelf.imageView.image = image;
             strongSelf.scrollView.contentSize = strongSelf.scrollView.bounds.size;
+            [UIView animateWithDuration:0.22
+                                  delay:0.0
+                                options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                             animations:^{
+                                 strongSelf.imageView.alpha = 1.0;
+                             }
+                             completion:nil];
         } else {
             strongSelf.hintLabel.text = @"图片加载失败";
         }

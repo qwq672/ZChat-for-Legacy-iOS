@@ -1,5 +1,6 @@
 #import "ZCMessageCell.h"
 #import "ZCUI.h"
+#import <QuartzCore/QuartzCore.h>
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
 #import "ZCAppDogeIconLoader.h"
@@ -402,6 +403,10 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.currentImageContent = nil;
     self.hasCachedLayout = NO;
     self.voicePlaybackState = 0;
+    [self.voiceBarsLabel.layer removeAnimationForKey:@"zchat.voicePulse"];
+    self.voiceBarsLabel.alpha = 1.0;
+    self.avatarImageView.alpha = 1.0;
+    self.messageImageView.alpha = 1.0;
     self.voiceView.hidden = YES;
     self.messageImageView.image = nil;
     [self.imageSpinner stopAnimating];
@@ -431,6 +436,24 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     }
 }
 
+- (void)updateVoiceBarsAnimation {
+    UIView *bars = self.voiceBarsLabel;
+    [bars.layer removeAnimationForKey:@"zchat.voicePulse"];
+    bars.alpha = 1.0;
+    if (self.voicePlaybackState != 2 || self.voiceView.hidden) {
+        return;
+    }
+    // 播放中：声波条做轻微呼吸，提示正在出声
+    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    pulse.fromValue = @1.0;
+    pulse.toValue = @0.35;
+    pulse.duration = 0.45;
+    pulse.autoreverses = YES;
+    pulse.repeatCount = HUGE_VALF;
+    pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [bars.layer addAnimation:pulse forKey:@"zchat.voicePulse"];
+}
+
 - (void)configureVoiceContentWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing {
     NSDictionary *info = ZCParseVoiceContent(message.text);
     NSString *url = info[@"url"];
@@ -439,6 +462,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.voiceDurationLabel.textColor = voiceColor;
     self.voiceBarsLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : ZCMutedTextColor();
     self.voicePlaybackState = 0;
+    [self updateVoiceBarsAnimation];
     if (url.length == 0) {
         self.voicePlayLabel.text = @"!";
         self.voiceBarsLabel.text = @"语音不可用";
@@ -456,6 +480,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.voicePlaybackState = state;
     if (!self.voiceView.hidden) {
         [self applyVoicePlaybackStateLabels];
+        [self updateVoiceBarsAnimation];
     }
 }
 
@@ -485,6 +510,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     if (trimmedAvatar.length > 0) {
         UIImage *cached = [[ZCImageLoader sharedLoader] cachedImageForContent:trimmedAvatar maxPixelSize:ZCAvatarSide * 2.0];
         if (cached) {
+            self.avatarImageView.alpha = 1.0;
             self.avatarImageView.image = cached;
             self.avatarImageView.hidden = NO;
             self.avatarLabel.hidden = YES;
@@ -496,9 +522,17 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                     return;
                 }
                 if (image) {
+                    strongSelf.avatarImageView.alpha = 0.0;
                     strongSelf.avatarImageView.image = image;
                     strongSelf.avatarImageView.hidden = NO;
                     strongSelf.avatarLabel.hidden = YES;
+                    [UIView animateWithDuration:0.18
+                                          delay:0.0
+                                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                                     animations:^{
+                                         strongSelf.avatarImageView.alpha = 1.0;
+                                     }
+                                     completion:nil];
                 }
             }];
         }
@@ -555,11 +589,13 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.currentImageContent = content;
         UIImage *cached = [[ZCImageLoader sharedLoader] cachedImageForContent:content maxPixelSize:ZCImageBubbleSide];
         if (cached) {
+            self.messageImageView.alpha = 1.0;
             self.messageImageView.image = cached;
             [self.imageSpinner stopAnimating];
             self.imageSpinner.hidden = YES;
             self.imageHintLabel.hidden = YES;
         } else {
+            self.messageImageView.alpha = 1.0;
             self.messageImageView.image = nil;
             self.imageHintLabel.hidden = YES;
             self.imageHintLabel.text = @"";
@@ -580,8 +616,16 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                     [strongSelf.imageSpinner stopAnimating];
                     strongSelf.imageSpinner.hidden = YES;
                     if (image) {
+                        strongSelf.messageImageView.alpha = 0.0;
                         strongSelf.messageImageView.image = image;
                         strongSelf.imageHintLabel.hidden = YES;
+                        [UIView animateWithDuration:0.22
+                                              delay:0.0
+                                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                                         animations:^{
+                                             strongSelf.messageImageView.alpha = 1.0;
+                                         }
+                                         completion:nil];
                     } else {
                         strongSelf.imageHintLabel.text = @"图片加载失败";
                         strongSelf.imageHintLabel.hidden = NO;

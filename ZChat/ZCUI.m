@@ -24,7 +24,24 @@ void ZCSetDarkModeEnabled(BOOL enabled) {
     }
     [defaults setBool:enabled forKey:kZCDarkModeDefaultsKey];
     [defaults synchronize];
-    [[NSNotificationCenter defaultCenter] postNotificationName:ZCThemeDidChangeNotification object:nil];
+    void (^post)(void) = ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCThemeDidChangeNotification object:nil];
+    };
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), post);
+        return;
+    }
+    // 主题切换时对窗口做一次交叉淡入，避免深/浅色瞬间硬切。
+    UIWindow *window = [UIApplication sharedApplication].keyWindow;
+    if (window) {
+        [UIView transitionWithView:window
+                          duration:0.22
+                           options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                        animations:post
+                        completion:nil];
+    } else {
+        post();
+    }
 }
 
 static NSString * const kZCMessageNotificationDefaultsKey = @"zchat.settings.messageNotification";
@@ -500,6 +517,18 @@ UIColor *ZCAvatarColorForName(NSString *name) {
         [overlay addSubview:box];
         [window addSubview:overlay];
         hud.overlay = overlay;
+
+        // 轻量入场：淡入 + 轻微放大回弹
+        overlay.alpha = 0.0;
+        box.transform = CGAffineTransformMakeScale(0.92, 0.92);
+        [UIView animateWithDuration:0.16
+                              delay:0.0
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+                             overlay.alpha = 1.0;
+                             box.transform = CGAffineTransformIdentity;
+                         }
+                         completion:nil];
     });
 }
 
@@ -535,14 +564,20 @@ UIColor *ZCAvatarColorForName(NSString *name) {
 
         [overlay addSubview:box];
         overlay.alpha = 0.0;
+        box.transform = CGAffineTransformMakeScale(0.9, 0.9);
         [window addSubview:overlay];
         hud.overlay = overlay;
         hud.generation += 1;
         NSUInteger generation = hud.generation;
 
-        [UIView animateWithDuration:0.15 animations:^{
-            overlay.alpha = 1.0;
-        }];
+        [UIView animateWithDuration:0.16
+                              delay:0.0
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+                             overlay.alpha = 1.0;
+                             box.transform = CGAffineTransformIdentity;
+                         }
+                         completion:nil];
 
         // 1.4 秒后自动消失；期间若有新的 HUD 覆盖，则由代次判断避免误隐藏
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
