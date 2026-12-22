@@ -24,4 +24,7 @@
                   avatarPath:(NSString *)avatarPath
                   avatarName:(NSString *)avatarName;
 
+// 语音气泡播放状态：0 空闲（▶）、1 加载中（…）、2 播放中（■）
+- (void)updateVoicePlaybackState:(NSInteger)state;
+
 @end

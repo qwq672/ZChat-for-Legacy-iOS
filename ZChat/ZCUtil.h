@@ -20,6 +20,13 @@ NSString *ZCLegacyEmojiDisplayText(NSString *text);
 // AppDoge 软件分享：兼容软件消息、JSON 卡片和普通文本中的 /app/<id> 链接。
 NSString *ZCAppDogeAppURLString(NSString *text, NSString *msgType);
 NSString *ZCAppDogeAppName(NSString *text, NSString *msgType);
+
+// 语音消息：content 为 {"url":...,"duration":N} JSON 字符串或 storage/voice/... 路径。
+// 返回 @{@"url": NSString, @"duration": NSNumber(1~15)}；无法解析时返回 nil。
+NSDictionary *ZCParseVoiceContent(NSString *content);
+// 判断消息是否为语音（msg_type=voice，或文本内容为 storage/voice/... 路径）。
+BOOL ZCIsVoiceMessage(NSString *msgType, NSString *text);
+
 BOOL ZCIsValidOnlineUsername(NSString *name);
 
 // Modal presentation helpers with iOS 4 implementations.

@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261220-35（Pre-release）
+- 新增语音消息接收：语音气泡（播放/停止符号 + 声波条 + 时长），点击气泡播放/停止，支持接收方语音消息与本地录音回放
+- 修复发送语音「没有声音/无法播放」：录音结束后等 `audioRecorderDidFinishRecording:` 把 m4a 写完再读文件上传，避免半截文件；录音会话改用 PlayAndRecord（默认扬声器），录音参数改为 44.1kHz/AAC 64kbps/High
+- 发送前用 AVAudioPlayer 校验录音文件可解析且时长正常，坏文件不再发出；播放/录音会话切换互不干扰
+- 语音内容解析兼容 JSON（url/duration）与 `storage/voice/...` 路径，预览文本显示 `[语音]`
+- 版本号更新为 `v261220-35`
+
 ## v261220-34（Pre-release）
 - 新增「登录设备管理」：「我」页账号分组入口，参考官方网页端 list_devices / kick_device 实现设备列表与下线
 - 设备列表展示设备名、IP、最近活跃时间并标注当前设备；下线其它设备需验证账号密码（兼容 iOS 4 密文输入）

@@ -38,7 +38,7 @@
 
 - `text`：纯文本，`content` 为文字
 - `image`：`content` 为图片 URL（`storage/...`）
-- `voice`：官方网页有语音；客户端未实现
+- `voice`：`content` 为 `{"url":"storage/voice/...","duration":N}` 的 JSON 字符串；客户端已支持录制发送与接收播放
 - `system` / `emoji` 等：由服务器或其它客户端产生
 
 `client_seq`：客户端自增，用于匹配 `ack`。官方前端本地队列最多缓存 200 条 `send_private`/`send_group`/`broadcast_group`，断线重连后补发。

@@ -18,6 +18,7 @@ typedef struct {
     CGFloat cellHeight;
     BOOL isImage;
     BOOL isAppCard;
+    BOOL isVoice;
 } ZCMessageLayout;
 
 static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL outgoing, BOOL isGroup, CGFloat cellWidth) {
@@ -29,6 +30,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL recalled = message.recalled;
     BOOL image = !recalled && [message.msgType isEqualToString:@"image"];
     BOOL appCard = !recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
+    BOOL voice = !recalled && !image && ZCIsVoiceMessage(message.msgType, message.text);
     CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
     CGFloat top = 4.0 + senderHeight;
@@ -43,7 +45,16 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     CGFloat bubbleHeight = 0.0;
     CGFloat bubbleX = 0.0;
     CGRect contentFrame = CGRectZero;
-    if (image) {
+    if (voice) {
+        NSDictionary *voiceInfo = ZCParseVoiceContent(message.text);
+        NSInteger duration = voiceInfo ? [voiceInfo[@"duration"] integerValue] : 1;
+        if (duration < 1) duration = 1;
+        if (duration > 15) duration = 15;
+        bubbleWidth = MIN(200.0, 96.0 + 6.0 * (CGFloat)duration);
+        bubbleHeight = 40.0;
+        bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
+        contentFrame = CGRectMake(bubbleX + 10.0, top + 6.0, bubbleWidth - 20.0, 28.0);
+    } else if (image) {
         bubbleWidth = ZCImageBubbleSide + 8.0;
         bubbleHeight = ZCImageBubbleSide + 8.0;
         bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
@@ -79,6 +90,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     layout.cellHeight = MAX(CGRectGetMaxY(layout.timeFrame) + 6.0, top + ZCAvatarSide + 6.0);
     layout.isImage = image;
     layout.isAppCard = appCard;
+    layout.isVoice = voice;
     return layout;
 }
 
@@ -202,6 +214,11 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 @property (nonatomic, copy) NSString *currentAppIconPath;
 @property (nonatomic, strong) UILabel *appNameLabel;
 @property (nonatomic, strong) UILabel *appSubtitleLabel;
+@property (nonatomic, strong) UIView *voiceView;
+@property (nonatomic, strong) UILabel *voicePlayLabel;
+@property (nonatomic, strong) UILabel *voiceBarsLabel;
+@property (nonatomic, strong) UILabel *voiceDurationLabel;
+@property (nonatomic, assign) NSInteger voicePlaybackState;
 @property (nonatomic, strong) ZCMessage *message;
 @property (nonatomic, copy) NSString *currentImageContent;
 @property (nonatomic, assign) BOOL outgoing;
@@ -316,6 +333,32 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         _appSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [_appCardView addSubview:_appSubtitleLabel];
 
+        // 语音气泡内容：播放/停止符号 + 声波条 + 时长
+        _voiceView = [[UIView alloc] init];
+        _voiceView.backgroundColor = [UIColor clearColor];
+        _voiceView.userInteractionEnabled = NO;
+        _voiceView.hidden = YES;
+        [self.contentView addSubview:_voiceView];
+
+        _voicePlayLabel = [[UILabel alloc] init];
+        _voicePlayLabel.backgroundColor = [UIColor clearColor];
+        _voicePlayLabel.font = [UIFont systemFontOfSize:14.0];
+        _voicePlayLabel.textAlignment = NSTextAlignmentCenter;
+        _voicePlayLabel.text = @"▶";
+        [_voiceView addSubview:_voicePlayLabel];
+
+        _voiceBarsLabel = [[UILabel alloc] init];
+        _voiceBarsLabel.backgroundColor = [UIColor clearColor];
+        _voiceBarsLabel.font = [UIFont systemFontOfSize:12.0];
+        _voiceBarsLabel.textAlignment = NSTextAlignmentCenter;
+        [_voiceView addSubview:_voiceBarsLabel];
+
+        _voiceDurationLabel = [[UILabel alloc] init];
+        _voiceDurationLabel.backgroundColor = [UIColor clearColor];
+        _voiceDurationLabel.font = [UIFont systemFontOfSize:12.0];
+        _voiceDurationLabel.textAlignment = NSTextAlignmentRight;
+        [_voiceView addSubview:_voiceDurationLabel];
+
         _timeLabel = [[UILabel alloc] init];
         _timeLabel.backgroundColor = [UIColor clearColor];
         _timeLabel.font = [UIFont systemFontOfSize:10.0];
@@ -358,6 +401,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     [super prepareForReuse];
     self.currentImageContent = nil;
     self.hasCachedLayout = NO;
+    self.voicePlaybackState = 0;
+    self.voiceView.hidden = YES;
     self.messageImageView.image = nil;
     [self.imageSpinner stopAnimating];
     self.imageSpinner.hidden = YES;
@@ -374,6 +419,44 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                         isGroup:(BOOL)isGroup {
     ZCMessageLayout layout = ZCComputeMessageLayoutForMessage(message, outgoing, isGroup, width);
     return layout.cellHeight;
+}
+
+- (void)applyVoicePlaybackStateLabels {
+    if (self.voicePlaybackState == 2) {
+        self.voicePlayLabel.text = @"■";
+    } else if (self.voicePlaybackState == 1) {
+        self.voicePlayLabel.text = @"…";
+    } else {
+        self.voicePlayLabel.text = @"▶";
+    }
+}
+
+- (void)configureVoiceContentWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing {
+    NSDictionary *info = ZCParseVoiceContent(message.text);
+    NSString *url = info[@"url"];
+    UIColor *voiceColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+    self.voicePlayLabel.textColor = voiceColor;
+    self.voiceDurationLabel.textColor = voiceColor;
+    self.voiceBarsLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : ZCMutedTextColor();
+    self.voicePlaybackState = 0;
+    if (url.length == 0) {
+        self.voicePlayLabel.text = @"!";
+        self.voiceBarsLabel.text = @"语音不可用";
+        self.voiceDurationLabel.text = @"";
+        return;
+    }
+    NSInteger duration = [info[@"duration"] integerValue];
+    if (duration < 1) duration = 1;
+    self.voiceBarsLabel.text = @"▂▄▆▇▆▄▂";
+    self.voiceDurationLabel.text = [NSString stringWithFormat:@"%ld″", (long)duration];
+    [self applyVoicePlaybackStateLabels];
+}
+
+- (void)updateVoicePlaybackState:(NSInteger)state {
+    self.voicePlaybackState = state;
+    if (!self.voiceView.hidden) {
+        [self applyVoicePlaybackStateLabels];
+    }
 }
 
 - (void)configureWithMessage:(ZCMessage *)message
@@ -423,6 +506,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 
     BOOL isImage = !message.recalled && [message.msgType isEqualToString:@"image"];
     BOOL isAppCard = !message.recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
+    BOOL isVoice = !message.recalled && !isImage && !isAppCard && ZCIsVoiceMessage(message.msgType, message.text);
     self.appCardView.hidden = !isAppCard;
     if (isAppCard) {
         NSString *appName = ZCAppDogeAppName(message.text, message.msgType);
@@ -462,8 +546,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.senderLabel.text = @"";
     }
 
-    self.messageLabel.hidden = isImage || isAppCard;
+    self.messageLabel.hidden = isImage || isAppCard || isVoice;
     self.messageImageView.hidden = !isImage;
+    self.voiceView.hidden = !isVoice;
     if (isImage) {
         self.messageLabel.text = @"";
         NSString *content = message.text ?: @"";
@@ -504,6 +589,14 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                 }];
             }
         }
+    } else if (isVoice) {
+        self.currentImageContent = nil;
+        self.messageImageView.image = nil;
+        [self.imageSpinner stopAnimating];
+        self.imageSpinner.hidden = YES;
+        self.imageHintLabel.hidden = YES;
+        self.messageLabel.text = @"";
+        [self configureVoiceContentWithMessage:message outgoing:outgoing];
     } else {
         self.currentImageContent = nil;
         self.messageImageView.image = nil;
@@ -557,6 +650,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.senderLabel.frame = layout.senderFrame;
     self.timeLabel.frame = layout.timeFrame;
     self.appCardView.frame = layout.isAppCard ? layout.contentFrame : CGRectZero;
+    self.voiceView.frame = layout.isVoice ? layout.contentFrame : CGRectZero;
     if (layout.isAppCard) {
         self.messageLabel.frame = CGRectZero;
         self.messageImageView.frame = CGRectZero;
@@ -574,6 +668,16 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                                                CGRectGetMidY(layout.contentFrame) - 9.0,
                                                CGRectGetWidth(layout.contentFrame) - 12.0,
                                                18.0);
+    } else if (layout.isVoice) {
+        self.messageLabel.frame = CGRectZero;
+        self.messageImageView.frame = CGRectZero;
+        self.imageSpinner.center = CGPointZero;
+        self.imageHintLabel.frame = CGRectZero;
+        CGFloat voiceWidth = layout.contentFrame.size.width;
+        CGFloat voiceHeight = layout.contentFrame.size.height;
+        self.voicePlayLabel.frame = CGRectMake(0.0, 0.0, 24.0, voiceHeight);
+        self.voiceDurationLabel.frame = CGRectMake(MAX(24.0, voiceWidth - 32.0), 0.0, 32.0, voiceHeight);
+        self.voiceBarsLabel.frame = CGRectMake(26.0, 0.0, MAX(10.0, voiceWidth - 26.0 - 34.0), voiceHeight);
     } else {
         self.messageLabel.frame = layout.contentFrame;
         self.messageImageView.frame = CGRectZero;

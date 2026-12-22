@@ -226,7 +226,7 @@ image_data=data:image/jpeg;base64,<base64>
 
 - 撤回（服务器 WebSocket `recall` 事件、消息 `is_recalled`）
 - 举报 `report_message`
-- 语音消息：官方前端上传语音文件（FormData，`action`、`csrf_token`、`duration`、文件字段）后通过 WebSocket 发送 `msg_type:"voice"`，`content` 为语音 JSON/URL 字符串；客户端目前未实现语音。
+- 语音消息：官方前端上传语音文件（FormData，`action`=`upload_private_voice`/`upload_group_voice`、`csrf_token`、`duration`、`audio_file`）后通过 WebSocket 发送 `msg_type:"voice"`，`content` 为 `{"url":"storage/voice/...","duration":N}` 字符串；客户端已实现录音上传发送与接收后的气泡播放（点击气泡播放/停止）。
 
 ---
 

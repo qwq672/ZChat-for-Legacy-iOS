@@ -403,6 +403,55 @@ NSString *ZCAppDogeAppName(NSString *text, NSString *msgType) {
     return name.length > 0 ? name : @"AppDoge 软件";
 }
 
+static BOOL ZCIsVoiceStoragePath(NSString *string) {
+    return [string hasPrefix:@"storage/voice/"] || [string hasPrefix:@"/storage/voice/"];
+}
+
+NSDictionary *ZCParseVoiceContent(NSString *content) {
+    NSString *trimmed = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        return nil;
+    }
+    if ([trimmed hasPrefix:@"{"]) {
+        id object = ZCJSONParseData([trimmed dataUsingEncoding:NSUTF8StringEncoding]);
+        if ([object isKindOfClass:[NSDictionary class]]) {
+            NSString *url = ZCStringValue(object[@"url"]);
+            if (url.length > 0) {
+                NSInteger duration = [object[@"duration"] integerValue];
+                if (duration < 1) duration = 1;
+                if (duration > 15) duration = 15;
+                return @{@"url": url, @"duration": @(duration)};
+            }
+        }
+        return nil;
+    }
+    if (ZCIsVoiceStoragePath(trimmed)) {
+        return @{@"url": trimmed, @"duration": @(1)};
+    }
+    return nil;
+}
+
+BOOL ZCIsVoiceMessage(NSString *msgType, NSString *text) {
+    if ([msgType isEqualToString:@"voice"]) {
+        return YES;
+    }
+    if (msgType.length > 0 && ![msgType isEqualToString:@"text"]) {
+        return NO;
+    }
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (ZCIsVoiceStoragePath(trimmed)) {
+        return YES;
+    }
+    if ([trimmed hasPrefix:@"{"]) {
+        NSDictionary *info = ZCParseVoiceContent(trimmed);
+        NSString *url = info[@"url"];
+        if (ZCIsVoiceStoragePath(url)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recalled) {
     if (recalled) {
         return @"消息已撤回";
@@ -411,6 +460,9 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
         return @"[图片]";
     }
     if ([msgType isEqualToString:@"voice"]) {
+        return @"[语音]";
+    }
+    if (ZCIsVoiceMessage(msgType, text)) {
         return @"[语音]";
     }
     if ([msgType isEqualToString:@"emoji"]) {

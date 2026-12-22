@@ -5,6 +5,7 @@
 #import "ZCSession.h"
 #import "ZCMessageCell.h"
 #import "ZCImageLoader.h"
+#import "ZCHTTPClient.h"
 #import "ZCImageViewerController.h"
 #import "ZCFriendInfoViewController.h"
 #import "ZCGroupInfoViewController.h"
@@ -43,7 +44,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     ZCPickerPurposeGroupAvatar
 };
 
-@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate, AVAudioRecorderDelegate>
+@interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate, AVAudioRecorderDelegate, AVAudioPlayerDelegate>
 @property (nonatomic, strong) ZCMessage *pendingActionMessage;
 @property (nonatomic, strong) UIView *memberPanel;
 @property (nonatomic, strong) UITextField *memberSearchField;
@@ -85,6 +86,14 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, copy) NSString *voiceRecordingPath;
 @property (nonatomic, strong) NSTimer *voiceTimer;
 @property (nonatomic, assign) BOOL voiceTouchActive;
+// 录音收尾：等 audioRecorderDidFinishRecording: 回调后再读文件上传，避免 m4a 尚未写完
+@property (nonatomic, assign) BOOL voiceStopInProgress;
+@property (nonatomic, assign) BOOL voicePendingSend;
+@property (nonatomic, assign) NSTimeInterval voicePendingElapsed;
+// 语音播放（接收到的语音消息与自己发出的语音）
+@property (nonatomic, strong) AVAudioPlayer *voicePlayer;
+@property (nonatomic, copy) NSString *voicePlayingMessageID;
+@property (nonatomic, copy) NSString *voiceLoadingMessageID;
 @property (nonatomic, strong) NSArray *emojiChoices;
 @property (nonatomic, assign) BOOL attachmentPanelVisible;
 @property (nonatomic, assign) BOOL emojiPanelVisible;
@@ -416,7 +425,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                      voiceVisible:(BOOL)voiceVisible
                          animated:(BOOL)animated {
     BOOL keepVoice = visible && voiceVisible;
-    if (!keepVoice && self.voiceRecorder) [self discardVoiceRecording];
+    if (!keepVoice && self.voiceRecorder && !self.voiceStopInProgress) [self discardVoiceRecording];
     self.voiceTouchActive = NO;
     self.attachmentPanelVisible = visible;
     self.emojiPanelVisible = visible && emojiVisible;
@@ -450,6 +459,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)voiceButtonTapped {
     BOOL show = !self.voicePanelVisible;
+    [self stopVoicePlayback];
     [self.view endEditing:YES];
     [self setAttachmentPanelVisible:YES emojiVisible:NO voiceVisible:show animated:YES];
 }
@@ -468,21 +478,47 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     return [directory stringByAppendingPathComponent:name];
 }
 
+- (BOOL)setAudioSessionCategory:(NSString *)category options:(NSUInteger)options {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *error = nil;
+    BOOL ok = NO;
+    if ([session respondsToSelector:@selector(setCategory:withOptions:error:)]) {
+        ok = [session setCategory:category withOptions:(AVAudioSessionCategoryOptions)options error:&error];
+    } else {
+        ok = [session setCategory:category error:&error];
+    }
+    if (!ok) {
+        return NO;
+    }
+    return [session setActive:YES error:&error];
+}
+
 - (void)startVoiceRecordingNow {
     if (self.voiceRecorder || !self.voiceTouchActive) return;
+    [self stopVoicePlayback];
     NSError *error = nil;
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    [session setCategory:AVAudioSessionCategoryRecord error:&error];
-    [session setActive:YES error:&error];
+    // 用 PlayAndRecord（默认扬声器）：既能收音，也允许录音结束后直接试听；
+    // 老系统不支持带 options 的接口时退回普通录音类别。
+    BOOL sessionOK = [self setAudioSessionCategory:AVAudioSessionCategoryPlayAndRecord
+                                           options:(NSUInteger)AVAudioSessionCategoryOptionDefaultToSpeaker];
+    if (!sessionOK) {
+        sessionOK = [self setAudioSessionCategory:AVAudioSessionCategoryRecord options:0];
+    }
+    if (!sessionOK) {
+        self.voiceTouchActive = NO;
+        ZCShowAlert(@"无法录音", @"无法启用录音会话，请稍后重试");
+        return;
+    }
     NSString *path = [self newVoiceRecordingPath];
     NSDictionary *settings = @{AVFormatIDKey: @(kAudioFormatMPEG4AAC),
-                               AVSampleRateKey: @16000.0,
+                               AVSampleRateKey: @44100.0,
                                AVNumberOfChannelsKey: @1,
-                               AVEncoderBitRateKey: @32000};
+                               AVEncoderBitRateKey: @64000,
+                               AVEncoderAudioQualityKey: @(AVAudioQualityHigh)};
     AVAudioRecorder *recorder = [[AVAudioRecorder alloc] initWithURL:[NSURL fileURLWithPath:path] settings:settings error:&error];
     recorder.delegate = self;
     if (error || !recorder || ![recorder prepareToRecord] || ![recorder record]) {
-        [session setActive:NO error:NULL];
+        [[AVAudioSession sharedInstance] setActive:NO error:NULL];
         [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
         self.voiceTouchActive = NO;
         ZCShowAlert(@"无法录音", error.localizedDescription ?: @"当前设备无法创建 AAC 录音");
@@ -495,6 +531,137 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.voiceHoldButton setTitle:@"松开发送" forState:UIControlStateNormal];
     self.voiceTimer = [NSTimer timerWithTimeInterval:0.1 target:self selector:@selector(voiceTimerFired:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.voiceTimer forMode:NSRunLoopCommonModes];
+}
+
+#pragma mark - Voice playback
+
+- (void)refreshVoiceStatesInVisibleCells {
+    for (NSIndexPath *indexPath in [self.tableView indexPathsForVisibleRows]) {
+        if ((NSUInteger)indexPath.row >= self.messages.count) continue;
+        ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+        if (!ZCIsVoiceMessage(message.msgType, message.text)) continue;
+        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+        if (![cell isKindOfClass:[ZCMessageCell class]]) continue;
+        [(ZCMessageCell *)cell updateVoicePlaybackState:[self voicePlaybackStateForMessage:message]];
+    }
+}
+
+- (NSInteger)voicePlaybackStateForMessage:(ZCMessage *)message {
+    if (self.voicePlayingMessageID && [self.voicePlayingMessageID isEqualToString:message.messageID]) {
+        return 2;
+    }
+    if (self.voiceLoadingMessageID && [self.voiceLoadingMessageID isEqualToString:message.messageID]) {
+        return 1;
+    }
+    return 0;
+}
+
+- (void)stopVoicePlayback {
+    AVAudioPlayer *player = self.voicePlayer;
+    self.voicePlayer = nil;
+    self.voicePlayingMessageID = nil;
+    self.voiceLoadingMessageID = nil;
+    if (player) {
+        player.delegate = nil;
+        [player stop];
+    }
+    [self refreshVoiceStatesInVisibleCells];
+}
+
+- (void)toggleVoicePlaybackForMessage:(ZCMessage *)message {
+    NSDictionary *info = ZCParseVoiceContent(message.text);
+    NSString *url = info[@"url"];
+    if (url.length == 0) {
+        [ZCHUD showToastWithText:@"语音消息不可用"];
+        return;
+    }
+    NSString *messageID = message.messageID.length > 0 ? message.messageID : url;
+    if (self.voicePlayingMessageID && [self.voicePlayingMessageID isEqualToString:messageID]) {
+        [self stopVoicePlayback];
+        return;
+    }
+    if (self.voiceLoadingMessageID && [self.voiceLoadingMessageID isEqualToString:messageID]) {
+        return;
+    }
+    [self stopVoicePlayback];
+
+    // 本地录音文件（自己刚发出的语音 / 离线演示）
+    BOOL isRemote = [url hasPrefix:@"http://"] || [url hasPrefix:@"https://"] ||
+                    [url hasPrefix:@"storage/"] || [url hasPrefix:@"/storage/"] || [url hasPrefix:@"data:"];
+    if (!isRemote && [[NSFileManager defaultManager] fileExistsAtPath:url]) {
+        NSData *localData = [NSData dataWithContentsOfFile:url];
+        if (localData.length > 0) {
+            [self playVoiceData:localData messageID:messageID];
+            return;
+        }
+    }
+    NSString *absolute = [ZCImageLoader absoluteImageURLStringForContent:url];
+    if (absolute.length == 0) {
+        [ZCHUD showToastWithText:@"语音消息不可用"];
+        return;
+    }
+    self.voiceLoadingMessageID = messageID;
+    [self refreshVoiceStatesInVisibleCells];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    NSDictionary *headers = @{@"Accept": @"audio/*,*/*;q=0.8", @"Referer": @"https://zchat.appdoge.cn/"};
+    [[ZCHTTPClient sharedClient] GET:absolute headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        ZCChatViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        if (![strongSelf.voiceLoadingMessageID isEqualToString:messageID]) return;
+        strongSelf.voiceLoadingMessageID = nil;
+        BOOL ok = !error && response.statusCode >= 200 && response.statusCode < 300 && data.length > 0;
+        if (!ok) {
+            [strongSelf refreshVoiceStatesInVisibleCells];
+            [ZCHUD showToastWithText:@"语音加载失败，请检查网络"];
+            return;
+        }
+        [strongSelf playVoiceData:data messageID:messageID];
+    }];
+}
+
+- (void)playVoiceData:(NSData *)data messageID:(NSString *)messageID {
+    if (data.length == 0) {
+        [self refreshVoiceStatesInVisibleCells];
+        return;
+    }
+    NSError *error = nil;
+    AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithData:data error:&error];
+    if (!player || error) {
+        [self refreshVoiceStatesInVisibleCells];
+        [ZCHUD showToastWithText:@"语音无法播放"];
+        return;
+    }
+    if (![self setAudioSessionCategory:AVAudioSessionCategoryPlayback options:0]) {
+        [self refreshVoiceStatesInVisibleCells];
+        [ZCHUD showToastWithText:@"无法启用音频播放"];
+        return;
+    }
+    player.delegate = self;
+    [player prepareToPlay];
+    if (![player play]) {
+        [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+        [self refreshVoiceStatesInVisibleCells];
+        [ZCHUD showToastWithText:@"语音无法播放"];
+        return;
+    }
+    self.voicePlayer = player;
+    self.voicePlayingMessageID = messageID;
+    self.voiceLoadingMessageID = nil;
+    [self refreshVoiceStatesInVisibleCells];
+}
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
+    if (player != self.voicePlayer) return;
+    self.voicePlayer = nil;
+    self.voicePlayingMessageID = nil;
+    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    [self refreshVoiceStatesInVisibleCells];
+}
+
+- (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error {
+    if (player != self.voicePlayer) return;
+    [self stopVoicePlayback];
+    [ZCHUD showToastWithText:@"语音播放失败"];
 }
 
 - (void)voiceHoldBegan {
@@ -527,7 +694,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)voiceHoldCancelled {
     self.voiceTouchActive = NO;
-    if (self.voiceRecorder) [self discardVoiceRecording];
+    if (self.voiceRecorder && !self.voiceStopInProgress) [self discardVoiceRecording];
 }
 
 - (void)voiceTimerFired:(NSTimer *)timer {
@@ -543,6 +710,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)discardVoiceRecording {
     self.voiceTouchActive = NO;
+    self.voiceStopInProgress = NO;
+    self.voicePendingSend = NO;
+    self.voicePendingElapsed = 0.0;
     [self.voiceTimer invalidate];
     self.voiceTimer = nil;
     AVAudioRecorder *recorder = self.voiceRecorder;
@@ -563,47 +733,57 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)finishVoiceRecordingAndSend:(BOOL)shouldSend {
     AVAudioRecorder *recorder = self.voiceRecorder;
-    if (!recorder) return;
+    if (!recorder || self.voiceStopInProgress) return;
     NSTimeInterval elapsed = MAX(0.0, -[self.voiceStartedAt timeIntervalSinceNow]);
     [self.voiceTimer invalidate];
     self.voiceTimer = nil;
-    NSString *localPath = self.voiceRecordingPath;
-    self.voiceRecorder = nil;
-    self.voiceRecordingPath = nil;
-    self.voiceStartedAt = nil;
     self.voiceTouchActive = NO;
-    recorder.delegate = nil;
-    [recorder stop];
-    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    // 不在这里直接读文件：先等 AVAudioRecorder 停止并把 m4a 收尾，
+    // 由 audioRecorderDidFinishRecording:successfully: 统一继续。
+    self.voiceStopInProgress = YES;
+    self.voicePendingSend = shouldSend;
+    self.voicePendingElapsed = elapsed;
     [self.voiceHoldButton setTitle:@"按住 说话" forState:UIControlStateNormal];
-    if (!shouldSend || elapsed < 0.4) {
-        if (localPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
-        self.voiceStatusLabel.text = elapsed < 0.4 ? @"录音太短，请重新按住说话" : @"已取消录音";
-        return;
-    }
-    self.voiceHoldButton.enabled = NO;
-    self.voiceStatusLabel.text = @"正在准备语音…";
-    NSInteger duration = MAX(1, MIN(15, (NSInteger)ceil(elapsed)));
-    NSString *peerID = self.peerID;
+    [recorder stop];
+}
+
+- (void)sendRecordedVoiceAtPath:(NSString *)localPath duration:(NSInteger)duration {
+    if (localPath.length == 0) return;
     id<ZCChatService> service = [self service];
     if (!service) {
         self.voiceHoldButton.enabled = YES;
         self.voiceStatusLabel.text = @"当前未连接，暂时无法发送";
-        if (localPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
+        [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
         return;
     }
+    // 发送前校验文件可解析且时长 > 0，避免把损坏/空白的 m4a 发出去（对端听不到声音）
+    NSError *probeError = nil;
+    AVAudioPlayer *probe = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:localPath] error:&probeError];
+    if (!probe || probeError || probe.duration <= 0.05) {
+        [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
+        self.voiceStatusLabel.text = @"录音文件无效，请重试";
+        ZCShowAlert(@"录音失败", @"录音文件无效，请重新按住说话");
+        return;
+    }
+    self.voiceHoldButton.enabled = NO;
+    self.voiceStatusLabel.text = @"正在准备语音…";
+    NSInteger finalDuration = MAX(1, MIN(15, duration));
+    NSString *peerID = self.peerID;
     [ZCHUD showWithText:@"正在发送语音…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         NSData *audioData = [NSData dataWithContentsOfFile:localPath];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.voiceHoldButton.enabled = YES;
+            ZCChatViewController *strongSelf = [weakSelf object];
+            if (!strongSelf) return;
+            strongSelf.voiceHoldButton.enabled = YES;
             if (audioData.length == 0) {
                 [ZCHUD hide];
-                self.voiceStatusLabel.text = @"语音读取失败，请重试";
+                strongSelf.voiceStatusLabel.text = @"语音读取失败，请重试";
                 return;
             }
-            [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
-            [service sendVoiceData:audioData localPath:localPath duration:duration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
+            [strongSelf setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+            [service sendVoiceData:audioData localPath:localPath duration:finalDuration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
                 [ZCHUD hide];
                 if (error) ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
             }];
@@ -612,14 +792,43 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)audioRecorderBeginInterruption:(AVAudioRecorder *)recorder {
+    if (self.voiceStopInProgress) return;
     if (recorder == self.voiceRecorder) [self discardVoiceRecording];
 }
 
 - (void)audioRecorderDidFinishRecording:(AVAudioRecorder *)recorder successfully:(BOOL)flag {
-    if (!flag && recorder == self.voiceRecorder) {
-        [self discardVoiceRecording];
-        ZCShowAlert(@"录音失败", @"录音被系统中断，请重试");
+    if (recorder != self.voiceRecorder) return;
+    if (!self.voiceStopInProgress) {
+        if (!flag) {
+            [self discardVoiceRecording];
+            ZCShowAlert(@"录音失败", @"录音被系统中断，请重试");
+        }
+        return;
     }
+    NSString *localPath = self.voiceRecordingPath;
+    NSTimeInterval elapsed = self.voicePendingElapsed;
+    BOOL shouldSend = self.voicePendingSend;
+    self.voiceStopInProgress = NO;
+    self.voicePendingSend = NO;
+    self.voicePendingElapsed = 0.0;
+    self.voiceRecorder = nil;
+    self.voiceRecordingPath = nil;
+    self.voiceStartedAt = nil;
+    self.voiceTouchActive = NO;
+    [[AVAudioSession sharedInstance] setActive:NO error:NULL];
+    if (!flag) {
+        if (localPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
+        self.voiceStatusLabel.text = @"录音失败，请重试";
+        ZCShowAlert(@"录音失败", @"录音未能完成，请重试");
+        return;
+    }
+    if (!shouldSend || elapsed < 0.4) {
+        if (localPath.length > 0) [[NSFileManager defaultManager] removeItemAtPath:localPath error:NULL];
+        self.voiceStatusLabel.text = elapsed < 0.4 ? @"录音太短，请重新按住说话" : @"已取消录音";
+        return;
+    }
+    NSInteger duration = MAX(1, MIN(15, (NSInteger)ceil(elapsed)));
+    [self sendRecordedVoiceAtPath:localPath duration:duration];
 }
 
 - (BOOL)textViewShouldBeginEditing:(UITextView *)textView {
@@ -760,6 +969,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_voiceTimer invalidate];
+    _voicePlayer.delegate = nil;
+    [_voicePlayer stop];
     _voiceRecorder.delegate = nil;
     [_voiceRecorder stop];
 }
@@ -808,7 +1019,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    if (self.voiceRecorder) [self discardVoiceRecording];
+    [self stopVoicePlayback];
+    if (self.voiceRecorder && !self.voiceStopInProgress) [self discardVoiceRecording];
     self.voiceTouchActive = NO;
     [self.view endEditing:YES];
     [[self service] setActivePeerID:nil];
@@ -1388,6 +1600,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         }
         return;
     }
+    if (!message.recalled && ZCIsVoiceMessage(message.msgType, message.text)) {
+        [self.view endEditing:YES];
+        [self toggleVoicePlaybackForMessage:message];
+        return;
+    }
     if (message.recalled || ![message.msgType isEqualToString:@"image"]) {
         [self.view endEditing:YES];
         return;
@@ -1570,6 +1787,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                        isGroup:isGroup
                     avatarPath:avatarPath
                     avatarName:avatarName];
+    if (ZCIsVoiceMessage(message.msgType, message.text)) {
+        [cell updateVoicePlaybackState:[self voicePlaybackStateForMessage:message]];
+    }
     return cell;
 }
 
