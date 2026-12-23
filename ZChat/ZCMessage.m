@@ -65,6 +65,10 @@
     if ([self.msgType isEqualToString:@"emoji"]) {
         return ZCLegacyEmojiDisplayText(self.text);
     }
+    NSDictionary *juboCard = ZCJuboCardDictionary(self.text);
+    if (juboCard) return [self previewText];
+    NSDictionary *miniCard = ZCMiniAppCardDictionary(self.text);
+    if (miniCard) return [self previewText];
     if (ZCAppDogeAppURLString(self.text, self.msgType)) {
         return ZCAppDogeAppName(self.text, self.msgType);
     }

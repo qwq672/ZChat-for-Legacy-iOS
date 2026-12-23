@@ -372,6 +372,10 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
             }
             return;
         }
+        if (strongSelf.liking && strongSelf.post) {
+            post.liked = strongSelf.post.liked;
+            post.likes = strongSelf.post.likes;
+        }
         strongSelf.post = post;
         strongSelf.comments = [comments mutableCopy] ?: [NSMutableArray array];
         if (post.commentsCount < (NSInteger)strongSelf.comments.count) {
