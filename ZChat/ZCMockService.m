@@ -1204,6 +1204,14 @@ static char kZCMockJuboCommentsKey;
     if (completion) completion(@[], @[], nil);
 }
 
+- (void)fetchMiniAppsWithFavsCompletion:(ZCMiniAppsFavsCompletion)completion {
+    if (completion) completion(@[], @[], @[], nil);
+}
+
+- (void)setMiniAppFavoriteWithRID:(NSString *)rid fav:(BOOL)fav completion:(ZCMiniAppFavCompletion)completion {
+    if (completion) completion(@[], nil);
+}
+
 - (void)fetchMiniAppDetailWithRID:(NSString *)rid completion:(ZCMiniAppDetailCompletion)completion {
     if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"小程序不存在"));
 }

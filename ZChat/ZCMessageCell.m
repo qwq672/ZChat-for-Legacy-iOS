@@ -32,7 +32,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL image = !recalled && [message.msgType isEqualToString:@"image"];
     BOOL appCard = !recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
     BOOL juboCard = !recalled && ZCJuboCardDictionary(message.text) != nil;
-    appCard = appCard || juboCard;
+    BOOL miniCard = !recalled && ZCMiniAppCardDictionary(message.text) != nil;
+    appCard = appCard || juboCard || miniCard;
     BOOL voice = !recalled && !image && ZCIsVoiceMessage(message.msgType, message.text);
     CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
@@ -544,7 +545,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL isAppCard = !message.recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
     NSDictionary *juboCard = message.recalled ? nil : ZCJuboCardDictionary(message.text);
     BOOL isJuboCard = juboCard != nil;
-    BOOL showCard = isAppCard || isJuboCard;
+    NSDictionary *miniCard = message.recalled ? nil : ZCMiniAppCardDictionary(message.text);
+    BOOL isMiniCard = miniCard != nil;
+    BOOL showCard = isAppCard || isJuboCard || isMiniCard;
     BOOL isVoice = !message.recalled && !isImage && !showCard && ZCIsVoiceMessage(message.msgType, message.text);
     self.appCardView.hidden = !showCard;
     if (isJuboCard) {
@@ -564,6 +567,31 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         if (avatar.length > 0) {
             ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
             [[ZCImageLoader sharedLoader] loadImageForContent:avatar maxPixelSize:96.0 completion:^(UIImage *image) {
+                ZCMessageCell *strongSelf = [weakSelf object];
+                if (!strongSelf || ![strongSelf.currentAppIconPath isEqualToString:requestKey] || !image) return;
+                strongSelf.appIconImageView.image = image;
+                strongSelf.appIconImageView.hidden = NO;
+                strongSelf.appIconLabel.hidden = YES;
+            }];
+        }
+    } else if (isMiniCard) {
+        NSString *miniName = ZCStringValue(miniCard[@"name"]);
+        NSString *miniLogo = ZCStringValue(miniCard[@"logo"]);
+        BOOL isGame = [ZCStringValue(miniCard[@"kind"]) isEqualToString:@"game"];
+        self.appIconLabel.backgroundColor = ZCOnlineGreenColor();
+        self.appIconLabel.text = ZCInitialForName(miniName.length > 0 ? miniName : @"小程序");
+        self.appNameLabel.text = miniName.length > 0 ? miniName : @"小程序";
+        self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+        self.appSubtitleLabel.text = isGame ? @"ZChat 小游戏 · 点击打开" : @"ZChat 小程序 · 点击打开";
+        self.appSubtitleLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.82] : ZCMutedTextColor();
+        self.appIconImageView.image = nil;
+        self.appIconImageView.hidden = YES;
+        self.appIconLabel.hidden = NO;
+        NSString *requestKey = [NSString stringWithFormat:@"mini:%@:%@", message.messageID ?: @"", miniLogo ?: @""];
+        self.currentAppIconPath = requestKey;
+        if (miniLogo.length > 0) {
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+            [[ZCImageLoader sharedLoader] loadImageForContent:miniLogo maxPixelSize:96.0 completion:^(UIImage *image) {
                 ZCMessageCell *strongSelf = [weakSelf object];
                 if (!strongSelf || ![strongSelf.currentAppIconPath isEqualToString:requestKey] || !image) return;
                 strongSelf.appIconImageView.image = image;

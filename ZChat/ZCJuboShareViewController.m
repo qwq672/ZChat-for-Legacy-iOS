@@ -8,6 +8,7 @@
 @interface ZCJuboShareViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) ZCJuboPost *post;
 @property (nonatomic, copy) NSString *cardJSON;
+@property (nonatomic, copy) NSString *customTitle;
 @property (nonatomic, strong) NSArray *contacts;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -16,8 +17,17 @@
 
 @implementation ZCJuboShareViewController
 
-- (instancetype)initWithPost:(ZCJuboPost *)post {
+- (instancetype)initWithCardJSON:(NSString *)cardJSON title:(NSString *)title {
     self = [super init];
+    if (self) {
+        _cardJSON = [cardJSON copy];
+        _customTitle = [title copy];
+    }
+    return self;
+}
+
+- (instancetype)initWithPost:(ZCJuboPost *)post {
+    self = [self initWithCardJSON:nil title:nil];
     if (self) {
         _post = post;
         NSString *name = post.name ?: @"";
@@ -39,7 +49,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     ZCConfigureViewControllerForBars(self);
-    self.title = @"转发巨博";
+    self.title = self.customTitle.length > 0 ? self.customTitle : @"转发巨博";
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"取消"
                                                                              style:UIBarButtonItemStyleBordered

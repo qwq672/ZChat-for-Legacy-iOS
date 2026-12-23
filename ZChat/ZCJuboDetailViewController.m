@@ -192,6 +192,9 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 @property (nonatomic, assign) BOOL commentImageUploading;
 @property (nonatomic, copy) NSString *commentImageURL;
 @property (nonatomic, assign) CGFloat keyboardHeight;
+@property (nonatomic, assign) CGFloat lastHeaderWidth;
+@property (nonatomic, strong) UIView *commentImageStrip;
+@property (nonatomic, strong) UIImageView *commentImageThumb;
 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -237,16 +240,33 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [self.view addSubview:self.tableView];
 
-    self.emptyLabel = [[UILabel alloc] init];
+    self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(0.0, 0.0, self.view.bounds.size.width, 52.0)];
+    self.emptyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.emptyLabel.backgroundColor = [UIColor clearColor];
     self.emptyLabel.textColor = ZCMutedTextColor();
     self.emptyLabel.font = [UIFont systemFontOfSize:13.0];
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
     self.emptyLabel.text = @"正在加载评论…";
-    [self.view addSubview:self.emptyLabel];
+    self.tableView.tableFooterView = self.emptyLabel;
 
     self.inputBar = [[UIView alloc] initWithFrame:CGRectZero];
     self.inputBar.backgroundColor = ZCSurfaceColor();
+    self.commentImageStrip.backgroundColor = ZCSurfaceColor();
+    self.commentImageStrip = [[UIView alloc] initWithFrame:CGRectZero];
+    self.commentImageStrip.backgroundColor = ZCSurfaceColor();
+    self.commentImageStrip.hidden = YES;
+    self.commentImageThumb = [[UIImageView alloc] initWithFrame:CGRectMake(10.0, 5.0, 42.0, 42.0)];
+    self.commentImageThumb.contentMode = UIViewContentModeScaleAspectFill;
+    self.commentImageThumb.clipsToBounds = YES;
+    self.commentImageThumb.layer.cornerRadius = 4.0;
+    [self.commentImageStrip addSubview:self.commentImageThumb];
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(62.0, 0.0, 240.0, 52.0)];
+    tip.backgroundColor = [UIColor clearColor];
+    tip.textColor = ZCMutedTextColor();
+    tip.font = [UIFont systemFontOfSize:12.0];
+    tip.text = @"已添加图片（点下方「已选图」可移除）";
+    [self.commentImageStrip addSubview:tip];
+    [self.view addSubview:self.commentImageStrip];
     [self.view addSubview:self.inputBar];
 
     self.imageButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
@@ -282,6 +302,25 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    CGFloat width = self.view.bounds.size.width;
+    if (width > 0 && fabs(width - self.lastHeaderWidth) > 1.0) {
+        self.lastHeaderWidth = width;
+        [self reloadHeaderView];
+    }
+    [self layoutFramesWithKeyboardHeight:self.keyboardHeight];
+}
+
+- (void)updateCommentImageStrip {
+    BOOL show = self.commentImageURL.length > 0;
+    self.commentImageStrip.hidden = !show;
+    self.commentImageThumb.image = nil;
+    if (show) {
+        ZCWeakReference *weakThumb = [ZCWeakReference referenceWithObject:self.commentImageThumb];
+        [[ZCImageLoader sharedLoader] loadImageForContent:self.commentImageURL maxPixelSize:84.0 completion:^(UIImage *image) {
+            UIImageView *strongThumb = [weakThumb object];
+            if (image && strongThumb) strongThumb.image = image;
+        }];
+    }
     [self layoutFramesWithKeyboardHeight:self.keyboardHeight];
 }
 
@@ -290,9 +329,11 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     CGFloat height = self.view.bounds.size.height;
     if (width <= 0 || height <= 0) return;
     CGFloat inputY = height - keyboardHeight - kZCDetailInputBarHeight;
+    CGFloat stripH = self.commentImageURL.length > 0 ? 52.0 : 0.0;
     self.inputBar.frame = CGRectMake(0.0, inputY, width, kZCDetailInputBarHeight);
-    self.tableView.frame = CGRectMake(0.0, 0.0, width, MAX(40.0, inputY));
-    self.emptyLabel.frame = CGRectMake(16.0, inputY - 44.0, width - 32.0, 32.0);
+    self.commentImageStrip.frame = CGRectMake(0.0, inputY - stripH, width, stripH);
+    self.tableView.frame = CGRectMake(0.0, 0.0, width, MAX(40.0, inputY - stripH));
+    self.emptyLabel.frame = CGRectMake(16.0, 0.0, width - 32.0, 52.0);
 
     CGFloat pad = 8.0;
     self.imageButton.frame = CGRectMake(pad, 7.0, 52.0, 34.0);
@@ -441,37 +482,40 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
         y += rows * side + (rows - 1) * gap + 12.0;
     }
 
-    self.likeButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    self.likeButton.frame = CGRectMake(12.0, y, 90.0, 34.0);
+    UIView *sepLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, y - 8.0, width, 0.5)];
+    sepLine.backgroundColor = ZCSeparatorColor();
+    [header addSubview:sepLine];
+
+    CGFloat rowX = 12.0;
+    CGFloat rowW = MIN(width - 24.0, 520.0);
+    CGFloat shareW = post.mine ? 60.0 : 72.0;
+    CGFloat delW = post.mine ? 52.0 : 0.0;
+    CGFloat gaps = post.mine ? 21.0 : 16.0;
+    CGFloat flexW = floor((rowW - shareW - delW - gaps) / 2.0);
+
+    self.likeButton = [self styledHeaderButtonWithTitle:@""];
+    self.likeButton.frame = CGRectMake(rowX, y, flexW, 32.0);
     [self.likeButton addTarget:self action:@selector(likeTapped) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:self.likeButton];
 
-    UIButton *commentButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    UIButton *commentButton = [self styledHeaderButtonWithTitle:@""];
     NSInteger cmCount = MAX(post.commentsCount, (NSInteger)self.comments.count);
-    [commentButton setTitle:(cmCount > 0 ? [NSString stringWithFormat:@"评论 (%ld)", (long)cmCount] : @"评论") forState:UIControlStateNormal];
-    commentButton.frame = CGRectMake(110.0, y, 98.0, 34.0);
-    commentButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    [commentButton setTitle:(cmCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)cmCount] : @"评论") forState:UIControlStateNormal];
+    CGFloat commentX = CGRectGetMaxX(self.likeButton.frame) + 7.0;
+    commentButton.frame = CGRectMake(commentX, y, flexW, 32.0);
     [commentButton addTarget:self action:@selector(focusCommentField) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:commentButton];
 
-    UIButton *shareButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    [shareButton setTitle:@"转发" forState:UIControlStateNormal];
-    shareButton.frame = CGRectMake(216.0, y, 64.0, 34.0);
-    shareButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    UIButton *shareButton = [self styledHeaderButtonWithTitle:@"转发"];
+    shareButton.frame = CGRectMake(CGRectGetMaxX(commentButton.frame) + 7.0, y, shareW, 32.0);
     [shareButton addTarget:self action:@selector(shareTapped) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:shareButton];
 
     if (post.mine) {
-        CGFloat delX = width - 12.0 - 48.0;
-        UIButton *deleteButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-        deleteButton.frame = CGRectMake(delX, y, 48.0, 34.0);
-        [deleteButton setTitle:@"删除" forState:UIControlStateNormal];
-        deleteButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+        UIButton *deleteButton = [self styledHeaderButtonWithTitle:@"删除"];
+        deleteButton.frame = CGRectMake(CGRectGetMaxX(shareButton.frame) + 7.0, y, delW, 32.0);
         [deleteButton setTitleColor:ZCWarningRedColor() forState:UIControlStateNormal];
         [deleteButton addTarget:self action:@selector(deleteTapped) forControlEvents:UIControlEventTouchUpInside];
-        if (delX < 286.0) {
-            shareButton.hidden = YES;
-        }
         [header addSubview:deleteButton];
     }
 
@@ -481,6 +525,19 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     self.tableView.tableHeaderView = header;
 }
 
+- (UIButton *)styledHeaderButtonWithTitle:(NSString *)title {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.backgroundColor = ZCLightBackgroundColor();
+    button.layer.cornerRadius = 5.0;
+    button.layer.masksToBounds = YES;
+    button.layer.borderWidth = 0.5;
+    button.layer.borderColor = [ZCSeparatorColor() CGColor];
+    button.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:ZCTextColor() forState:UIControlStateNormal];
+    return button;
+}
+
 - (void)refreshLikeButton {
     if (!self.likeButton || !self.post) return;
     BOOL liked = self.post.liked;
@@ -488,7 +545,8 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     NSString *title = liked ? (likes > 0 ? [NSString stringWithFormat:@"已赞 (%ld)", (long)likes] : @"已赞")
                             : (likes > 0 ? [NSString stringWithFormat:@"赞 (%ld)", (long)likes] : @"赞");
     [self.likeButton setTitle:title forState:UIControlStateNormal];
-    [self.likeButton setTitleColor:(liked ? ZCWarningRedColor() : ZCPrimaryBlueColor()) forState:UIControlStateNormal];
+    [self.likeButton setTitleColor:(liked ? ZCWarningRedColor() : ZCTextColor()) forState:UIControlStateNormal];
+    self.likeButton.backgroundColor = liked ? [ZCWarningRedColor() colorWithAlphaComponent:0.10] : ZCLightBackgroundColor();
     self.likeButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
 }
 
@@ -497,7 +555,9 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     if (index < 0 || (NSUInteger)index >= self.post.images.count) return;
     NSString *url = [self.post.images objectAtIndex:(NSUInteger)index];
     ZCImageViewerController *viewer = [[ZCImageViewerController alloc] initWithContent:url title:@"图片"];
-    [self.navigationController pushViewController:viewer animated:YES];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
+    ZCPresentModalController(self, nav, YES);
 }
 
 #pragma mark - Actions
@@ -572,6 +632,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
         strongSelf.commentField.text = @"";
         strongSelf.commentImageURL = nil;
         [strongSelf.imageButton setTitle:@"图片" forState:UIControlStateNormal];
+        [strongSelf updateCommentImageStrip];
         [strongSelf.commentField resignFirstResponder];
         strongSelf.emptyLabel.hidden = strongSelf.comments.count > 0;
         [strongSelf reloadHeaderView];
@@ -611,6 +672,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
         } else if (buttonIndex == 1) {
             self.commentImageURL = nil;
             [self.imageButton setTitle:@"图片" forState:UIControlStateNormal];
+            [self updateCommentImageStrip];
         }
         return;
     }
@@ -680,6 +742,8 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service) return;
     self.commentImageUploading = YES;
+    self.commentImageURL = nil;
+    [self updateCommentImageStrip];
     [self.imageButton setTitle:@"上传中" forState:UIControlStateNormal];
     [ZCHUD showWithText:@"上传图片…"];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
@@ -707,6 +771,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
                 }
                 innerSelf.commentImageURL = imageURL;
                 [innerSelf.imageButton setTitle:@"已选图" forState:UIControlStateNormal];
+                [innerSelf updateCommentImageStrip];
             }];
         });
     });
@@ -763,7 +828,9 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
         if (url.length == 0) return;
         ZCJuboDetailViewController *strongSelf = [weakSelf object];
         ZCImageViewerController *viewer = [[ZCImageViewerController alloc] initWithContent:url title:@"评论图片"];
-        [strongSelf.navigationController pushViewController:viewer animated:YES];
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+        ZCApplyNavigationBarAppearance(nav.navigationBar);
+        ZCPresentModalController(strongSelf, nav, YES);
     };
     return cell;
 }

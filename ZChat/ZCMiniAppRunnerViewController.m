@@ -3,6 +3,7 @@
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCLegacyTextInputAlertView.h"
+#import "ZCJuboShareViewController.h"
 
 @interface ZCMiniAppRunnerViewController () <UIWebViewDelegate, UIActionSheetDelegate, UIAlertViewDelegate>
 @property (nonatomic, copy) NSDictionary *appInfo;
@@ -10,6 +11,7 @@
 @property (nonatomic, strong) UIWebView *webView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, assign) BOOL loadedOnce;
+@property (nonatomic, assign) BOOL isFav;
 @end
 
 @implementation ZCMiniAppRunnerViewController
@@ -51,6 +53,51 @@
     [self.view addSubview:self.spinner];
 
     [self loadApp];
+    [self loadFavState];
+}
+
+- (void)loadFavState {
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    if (!service) return;
+    NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service fetchMiniAppsWithFavsCompletion:^(NSArray *mine, NSArray *all, NSArray *favs, NSError *error) {
+        ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
+        if (!strongSelf || error) return;
+        strongSelf.isFav = [favs containsObject:rid];
+    }];
+}
+
+- (void)toggleFav {
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
+    if (!service || rid.length == 0) return;
+    BOOL target = !self.isFav;
+    [ZCHUD showWithText:target ? @"收藏中…" : @"取消中…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service setMiniAppFavoriteWithRID:rid fav:target completion:^(NSArray *favs, NSError *error) {
+        ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        [ZCHUD hide];
+        if (error) {
+            ZCShowAlert(@"操作失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        strongSelf.isFav = target;
+        [ZCHUD showToastWithText:target ? @"已收藏" : @"已取消收藏"];
+    }];
+}
+
+- (void)shareCurrentApp {
+    NSString *json = ZCMiniAppCardJSONForApp(self.appInfo);
+    if (json.length == 0) {
+        ZCShowAlert(@"无法分享", @"小程序数据不完整");
+        return;
+    }
+    ZCJuboShareViewController *share = [[ZCJuboShareViewController alloc] initWithCardJSON:json title:@"分享小程序"];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:share];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
+    ZCPresentModalController(self, nav, YES);
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -83,6 +130,8 @@
     UIActionSheet *sheet = [[UIActionSheet alloc] init];
     sheet.delegate = self;
     [sheet addButtonWithTitle:@"刷新"];
+    [sheet addButtonWithTitle:self.isFav ? @"取消收藏" : @"收藏"];
+    [sheet addButtonWithTitle:@"分享给朋友"];
     [sheet addButtonWithTitle:@"在浏览器打开"];
     if (self.isMine) {
         [sheet addButtonWithTitle:@"删除"];
@@ -99,7 +148,11 @@
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     if (buttonIndex == actionSheet.cancelButtonIndex) return;
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
-    if ([title isEqualToString:@"刷新"]) {
+    if ([title isEqualToString:@"收藏"] || [title isEqualToString:@"取消收藏"]) {
+        [self toggleFav];
+    } else if ([title isEqualToString:@"分享给朋友"]) {
+        [self shareCurrentApp];
+    } else if ([title isEqualToString:@"刷新"]) {
         if (self.loadedOnce) {
             [self.webView reload];
         } else {

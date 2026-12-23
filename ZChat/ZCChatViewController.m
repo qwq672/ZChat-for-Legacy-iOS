@@ -12,6 +12,7 @@
 #import "ZCPullRefreshHeader.h"
 #import "ZCAppDogePickerViewController.h"
 #import "ZCJuboDetailViewController.h"
+#import "ZCMiniAppRunnerViewController.h"
 #import <AVFoundation/AVFoundation.h>
 
 static const NSInteger kZCActionSheetTagImageSource = 1;
@@ -1758,6 +1759,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [self.view endEditing:YES];
         ZCJuboDetailViewController *detail = [[ZCJuboDetailViewController alloc] initWithPostID:ZCStringValue(juboCard[@"id"])];
         [self.navigationController pushViewController:detail animated:YES];
+        return;
+    }
+    NSDictionary *miniCard = message.recalled ? nil : ZCMiniAppCardDictionary(message.text);
+    if (miniCard) {
+        [self.view endEditing:YES];
+        ZCMiniAppRunnerViewController *runner = [[ZCMiniAppRunnerViewController alloc] initWithAppInfo:miniCard isMine:NO];
+        [self.navigationController pushViewController:runner animated:YES];
         return;
     }
     NSString *appURLString = message.recalled ? nil : ZCAppDogeAppURLString(message.text, message.msgType);

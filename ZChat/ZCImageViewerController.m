@@ -146,6 +146,10 @@
 }
 
 - (void)closeTapped {
+    if (self.navigationController && self.navigationController.viewControllers.count > 1) {
+        [self.navigationController popViewControllerAnimated:YES];
+        return;
+    }
     if (self.navigationController) {
         ZCDismissModalController(self.navigationController, YES, nil);
     } else {

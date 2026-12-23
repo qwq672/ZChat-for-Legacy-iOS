@@ -506,6 +506,45 @@ NSDictionary *ZCJuboCardDictionary(NSString *text) {
     };
 }
 
+NSDictionary *ZCMiniAppCardDictionary(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || [text rangeOfString:@"__zchat_miniapp_card"].location == NSNotFound) {
+        return nil;
+    }
+    id object = ZCJSONParseData([text dataUsingEncoding:NSUTF8StringEncoding]);
+    if (![object isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *dict = (NSDictionary *)object;
+    if ([dict[@"__zchat_miniapp_card"] integerValue] != 1) return nil;
+    NSString *rid = ZCStringValue(dict[@"rid"]);
+    if (rid.length != 16) return nil;
+    NSString *name = ZCStringValue(dict[@"name"]);
+    if (name.length > 40) name = [name substringToIndex:40];
+    NSString *intro = ZCStringValue(dict[@"intro"]);
+    if (intro.length > 120) intro = [intro substringToIndex:120];
+    NSString *kind = [ZCStringValue(dict[@"kind"]) isEqualToString:@"game"] ? @"game" : @"app";
+    NSString *logo = ZCStringValue(dict[@"logo"]);
+    if (![logo hasPrefix:@"storage/mini-program/"]) logo = @"";
+    NSInteger views = MAX(0, [dict[@"views"] integerValue]);
+    return @{@"rid": rid, @"name": name, @"intro": intro, @"kind": kind, @"logo": logo, @"views": @(views)};
+}
+
+NSString *ZCMiniAppCardJSONForApp(NSDictionary *app) {
+    if (![app isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *rid = ZCStringValue(app[@"rid"]);
+    if (rid.length != 16) return nil;
+    NSString *name = ZCStringValue(app[@"name"]);
+    if (name.length > 40) name = [name substringToIndex:40];
+    NSString *intro = ZCStringValue(app[@"intro"]);
+    if (intro.length > 120) intro = [intro substringToIndex:120];
+    NSString *kind = [ZCStringValue(app[@"kind"]) isEqualToString:@"game"] ? @"game" : @"app";
+    NSString *logo = ZCStringValue(app[@"logo"]);
+    if (![logo hasPrefix:@"storage/mini-program/"] || ![logo hasSuffix:@".jpg"]) logo = @"";
+    NSInteger views = MAX(0, [app[@"views"] integerValue]);
+    NSDictionary *card = @{@"__zchat_miniapp_card": @1, @"rid": rid, @"name": name,
+                           @"intro": intro, @"kind": kind, @"views": @(views), @"logo": logo};
+    NSData *data = ZCJSONSerializeObject(card);
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+}
+
 NSString *ZCJuboExcerpt(NSString *text, NSUInteger limit) {
     if (![text isKindOfClass:[NSString class]]) return @"";
     NSArray *parts = [text componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -578,6 +617,10 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
     }
     if ([msgType isEqualToString:@"emoji"]) {
         return ZCLegacyEmojiDisplayText(text);
+    }
+    NSDictionary *miniCard = ZCMiniAppCardDictionary(text);
+    if (miniCard) {
+        return [NSString stringWithFormat:@"[小程序] %@", miniCard[@"name"]];
     }
     NSDictionary *juboCard = ZCJuboCardDictionary(text);
     if (juboCard) {

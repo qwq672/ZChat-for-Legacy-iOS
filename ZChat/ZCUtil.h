@@ -17,6 +17,8 @@ NSString *ZCStringValue(id value);
 BOOL ZCIsDigits(NSString *string);
 // 官方 2.3.0 巨博分享卡片：__zchat_jubo_card == 1 的 text 消息。
 NSDictionary *ZCJuboCardDictionary(NSString *text);
+NSDictionary *ZCMiniAppCardDictionary(NSString *text);
+NSString *ZCMiniAppCardJSONForApp(NSDictionary *app);
 NSString *ZCJuboExcerpt(NSString *text, NSUInteger limit);
 NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recalled);
 NSString *ZCLegacyEmojiDisplayText(NSString *text);

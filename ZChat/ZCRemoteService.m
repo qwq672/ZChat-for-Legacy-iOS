@@ -3181,24 +3181,51 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 #pragma mark - 小程序
 
 - (void)fetchMiniAppsWithCompletion:(ZCMiniAppsCompletion)completion {
+    [self fetchMiniAppsWithFavsCompletion:^(NSArray *mine, NSArray *all, NSArray *favs, NSError *error) {
+        if (completion) completion(mine, all, error);
+    }];
+}
+
+- (void)fetchMiniAppsWithFavsCompletion:(ZCMiniAppsFavsCompletion)completion {
     if (!self.loggedIn) {
-        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        if (completion) completion(nil, nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
     }
     [self postAction:@"miniapps_list" params:@{} completion:^(NSDictionary *response, NSError *error) {
         if (error) {
-            if (completion) completion(nil, nil, error);
+            if (completion) completion(nil, nil, nil, error);
             return;
         }
         if (![response[@"success"] boolValue]) {
             NSString *msg = ZCStringValue(response[@"msg"]);
-            if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"加载失败"));
+            if (completion) completion(nil, nil, nil, ZCMakeError(ZCChatServiceErrorProtocol, msg.length > 0 ? msg : @"加载失败"));
             return;
         }
         NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
         NSArray *mine = [data[@"mine"] isKindOfClass:[NSArray class]] ? data[@"mine"] : @[];
         NSArray *all = [data[@"all"] isKindOfClass:[NSArray class]] ? data[@"all"] : @[];
-        if (completion) completion(mine, all, nil);
+        NSArray *favs = [data[@"favs"] isKindOfClass:[NSArray class]] ? data[@"favs"] : @[];
+        if (completion) completion(mine, all, favs, nil);
+    }];
+}
+
+- (void)setMiniAppFavoriteWithRID:(NSString *)rid fav:(BOOL)fav completion:(ZCMiniAppFavCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (rid.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"小程序数据不完整"));
+        return;
+    }
+    [self postAction:@"miniapp_fav" params:@{@"rid": rid, @"fav": @(fav ? 1 : 0)} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSArray *favs = [data[@"favs"] isKindOfClass:[NSArray class]] ? data[@"favs"] : nil;
+        if (completion) completion(favs, nil);
     }];
 }
 

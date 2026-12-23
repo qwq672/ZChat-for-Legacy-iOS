@@ -47,6 +47,8 @@ typedef void (^ZCCheckinCompletion)(NSInteger gain, NSInteger streak, NSError *e
 typedef void (^ZCPointHistoryCompletion)(NSArray *items, NSError *error);
 typedef void (^ZCRedeemCompletion)(NSInteger credit, NSError *error);
 typedef void (^ZCMiniAppsCompletion)(NSArray *mine, NSArray *all, NSError *error);
+typedef void (^ZCMiniAppsFavsCompletion)(NSArray *mine, NSArray *all, NSArray *favs, NSError *error);
+typedef void (^ZCMiniAppFavCompletion)(NSArray *favs, NSError *error);
 typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 typedef void (^ZCAppDogeAppsCompletion)(NSArray *apps, NSError *error);
 // 登录设备管理：返回设备字典数组（id、label、ip、last_seen_at、created_at、is_current）
@@ -164,6 +166,8 @@ typedef void (^ZCDevicesCompletion)(NSArray *devices, NSError *error);
 
 // 小程序
 - (void)fetchMiniAppsWithCompletion:(ZCMiniAppsCompletion)completion;
+- (void)fetchMiniAppsWithFavsCompletion:(ZCMiniAppsFavsCompletion)completion;
+- (void)setMiniAppFavoriteWithRID:(NSString *)rid fav:(BOOL)fav completion:(ZCMiniAppFavCompletion)completion;
 - (void)fetchMiniAppDetailWithRID:(NSString *)rid completion:(ZCMiniAppDetailCompletion)completion;
 - (void)touchMiniAppWithRID:(NSString *)rid;
 - (void)reportMiniAppWithRID:(NSString *)rid reason:(NSString *)reason completion:(ZCErrorCompletion)completion;

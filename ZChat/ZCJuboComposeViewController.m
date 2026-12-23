@@ -4,6 +4,7 @@
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
 #import <QuartzCore/QuartzCore.h>
+#import <QuartzCore/QuartzCore.h>
 
 @interface ZCJuboComposeViewController () <UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UIImageView *fieldBackgroundView;
@@ -101,10 +102,11 @@
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     BOOL hasPreview = !self.previewBox.hidden;
-    CGFloat topInset = hasPreview ? 110.0 : 12.0;
-    self.fieldBackgroundView.frame = CGRectMake(8.0, hasPreview ? 104.0 : 8.0, MAX(10.0, bounds.size.width - 16.0), MAX(10.0, bounds.size.height - (hasPreview ? 112.0 : 16.0)));
+    CGFloat topInset = hasPreview ? 102.0 : 12.0;
+    self.fieldBackgroundView.frame = CGRectMake(8.0, hasPreview ? 98.0 : 8.0, MAX(10.0, bounds.size.width - 16.0), MAX(10.0, bounds.size.height - (hasPreview ? 106.0 : 16.0)));
     self.textView.frame = CGRectMake(14.0, topInset, MAX(10.0, bounds.size.width - 28.0), MAX(10.0, bounds.size.height - topInset - 12.0));
-    self.previewBox.frame = CGRectMake(18.0, 12.0, 104.0, 96.0);
+    self.previewBox.frame = CGRectMake(16.0, 10.0, 100.0, 92.0);
+    self.textView.layer.cornerRadius = 6.0;
 }
 
 - (void)viewWillAppear:(BOOL)animated {

@@ -12,9 +12,10 @@
 
 static const CGFloat kJuboMargin = 12.0;
 static const CGFloat kJuboAvatarSide = 40.0;
-static const CGFloat kJuboGap = 8.0;
+static const CGFloat kJuboGap = 6.0;
 
 typedef struct {
+    CGRect cardFrame;
     CGRect avatarFrame;
     CGRect nameFrame;
     CGRect timeFrame;
@@ -47,47 +48,65 @@ static NSString *ZCJuboTimeString(NSDate *date) {
     return [formatter stringFromDate:date];
 }
 
+static UIButton *ZCMakeJuboActionButton(NSString *title, UIColor *titleColor, BOOL highlightedBg) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.layer.cornerRadius = 5.0;
+    button.layer.masksToBounds = YES;
+    button.layer.borderWidth = 0.5;
+    button.layer.borderColor = [ZCSeparatorColor() CGColor];
+    button.backgroundColor = highlightedBg ? [titleColor colorWithAlphaComponent:0.10] : ZCLightBackgroundColor();
+    button.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:titleColor forState:UIControlStateNormal];
+    return button;
+}
+
 static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOOL showDelete) {
     ZCJuboCellLayout layout;
     memset(&layout, 0, sizeof(layout));
     if (width <= 0) {
         width = 320.0;
     }
-    CGFloat contentX = kJuboMargin + kJuboAvatarSide + kJuboGap;
-    CGFloat contentW = MAX(40.0, width - contentX - kJuboMargin);
-    layout.avatarFrame = CGRectMake(kJuboMargin, 10.0, kJuboAvatarSide, kJuboAvatarSide);
-    layout.nameFrame = CGRectMake(contentX, 8.0, contentW - 52.0, 18.0);
-    layout.timeFrame = CGRectMake(contentX, 27.0, contentW, 15.0);
-    if (showDelete) {
-        layout.deleteFrame = CGRectMake(width - kJuboMargin - 46.0, 9.0, 46.0, 20.0);
-    }
+    CGFloat maxColumnWidth = MIN(width, 680.0);
+    CGFloat cardX = floor((width - maxColumnWidth) / 2.0) + 10.0;
+    CGFloat cardW = maxColumnWidth - 20.0;
+    CGFloat innerX = cardX + 12.0;
+    CGFloat innerW = MAX(60.0, cardW - 24.0);
 
-    CGFloat y = 47.0;
+    CGFloat topY = 6.0;
+    layout.avatarFrame = CGRectMake(innerX, topY + 12.0, kJuboAvatarSide, kJuboAvatarSide);
+    layout.deleteFrame = CGRectMake(innerX + innerW - 46.0, topY + 14.0, 46.0, 24.0);
+    layout.nameFrame = CGRectMake(innerX + 50.0, topY + 11.0, MAX(40.0, innerW - 50.0 - (showDelete ? 50.0 : 4.0)), 20.0);
+    layout.timeFrame = CGRectMake(innerX + 50.0, topY + 32.0, MAX(40.0, innerW - 50.0), 14.0);
+
+    CGFloat y = topY + 60.0;
     NSString *text = post.content ?: @"";
     if (text.length > 0) {
-        UIFont *font = [UIFont systemFontOfSize:14.0];
+        UIFont *font = [UIFont systemFontOfSize:15.0];
         CGSize size = [text sizeWithFont:font
-                       constrainedToSize:CGSizeMake(contentW, CGFLOAT_MAX)
+                       constrainedToSize:CGSizeMake(innerW, CGFLOAT_MAX)
                            lineBreakMode:NSLineBreakByWordWrapping];
-        CGFloat textHeight = MAX(17.0, ceil(size.height));
-        layout.contentFrame = CGRectMake(contentX, y, contentW, textHeight);
-        y += textHeight + 8.0;
+        CGFloat textHeight = MAX(18.0, ceil(size.height));
+        layout.contentFrame = CGRectMake(innerX, y, innerW, textHeight);
+        y = CGRectGetMaxY(layout.contentFrame) + 8.0;
     }
 
     NSUInteger imageCount = post.images.count;
     if (imageCount > 0) {
         NSUInteger columns = imageCount == 1 ? 1 : 3;
-        CGFloat side = imageCount == 1 ? 120.0 : floor((contentW - 2.0 * kJuboGap) / 3.0);
+        CGFloat gridLimit = MIN(innerW, 330.0);
+        CGFloat side = imageCount == 1 ? MIN(180.0, innerW) : floor((gridLimit - 2.0 * kJuboGap) / 3.0);
         NSUInteger rows = (imageCount + columns - 1) / columns;
         layout.imageColumns = columns;
         layout.imageSide = side;
-        layout.imagesFrame = CGRectMake(contentX, y, columns * side + (columns - 1) * kJuboGap,
+        layout.imagesFrame = CGRectMake(innerX, y, columns * side + (columns - 1) * kJuboGap,
                                         rows * side + (rows - 1) * kJuboGap);
-        y = CGRectGetMaxY(layout.imagesFrame) + 8.0;
+        y = CGRectGetMaxY(layout.imagesFrame) + 10.0;
     }
-    layout.actionsFrame = CGRectMake(contentX, y + 2.0, contentW, 32.0);
-    y = CGRectGetMaxY(layout.actionsFrame) + 8.0;
-    layout.cellHeight = MAX(y, CGRectGetMaxY(layout.avatarFrame) + 10.0);
+    layout.actionsFrame = CGRectMake(innerX, y, innerW, 30.0);
+    CGFloat bottom = CGRectGetMaxY(layout.actionsFrame) + 12.0;
+    layout.cardFrame = CGRectMake(cardX, topY, cardW, bottom - topY);
+    layout.cellHeight = bottom + 6.0;
     return layout;
 }
 
@@ -123,12 +142,22 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
 - (void)configureWithPost:(ZCJuboPost *)post cellWidth:(CGFloat)width {
     self.post = post;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    self.backgroundColor = [UIColor clearColor];
     for (UIView *view in self.contentView.subviews) {
         [view removeFromSuperview];
     }
 
     BOOL showDelete = post.mine;
     ZCJuboCellLayout layout = ZCJuboComputeLayout(post, width, showDelete);
+
+    UIView *cardView = [[UIView alloc] initWithFrame:layout.cardFrame];
+    cardView.backgroundColor = ZCSurfaceColor();
+    cardView.layer.cornerRadius = 8.0;
+    cardView.layer.masksToBounds = YES;
+    cardView.layer.borderWidth = 0.5;
+    cardView.layer.borderColor = [ZCSeparatorColor() CGColor];
+    [self.contentView addSubview:cardView];
 
     UIView *avatarContainer = [[UIView alloc] initWithFrame:layout.avatarFrame];
     avatarContainer.backgroundColor = ZCAvatarColorForName(post.name);
@@ -175,8 +204,8 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
     UILabel *nameLabel = [[UILabel alloc] initWithFrame:layout.nameFrame];
     nameLabel.backgroundColor = [UIColor clearColor];
-    nameLabel.textColor = ZCTextColor();
-    nameLabel.font = [UIFont boldSystemFontOfSize:14.0];
+    nameLabel.textColor = ZCPrimaryBlueColor();
+    nameLabel.font = [UIFont boldSystemFontOfSize:15.0];
     nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     nameLabel.text = post.name.length > 0 ? post.name : @"匿名";
     [self.contentView addSubview:nameLabel];
@@ -192,7 +221,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         UILabel *contentLabel = [[UILabel alloc] initWithFrame:layout.contentFrame];
         contentLabel.backgroundColor = [UIColor clearColor];
         contentLabel.textColor = ZCTextColor();
-        contentLabel.font = [UIFont systemFontOfSize:14.0];
+        contentLabel.font = [UIFont systemFontOfSize:15.0];
         contentLabel.numberOfLines = 0;
         contentLabel.lineBreakMode = NSLineBreakByWordWrapping;
         contentLabel.text = post.content;
@@ -238,29 +267,24 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         [thumb addGestureRecognizer:tap];
     }
 
-    UIButton *likeBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
     CGFloat ax = layout.actionsFrame.origin.x;
     CGFloat ay = layout.actionsFrame.origin.y;
-    likeBtn.frame = CGRectMake(ax, ay, 96.0, 32.0);
-    likeBtn.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    CGFloat aw = layout.actionsFrame.size.width;
+    CGFloat bw = floor((aw - 16.0) / 3.0);
     NSString *likeTitle = post.liked ? (post.likes > 0 ? [NSString stringWithFormat:@"已赞 %ld", (long)post.likes] : @"已赞")
                                      : (post.likes > 0 ? [NSString stringWithFormat:@"赞 %ld", (long)post.likes] : @"赞");
-    [likeBtn setTitle:likeTitle forState:UIControlStateNormal];
-    [likeBtn setTitleColor:(post.liked ? ZCWarningRedColor() : ZCPrimaryBlueColor()) forState:UIControlStateNormal];
+    UIButton *likeBtn = ZCMakeJuboActionButton(likeTitle, post.liked ? ZCWarningRedColor() : ZCTextColor(), post.liked);
+    likeBtn.frame = CGRectMake(ax, ay, bw, 30.0);
     [likeBtn addTarget:self action:@selector(likeTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:likeBtn];
 
-    UIButton *commentBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    commentBtn.frame = CGRectMake(ax + 102.0, ay, 96.0, 32.0);
-    commentBtn.titleLabel.font = [UIFont systemFontOfSize:12.0];
-    [commentBtn setTitle:(post.commentsCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)post.commentsCount] : @"评论") forState:UIControlStateNormal];
+    UIButton *commentBtn = ZCMakeJuboActionButton(post.commentsCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)post.commentsCount] : @"评论", ZCTextColor(), NO);
+    commentBtn.frame = CGRectMake(ax + bw + 8.0, ay, bw, 30.0);
     [commentBtn addTarget:self action:@selector(commentTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:commentBtn];
 
-    UIButton *shareBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
-    shareBtn.frame = CGRectMake(ax + 204.0, ay, 66.0, 32.0);
-    shareBtn.titleLabel.font = [UIFont systemFontOfSize:12.0];
-    [shareBtn setTitle:@"转发" forState:UIControlStateNormal];
+    UIButton *shareBtn = ZCMakeJuboActionButton(@"转发", ZCTextColor(), NO);
+    shareBtn.frame = CGRectMake(ax + 2.0 * (bw + 8.0), ay, MAX(40.0, aw - 2.0 * (bw + 8.0)), 30.0);
     [shareBtn addTarget:self action:@selector(shareTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:shareBtn];
 
@@ -376,10 +400,10 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.backgroundColor = ZCLightBackgroundColor();
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self.view addSubview:self.tableView];
 
     // 下拉回弹刷新
@@ -616,7 +640,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     if (index >= post.images.count) return;
     NSString *url = [post.images objectAtIndex:index];
     ZCImageViewerController *viewer = [[ZCImageViewerController alloc] initWithContent:url title:@"图片"];
-    [self.navigationController pushViewController:viewer animated:YES];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
+    ZCPresentModalController(self, nav, YES);
 }
 
 - (void)juboCellDidTapDelete:(UITableViewCell *)cell {

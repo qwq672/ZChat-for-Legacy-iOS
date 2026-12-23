@@ -6,5 +6,6 @@
 @interface ZCJuboShareViewController : UIViewController
 
 - (instancetype)initWithPost:(ZCJuboPost *)post;
+- (instancetype)initWithCardJSON:(NSString *)cardJSON title:(NSString *)title;
 
 @end
