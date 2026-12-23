@@ -272,8 +272,8 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     }
     if ([self isAdmin]) {
         [rows addObject:@"修改群公告"];
+        [rows addObject:@"允许所有人直接入群"];
     }
-    [rows addObject:@"允许所有人直接入群"];
     return rows;
 }
 

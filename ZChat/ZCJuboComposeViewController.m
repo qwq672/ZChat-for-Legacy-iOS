@@ -4,7 +4,6 @@
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
 #import <QuartzCore/QuartzCore.h>
-#import <QuartzCore/QuartzCore.h>
 
 @interface ZCJuboComposeViewController () <UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UIImageView *fieldBackgroundView;
@@ -57,6 +56,8 @@
     self.previewImageView.contentMode = UIViewContentModeScaleAspectFill;
     self.previewImageView.clipsToBounds = YES;
     self.previewImageView.layer.cornerRadius = 6.0;
+    self.previewImageView.layer.borderWidth = 1.0;
+    self.previewImageView.layer.borderColor = [[UIColor colorWithWhite:1.0 alpha:0.85] CGColor];
     [self.previewBox addSubview:self.previewImageView];
     self.removeImageButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.removeImageButton.frame = CGRectMake(74.0, -8.0, 30.0, 30.0);
@@ -102,9 +103,9 @@
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
     BOOL hasPreview = !self.previewBox.hidden;
-    CGFloat topInset = hasPreview ? 102.0 : 12.0;
-    self.fieldBackgroundView.frame = CGRectMake(8.0, hasPreview ? 98.0 : 8.0, MAX(10.0, bounds.size.width - 16.0), MAX(10.0, bounds.size.height - (hasPreview ? 106.0 : 16.0)));
-    self.textView.frame = CGRectMake(14.0, topInset, MAX(10.0, bounds.size.width - 28.0), MAX(10.0, bounds.size.height - topInset - 12.0));
+    CGFloat topInset = hasPreview ? 104.0 : 18.0;
+    self.fieldBackgroundView.frame = CGRectMake(10.0, hasPreview ? 96.0 : 10.0, MAX(10.0, bounds.size.width - 20.0), MAX(10.0, bounds.size.height - (hasPreview ? 106.0 : 20.0)));
+    self.textView.frame = CGRectMake(18.0, topInset, MAX(10.0, bounds.size.width - 36.0), MAX(10.0, bounds.size.height - topInset - 14.0));
     self.previewBox.frame = CGRectMake(16.0, 10.0, 100.0, 92.0);
     self.textView.layer.cornerRadius = 6.0;
 }
@@ -123,7 +124,7 @@
         self.textView.backgroundColor = ZCSurfaceColor();
     } else {
         self.fieldBackgroundView.hidden = NO;
-        self.fieldBackgroundView.image = ZCInsetFieldBackgroundImage();
+        self.fieldBackgroundView.image = ZCSkeuoCardBackgroundImage();
         self.textView.backgroundColor = [UIColor clearColor];
     }
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);

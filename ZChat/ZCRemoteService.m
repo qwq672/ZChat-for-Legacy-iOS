@@ -3776,6 +3776,48 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
+- (void)miniAppSharedGetWithRID:(NSString *)rid completion:(ZCMiniAppSharedCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"miniapp_shared_get" params:@{@"rid": rid ?: @""} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *outer = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSDictionary *store = [outer[@"data"] isKindOfClass:[NSDictionary class]] ? outer[@"data"] : @{};
+        if (completion) completion(store, nil);
+    }];
+}
+
+- (void)miniAppSharedWithRID:(NSString *)rid op:(NSString *)op key:(NSString *)key value:(NSString *)value setJSON:(NSString *)setJSON removeJSON:(NSString *)removeJSON completion:(ZCMiniAppSharedCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSMutableDictionary *params = [NSMutableDictionary dictionaryWithDictionary:@{@"rid": rid ?: @"", @"op": op ?: @""}];
+    if ([op isEqualToString:@"set"]) {
+        params[@"key"] = key ?: @"";
+        params[@"value"] = value ?: @"";
+    } else if ([op isEqualToString:@"remove"]) {
+        params[@"key"] = key ?: @"";
+    } else if ([op isEqualToString:@"patch"]) {
+        params[@"set"] = setJSON ?: @"{}";
+        params[@"remove"] = removeJSON ?: @"[]";
+    }
+    [self postAction:@"miniapp_shared" params:params completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *outer = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSDictionary *store = [outer[@"data"] isKindOfClass:[NSDictionary class]] ? outer[@"data"] : @{};
+        if (completion) completion(store, nil);
+    }];
+}
+
 - (void)checkSpecialCareForMessage:(ZCMessage *)message contact:(ZCContact *)contact {
     if (self.syncing || message.fromID.length == 0) return;
     if (!ZCIsSpecialCareUserForAccount(message.fromID, self.currentUserID)) return;

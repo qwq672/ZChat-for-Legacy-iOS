@@ -56,11 +56,11 @@
                                                                             target:self
                                                                             action:@selector(closeTapped)];
 
-    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    self.tableView.backgroundColor = ZCSurfaceColor();
+    self.tableView.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
     [self.view addSubview:self.tableView];
 
@@ -89,6 +89,17 @@
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.tableView.backgroundColor = ZCLightBackgroundColor();
+    ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+    [self.tableView reloadData];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return self.customTitle.length > 0 ? self.customTitle : @"选择要发送到的会话";
+}
+
 - (void)closeTapped {
     if ([self respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
         [self dismissViewControllerAnimated:YES completion:nil];
@@ -113,8 +124,10 @@
         cell.textLabel.text = c.displayName.length > 0 ? c.displayName : (c.username.length > 0 ? c.username : c.userID);
         cell.textLabel.textColor = ZCTextColor();
         cell.detailTextLabel.text = [c.chatType isEqualToString:@"group"] ? @"群聊" : @"私聊";
+        cell.detailTextLabel.textColor = ZCMutedTextColor();
         cell.backgroundColor = ZCSurfaceColor();
     }
+    if (!ZCIsFlatStyle()) ZCApplySkeuoCellAppearance(cell);
     return cell;
 }
 

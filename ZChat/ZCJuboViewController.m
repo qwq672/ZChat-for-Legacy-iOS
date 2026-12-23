@@ -23,6 +23,7 @@ typedef struct {
     CGRect imagesFrame;
     CGRect deleteFrame;
     CGRect actionsFrame;
+    CGFloat actionSepY;
     CGFloat cellHeight;
     CGFloat imageSide;
     NSUInteger imageColumns;
@@ -48,16 +49,27 @@ static NSString *ZCJuboTimeString(NSDate *date) {
     return [formatter stringFromDate:date];
 }
 
-static UIButton *ZCMakeJuboActionButton(NSString *title, UIColor *titleColor, BOOL highlightedBg) {
+static UIColor *ZCJuboNameColor(void) {
+    if (ZCIsFlatStyle()) return ZCIsDarkModeEnabled() ? ZCColorFromHex(0x7FA8F0) : ZCColorFromHex(0x576B95);
+    return ZCIsDarkModeEnabled() ? ZCColorFromHex(0x6FA8FF) : ZCColorFromHex(0x235A9E);
+}
+
+static UIButton *ZCMakeJuboActionButton(NSString *title, BOOL liked) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.layer.cornerRadius = 5.0;
-    button.layer.masksToBounds = YES;
-    button.layer.borderWidth = 0.5;
-    button.layer.borderColor = [ZCSeparatorColor() CGColor];
-    button.backgroundColor = highlightedBg ? [titleColor colorWithAlphaComponent:0.10] : ZCLightBackgroundColor();
-    button.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    if (ZCIsFlatStyle()) {
+        BOOL dark = ZCIsDarkModeEnabled();
+        button.layer.cornerRadius = 6.0;
+        button.layer.masksToBounds = YES;
+        button.layer.borderWidth = 0.0;
+        button.backgroundColor = liked ? [ZCWarningRedColor() colorWithAlphaComponent:0.12] :
+            ZCColorFromHex(dark ? 0x35353A : 0xF2F4F8);
+        button.titleLabel.font = [UIFont systemFontOfSize:13.0];
+        UIColor *color = liked ? ZCWarningRedColor() : (dark ? ZCColorFromHex(0x7FA8F0) : ZCColorFromHex(0x576B95));
+        [button setTitleColor:color forState:UIControlStateNormal];
+    } else {
+        ZCStyleSkeuoButton(button, liked ? 0x2E7CF6 : (ZCIsDarkModeEnabled() ? 0x4A4A52 : 0xF4F5F8), liked);
+    }
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:titleColor forState:UIControlStateNormal];
     return button;
 }
 
@@ -73,16 +85,16 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     CGFloat innerX = cardX + 12.0;
     CGFloat innerW = MAX(60.0, cardW - 24.0);
 
-    CGFloat topY = 6.0;
-    layout.avatarFrame = CGRectMake(innerX, topY + 12.0, kJuboAvatarSide, kJuboAvatarSide);
-    layout.deleteFrame = CGRectMake(innerX + innerW - 46.0, topY + 14.0, 46.0, 24.0);
-    layout.nameFrame = CGRectMake(innerX + 50.0, topY + 11.0, MAX(40.0, innerW - 50.0 - (showDelete ? 50.0 : 4.0)), 20.0);
-    layout.timeFrame = CGRectMake(innerX + 50.0, topY + 32.0, MAX(40.0, innerW - 50.0), 14.0);
+    CGFloat topY = 8.0;
+    layout.avatarFrame = CGRectMake(innerX, topY + 14.0, kJuboAvatarSide, kJuboAvatarSide);
+    layout.deleteFrame = CGRectMake(innerX + innerW - 48.0, topY + 14.0, 48.0, 24.0);
+    layout.nameFrame = CGRectMake(innerX + 52.0, topY + 13.0, MAX(40.0, innerW - 52.0 - (showDelete ? 52.0 : 4.0)), 20.0);
+    layout.timeFrame = CGRectMake(innerX + 52.0, topY + 35.0, MAX(40.0, innerW - 52.0), 14.0);
 
-    CGFloat y = topY + 60.0;
+    CGFloat y = topY + 62.0;
     NSString *text = post.content ?: @"";
     if (text.length > 0) {
-        UIFont *font = [UIFont systemFontOfSize:15.0];
+        UIFont *font = [UIFont systemFontOfSize:ZCIsFlatStyle() ? 16.0 : 15.0];
         CGSize size = [text sizeWithFont:font
                        constrainedToSize:CGSizeMake(innerW, CGFLOAT_MAX)
                            lineBreakMode:NSLineBreakByWordWrapping];
@@ -101,12 +113,14 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         layout.imageSide = side;
         layout.imagesFrame = CGRectMake(innerX, y, columns * side + (columns - 1) * kJuboGap,
                                         rows * side + (rows - 1) * kJuboGap);
-        y = CGRectGetMaxY(layout.imagesFrame) + 10.0;
+        y = CGRectGetMaxY(layout.imagesFrame) + 12.0;
     }
-    layout.actionsFrame = CGRectMake(innerX, y, innerW, 30.0);
-    CGFloat bottom = CGRectGetMaxY(layout.actionsFrame) + 12.0;
+    layout.actionSepY = y;
+    y += 9.0;
+    layout.actionsFrame = CGRectMake(innerX, y, innerW, 28.0);
+    CGFloat bottom = CGRectGetMaxY(layout.actionsFrame) + 13.0;
     layout.cardFrame = CGRectMake(cardX, topY, cardW, bottom - topY);
-    layout.cellHeight = bottom + 6.0;
+    layout.cellHeight = bottom + 8.0;
     return layout;
 }
 
@@ -152,11 +166,24 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     ZCJuboCellLayout layout = ZCJuboComputeLayout(post, width, showDelete);
 
     UIView *cardView = [[UIView alloc] initWithFrame:layout.cardFrame];
-    cardView.backgroundColor = ZCSurfaceColor();
-    cardView.layer.cornerRadius = 8.0;
-    cardView.layer.masksToBounds = YES;
-    cardView.layer.borderWidth = 0.5;
-    cardView.layer.borderColor = [ZCSeparatorColor() CGColor];
+    if (ZCIsFlatStyle()) {
+        cardView.backgroundColor = ZCSurfaceColor();
+        cardView.layer.cornerRadius = 10.0;
+        cardView.layer.masksToBounds = YES;
+        cardView.layer.borderWidth = 0.0;
+    } else {
+        cardView.backgroundColor = [UIColor clearColor];
+        cardView.layer.cornerRadius = 9.0;
+        cardView.layer.masksToBounds = NO;
+        cardView.layer.shadowColor = [UIColor blackColor].CGColor;
+        cardView.layer.shadowOpacity = ZCIsDarkModeEnabled() ? 0.40f : 0.16f;
+        cardView.layer.shadowOffset = CGSizeMake(0.0, 2.0);
+        cardView.layer.shadowRadius = 3.0;
+        UIImageView *cardBg = [[UIImageView alloc] initWithFrame:cardView.bounds];
+        cardBg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        cardBg.image = ZCSkeuoCardBackgroundImage();
+        [cardView addSubview:cardBg];
+    }
     [self.contentView addSubview:cardView];
 
     UIView *avatarContainer = [[UIView alloc] initWithFrame:layout.avatarFrame];
@@ -164,6 +191,8 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     // iOS 6 用圆角矩形头像（接近经典图标造型），扁平系统保持圆形
     avatarContainer.layer.cornerRadius = ZCIsFlatStyle() ? kJuboAvatarSide / 2.0 : 8.0;
     avatarContainer.layer.masksToBounds = YES;
+    avatarContainer.layer.borderWidth = ZCIsFlatStyle() ? 0.0 : 0.5;
+    avatarContainer.layer.borderColor = [[UIColor colorWithWhite:0.0 alpha:0.22] CGColor];
     [self.contentView addSubview:avatarContainer];
 
     UILabel *initialLabel = [[UILabel alloc] initWithFrame:avatarContainer.bounds];
@@ -204,7 +233,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
     UILabel *nameLabel = [[UILabel alloc] initWithFrame:layout.nameFrame];
     nameLabel.backgroundColor = [UIColor clearColor];
-    nameLabel.textColor = ZCPrimaryBlueColor();
+    nameLabel.textColor = ZCJuboNameColor();
     nameLabel.font = [UIFont boldSystemFontOfSize:15.0];
     nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     nameLabel.text = post.name.length > 0 ? post.name : @"匿名";
@@ -213,7 +242,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     UILabel *timeLabel = [[UILabel alloc] initWithFrame:layout.timeFrame];
     timeLabel.backgroundColor = [UIColor clearColor];
     timeLabel.textColor = ZCMutedTextColor();
-    timeLabel.font = [UIFont systemFontOfSize:11.0];
+    timeLabel.font = [UIFont systemFontOfSize:12.0];
     timeLabel.text = ZCJuboTimeString(post.createdAt);
     [self.contentView addSubview:timeLabel];
 
@@ -221,7 +250,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         UILabel *contentLabel = [[UILabel alloc] initWithFrame:layout.contentFrame];
         contentLabel.backgroundColor = [UIColor clearColor];
         contentLabel.textColor = ZCTextColor();
-        contentLabel.font = [UIFont systemFontOfSize:15.0];
+        contentLabel.font = [UIFont systemFontOfSize:ZCIsFlatStyle() ? 16.0 : 15.0];
         contentLabel.numberOfLines = 0;
         contentLabel.lineBreakMode = NSLineBreakByWordWrapping;
         contentLabel.text = post.content;
@@ -267,24 +296,30 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         [thumb addGestureRecognizer:tap];
     }
 
+    if (ZCIsFlatStyle()) {
+        UIView *actionSep = [[UIView alloc] initWithFrame:CGRectMake(innerX, layout.actionSepY, innerW, 0.5)];
+        actionSep.backgroundColor = [ZCSeparatorColor() colorWithAlphaComponent:0.7];
+        [self.contentView addSubview:actionSep];
+    }
+
     CGFloat ax = layout.actionsFrame.origin.x;
     CGFloat ay = layout.actionsFrame.origin.y;
     CGFloat aw = layout.actionsFrame.size.width;
     CGFloat bw = floor((aw - 16.0) / 3.0);
     NSString *likeTitle = post.liked ? (post.likes > 0 ? [NSString stringWithFormat:@"已赞 %ld", (long)post.likes] : @"已赞")
                                      : (post.likes > 0 ? [NSString stringWithFormat:@"赞 %ld", (long)post.likes] : @"赞");
-    UIButton *likeBtn = ZCMakeJuboActionButton(likeTitle, post.liked ? ZCWarningRedColor() : ZCTextColor(), post.liked);
-    likeBtn.frame = CGRectMake(ax, ay, bw, 30.0);
+    UIButton *likeBtn = ZCMakeJuboActionButton(likeTitle, post.liked);
+    likeBtn.frame = CGRectMake(ax, ay, bw, 28.0);
     [likeBtn addTarget:self action:@selector(likeTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:likeBtn];
 
-    UIButton *commentBtn = ZCMakeJuboActionButton(post.commentsCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)post.commentsCount] : @"评论", ZCTextColor(), NO);
-    commentBtn.frame = CGRectMake(ax + bw + 8.0, ay, bw, 30.0);
+    UIButton *commentBtn = ZCMakeJuboActionButton(post.commentsCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)post.commentsCount] : @"评论", NO);
+    commentBtn.frame = CGRectMake(ax + bw + 8.0, ay, bw, 28.0);
     [commentBtn addTarget:self action:@selector(commentTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:commentBtn];
 
-    UIButton *shareBtn = ZCMakeJuboActionButton(@"转发", ZCTextColor(), NO);
-    shareBtn.frame = CGRectMake(ax + 2.0 * (bw + 8.0), ay, MAX(40.0, aw - 2.0 * (bw + 8.0)), 30.0);
+    UIButton *shareBtn = ZCMakeJuboActionButton(@"转发", NO);
+    shareBtn.frame = CGRectMake(ax + 2.0 * (bw + 8.0), ay, MAX(40.0, aw - 2.0 * (bw + 8.0)), 28.0);
     [shareBtn addTarget:self action:@selector(shareTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentView addSubview:shareBtn];
 
@@ -456,6 +491,18 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.separatorColor = ZCSeparatorColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
+    self.moreButton.layer.cornerRadius = 6.0;
+    self.moreButton.layer.masksToBounds = YES;
+    if (ZCIsFlatStyle()) {
+        [self.moreButton setBackgroundImage:nil forState:UIControlStateNormal];
+        self.moreButton.backgroundColor = ZCSurfaceColor();
+        self.moreButton.layer.borderWidth = 0.5;
+        self.moreButton.layer.borderColor = [ZCSeparatorColor() CGColor];
+        [self.moreButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
+        self.moreButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    } else {
+        ZCStyleSkeuoButton(self.moreButton, ZCIsDarkModeEnabled() ? 0x4A4A52 : 0xF4F5F8, NO);
+    }
     [self.pullHeader applyTheme];
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     ZCApplyTabBarAppearance(self.tabBarController.tabBar);
@@ -480,7 +527,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     CGFloat width = self.tableView.bounds.size.width;
     self.footerView.frame = CGRectMake(0, 0, width, 44.0);
     self.footerSpinner.center = CGPointMake(width / 2.0 - 60.0, 22.0);
-    self.moreButton.frame = CGRectMake(width / 2.0 - 40.0, 6.0, 100.0, 32.0);
+    self.moreButton.frame = CGRectMake(width / 2.0 - 60.0, 6.0, 120.0, 32.0);
 }
 
 - (void)updateFooterState {
@@ -768,9 +815,13 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
             post.liked = liked;
             post.likes = likes;
         }
-        NSIndexPath *current = [strongSelf.tableView indexPathForCell:cell];
-        if (current && [strongSelf.tableView cellForRowAtIndexPath:current]) {
-            [strongSelf.tableView reloadRowsAtIndexPaths:@[current] withRowAnimation:UITableViewRowAnimationNone];
+        for (NSUInteger i = 0; i < strongSelf.posts.count; i++) {
+            ZCJuboPost *item = [strongSelf.posts objectAtIndex:i];
+            if ([item.postID isEqualToString:post.postID]) {
+                NSIndexPath *current = [NSIndexPath indexPathForRow:(NSInteger)i inSection:0];
+                [strongSelf.tableView reloadRowsAtIndexPaths:@[current] withRowAnimation:UITableViewRowAnimationNone];
+                break;
+            }
         }
     }];
 }

@@ -60,6 +60,7 @@ typedef void (^ZCDevicesCompletion)(NSArray *devices, NSError *error);
 typedef void (^ZCInviteAcceptCompletion)(ZCContact *group, BOOL already, NSError *error);
 typedef void (^ZCVoiceTranscodeCompletion)(NSString *voiceURL, NSError *error);
 typedef void (^ZCMiniAppLogoCompletion)(NSString *logoURL, NSError *error);
+typedef void (^ZCMiniAppSharedCompletion)(NSDictionary *data, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -206,5 +207,8 @@ typedef void (^ZCMiniAppLogoCompletion)(NSString *logoURL, NSError *error);
 - (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html logoData:(NSData *)logoData completion:(ZCErrorCompletion)completion;
 // 特别关心次数续费（extend_care_pushes，成功后内部更新 carePushCount / zPointsBalance）
 - (void)extendCarePushesWithCompletion:(ZCErrorCompletion)completion;
+// 小程序云端共享存储（miniapp_shared_get / miniapp_shared），成功返回 data 字典（键值对）
+- (void)miniAppSharedGetWithRID:(NSString *)rid completion:(ZCMiniAppSharedCompletion)completion;
+- (void)miniAppSharedWithRID:(NSString *)rid op:(NSString *)op key:(NSString *)key value:(NSString *)value setJSON:(NSString *)setJSON removeJSON:(NSString *)removeJSON completion:(ZCMiniAppSharedCompletion)completion;
 
 @end

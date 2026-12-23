@@ -177,6 +177,10 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     }
     self.timeLabel.text = ZCJuboCommentTime(comment[@"created_at"]);
     self.timeLabel.frame = CGRectMake(52.0, y - 2.0, textW, 14.0);
+    self.avatarView.layer.cornerRadius = ZCIsFlatStyle() ? 16.0 : 6.0;
+    self.nameLabel.textColor = ZCIsFlatStyle() ? (ZCIsDarkModeEnabled() ? ZCColorFromHex(0x7FA8F0) : ZCColorFromHex(0x576B95)) : ZCPrimaryBlueColor();
+    self.textLabelCustom.textColor = ZCTextColor();
+    self.timeLabel.textColor = ZCMutedTextColor();
     self.backgroundColor = ZCSurfaceColor();
     self.selectionStyle = UITableViewCellSelectionStyleNone;
 }
@@ -199,6 +203,9 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) UIView *inputBar;
+@property (nonatomic, strong) UIImageView *inputBarBgView;
+@property (nonatomic, strong) UIImageView *commentFieldBgView;
+@property (nonatomic, strong) UIView *inputBarTopLine;
 @property (nonatomic, strong) UITextField *commentField;
 @property (nonatomic, strong) UIButton *imageButton;
 @property (nonatomic, strong) UIButton *sendButton;
@@ -237,7 +244,12 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     self.tableView.separatorColor = ZCSeparatorColor();
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
-    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    if ([self.tableView respondsToSelector:@selector(setKeyboardDismissMode:)]) {
+        self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    }
+    if ([self.tableView respondsToSelector:@selector(setSeparatorInset:)]) {
+        self.tableView.separatorInset = UIEdgeInsetsMake(0.0, 64.0, 0.0, 0.0);
+    }
     [self.view addSubview:self.tableView];
 
     self.emptyLabel = [[UILabel alloc] initWithFrame:CGRectMake(0.0, 0.0, self.view.bounds.size.width, 52.0)];
@@ -251,7 +263,16 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 
     self.inputBar = [[UIView alloc] initWithFrame:CGRectZero];
     self.inputBar.backgroundColor = ZCSurfaceColor();
-    self.commentImageStrip.backgroundColor = ZCSurfaceColor();
+    self.inputBarBgView = [[UIImageView alloc] initWithFrame:self.inputBar.bounds];
+    self.inputBarBgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.inputBar addSubview:self.inputBarBgView];
+    self.inputBarTopLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, self.inputBar.bounds.size.width, 0.5)];
+    self.inputBarTopLine.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.inputBarTopLine.backgroundColor = ZCSeparatorColor();
+    [self.inputBar addSubview:self.inputBarTopLine];
+    self.commentFieldBgView = [[UIImageView alloc] initWithFrame:CGRectZero];
+    self.commentFieldBgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.inputBar addSubview:self.commentFieldBgView];
     self.commentImageStrip = [[UIView alloc] initWithFrame:CGRectZero];
     self.commentImageStrip.backgroundColor = ZCSurfaceColor();
     self.commentImageStrip.hidden = YES;
@@ -280,9 +301,12 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     [self.inputBar addSubview:self.sendButton];
 
     self.commentField = [[UITextField alloc] initWithFrame:CGRectZero];
-    self.commentField.borderStyle = UITextBorderStyleRoundedRect;
+    self.commentField.borderStyle = UITextBorderStyleNone;
     self.commentField.font = [UIFont systemFontOfSize:14.0];
     self.commentField.placeholder = @"写下你的评论…";
+    UIView *fieldPad = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 10.0, 1.0)];
+    self.commentField.leftView = fieldPad;
+    self.commentField.leftViewMode = UITextFieldViewModeAlways;
     self.commentField.returnKeyType = UIReturnKeySend;
     self.commentField.delegate = self;
     [self.inputBar addSubview:self.commentField];
@@ -336,17 +360,61 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     self.emptyLabel.frame = CGRectMake(16.0, 0.0, width - 32.0, 52.0);
 
     CGFloat pad = 8.0;
-    self.imageButton.frame = CGRectMake(pad, 7.0, 52.0, 34.0);
-    self.sendButton.frame = CGRectMake(width - pad - 52.0, 7.0, 52.0, 34.0);
-    self.commentField.frame = CGRectMake(pad + 58.0, 7.0, MAX(40.0, width - 2.0 * pad - 116.0), 34.0);
+    self.imageButton.frame = CGRectMake(pad, 8.0, 50.0, 32.0);
+    self.sendButton.frame = CGRectMake(width - pad - 58.0, 8.0, 58.0, 32.0);
+    self.commentField.frame = CGRectMake(pad + 56.0, 8.0, MAX(40.0, width - 2.0 * pad - 120.0), 32.0);
 }
 
 - (void)applyTheme {
+    BOOL flat = ZCIsFlatStyle();
+    BOOL dark = ZCIsDarkModeEnabled();
     self.view.backgroundColor = ZCLightBackgroundColor();
-    self.tableView.backgroundColor = ZCLightBackgroundColor();
+    self.tableView.backgroundColor = flat ? ZCSurfaceColor() : ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
-    self.inputBar.backgroundColor = ZCSurfaceColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
+    self.inputBarTopLine.backgroundColor = ZCSeparatorColor();
+    if (flat) {
+        self.inputBar.backgroundColor = ZCSurfaceColor();
+        self.inputBarBgView.hidden = YES;
+        self.inputBarTopLine.hidden = NO;
+        self.commentFieldBgView.hidden = YES;
+        self.commentField.borderStyle = UITextBorderStyleNone;
+        self.commentField.backgroundColor = ZCColorFromHex(dark ? 0x2C2C2E : 0xF1F2F6);
+        self.commentField.layer.cornerRadius = 6.0;
+        self.commentField.layer.masksToBounds = YES;
+        self.commentField.textColor = ZCTextColor();
+
+        [self.imageButton setBackgroundImage:nil forState:UIControlStateNormal];
+        self.imageButton.backgroundColor = [UIColor clearColor];
+        self.imageButton.layer.borderWidth = 0.0;
+        [self.imageButton setTitleColor:ZCPrimaryBlueColor() forState:UIControlStateNormal];
+        self.imageButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+        self.imageButton.titleLabel.shadowColor = nil;
+
+        [self.sendButton setBackgroundImage:nil forState:UIControlStateNormal];
+        self.sendButton.backgroundColor = ZCPrimaryBlueColor();
+        self.sendButton.layer.borderWidth = 0.0;
+        self.sendButton.layer.cornerRadius = 6.0;
+        self.sendButton.layer.masksToBounds = YES;
+        [self.sendButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        self.sendButton.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+        self.sendButton.titleLabel.shadowColor = nil;
+    } else {
+        self.inputBar.backgroundColor = [UIColor clearColor];
+        self.inputBarBgView.hidden = NO;
+        self.inputBarBgView.image = ZCInputBarBackgroundImage();
+        self.inputBarTopLine.hidden = YES;
+        self.commentFieldBgView.hidden = NO;
+        self.commentFieldBgView.image = ZCInsetFieldBackgroundImageForCapsule(YES);
+        self.commentField.borderStyle = UITextBorderStyleNone;
+        self.commentField.backgroundColor = [UIColor clearColor];
+        self.commentField.layer.cornerRadius = 0.0;
+        self.commentField.layer.masksToBounds = NO;
+        self.commentField.textColor = ZCTextColor();
+        ZCStyleSkeuoButton(self.imageButton, dark ? 0x4A4A52 : 0xF4F5F8, NO);
+        ZCStyleSkeuoButton(self.sendButton, 0x2E7CF6, YES);
+        self.sendButton.layer.cornerRadius = 6.0;
+    }
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     [self reloadHeaderView];
     [self.tableView reloadData];
@@ -428,7 +496,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     UILabel *nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(textX, 13.0, textW, 20.0)];
     nameLabel.backgroundColor = [UIColor clearColor];
     nameLabel.font = [UIFont boldSystemFontOfSize:15.0];
-    nameLabel.textColor = ZCTextColor();
+    nameLabel.textColor = ZCIsFlatStyle() ? (ZCIsDarkModeEnabled() ? ZCColorFromHex(0x7FA8F0) : ZCColorFromHex(0x576B95)) : ZCTextColor();
     nameLabel.text = post.name.length > 0 ? post.name : @"匿名";
     [header addSubview:nameLabel];
 
@@ -441,7 +509,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 
     CGFloat y = 68.0;
     if (post.content.length > 0) {
-        UIFont *font = [UIFont systemFontOfSize:15.0];
+        UIFont *font = [UIFont systemFontOfSize:ZCIsFlatStyle() ? 16.0 : 15.0];
         CGFloat contentW = MAX(40.0, width - 24.0);
         CGSize size = [post.content sizeWithFont:font
                                constrainedToSize:CGSizeMake(contentW, CGFLOAT_MAX)
@@ -486,59 +554,74 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
         y += rows * side + (rows - 1) * gap + 12.0;
     }
 
-    UIView *sepLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, y - 8.0, width, 0.5)];
+    UIView *sepLine = [[UIView alloc] initWithFrame:CGRectMake(0.0, y, width, 0.5)];
     sepLine.backgroundColor = ZCSeparatorColor();
     [header addSubview:sepLine];
 
     CGFloat rowX = 12.0;
-    CGFloat rowW = MIN(width - 24.0, 520.0);
-    CGFloat shareW = post.mine ? 60.0 : 72.0;
-    CGFloat delW = post.mine ? 52.0 : 0.0;
-    CGFloat gaps = post.mine ? 21.0 : 16.0;
+    CGFloat rowW = MIN(width - 24.0, 640.0);
+    CGFloat shareW = 64.0;
+    CGFloat delW = post.mine ? 56.0 : 0.0;
+    CGFloat btnCount = post.mine ? 4.0 : 3.0;
+    CGFloat gaps = (btnCount - 1.0) * 8.0;
     CGFloat flexW = floor((rowW - shareW - delW - gaps) / 2.0);
+    CGFloat by = y + 10.0;
+    CGFloat cx = rowX;
 
     self.likeButton = [self styledHeaderButtonWithTitle:@""];
-    self.likeButton.frame = CGRectMake(rowX, y, flexW, 32.0);
+    self.likeButton.frame = CGRectMake(cx, by, flexW, 30.0);
+    cx += flexW + 8.0;
     [self.likeButton addTarget:self action:@selector(likeTapped) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:self.likeButton];
 
     UIButton *commentButton = [self styledHeaderButtonWithTitle:@""];
     NSInteger cmCount = MAX(post.commentsCount, (NSInteger)self.comments.count);
     [commentButton setTitle:(cmCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)cmCount] : @"评论") forState:UIControlStateNormal];
-    CGFloat commentX = CGRectGetMaxX(self.likeButton.frame) + 7.0;
-    commentButton.frame = CGRectMake(commentX, y, flexW, 32.0);
+    commentButton.frame = CGRectMake(cx, by, flexW, 30.0);
+    cx += flexW + 8.0;
     [commentButton addTarget:self action:@selector(focusCommentField) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:commentButton];
 
     UIButton *shareButton = [self styledHeaderButtonWithTitle:@"转发"];
-    shareButton.frame = CGRectMake(CGRectGetMaxX(commentButton.frame) + 7.0, y, shareW, 32.0);
+    shareButton.frame = CGRectMake(cx, by, shareW, 30.0);
+    cx += shareW + (post.mine ? 8.0 : 0.0);
     [shareButton addTarget:self action:@selector(shareTapped) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:shareButton];
 
     if (post.mine) {
         UIButton *deleteButton = [self styledHeaderButtonWithTitle:@"删除"];
-        deleteButton.frame = CGRectMake(CGRectGetMaxX(shareButton.frame) + 7.0, y, delW, 32.0);
-        [deleteButton setTitleColor:ZCWarningRedColor() forState:UIControlStateNormal];
+        deleteButton.frame = CGRectMake(cx, by, delW, 30.0);
+        if (ZCIsFlatStyle()) {
+            [deleteButton setTitleColor:ZCWarningRedColor() forState:UIControlStateNormal];
+        }
         [deleteButton addTarget:self action:@selector(deleteTapped) forControlEvents:UIControlEventTouchUpInside];
         [header addSubview:deleteButton];
     }
 
     [self refreshLikeButton];
-    y += 42.0;
+    y = by + 30.0 + 12.0;
+    if (!ZCIsFlatStyle()) {
+        UIView *bottomBevel = [[UIView alloc] initWithFrame:CGRectMake(0.0, y - 1.0, width, 1.0)];
+        bottomBevel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.08];
+        [header addSubview:bottomBevel];
+    }
     header.frame = CGRectMake(0.0, 0.0, width, y);
     self.tableView.tableHeaderView = header;
 }
 
 - (UIButton *)styledHeaderButtonWithTitle:(NSString *)title {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.backgroundColor = ZCLightBackgroundColor();
-    button.layer.cornerRadius = 5.0;
-    button.layer.masksToBounds = YES;
-    button.layer.borderWidth = 0.5;
-    button.layer.borderColor = [ZCSeparatorColor() CGColor];
-    button.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    if (ZCIsFlatStyle()) {
+        button.backgroundColor = ZCIsDarkModeEnabled() ? ZCColorFromHex(0x35353A) : ZCColorFromHex(0xF2F4F8);
+        button.layer.cornerRadius = 6.0;
+        button.layer.masksToBounds = YES;
+        button.layer.borderWidth = 0.0;
+        button.titleLabel.font = [UIFont systemFontOfSize:13.0];
+        [button setTitleColor:(ZCIsDarkModeEnabled() ? ZCColorFromHex(0x7FA8F0) : ZCColorFromHex(0x576B95)) forState:UIControlStateNormal];
+    } else {
+        ZCStyleSkeuoButton(button, ZCIsDarkModeEnabled() ? 0x4A4A52 : 0xF4F5F8, NO);
+    }
     [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:ZCTextColor() forState:UIControlStateNormal];
     return button;
 }
 
@@ -549,9 +632,15 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     NSString *title = liked ? (likes > 0 ? [NSString stringWithFormat:@"已赞 (%ld)", (long)likes] : @"已赞")
                             : (likes > 0 ? [NSString stringWithFormat:@"赞 (%ld)", (long)likes] : @"赞");
     [self.likeButton setTitle:title forState:UIControlStateNormal];
-    [self.likeButton setTitleColor:(liked ? ZCWarningRedColor() : ZCTextColor()) forState:UIControlStateNormal];
-    self.likeButton.backgroundColor = liked ? [ZCWarningRedColor() colorWithAlphaComponent:0.10] : ZCLightBackgroundColor();
-    self.likeButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    if (ZCIsFlatStyle()) {
+        BOOL dark = ZCIsDarkModeEnabled();
+        self.likeButton.backgroundColor = liked ? [ZCWarningRedColor() colorWithAlphaComponent:0.12] :
+            ZCColorFromHex(dark ? 0x35353A : 0xF2F4F8);
+        [self.likeButton setTitleColor:(liked ? ZCWarningRedColor() : (dark ? ZCColorFromHex(0x7FA8F0) : ZCColorFromHex(0x576B95))) forState:UIControlStateNormal];
+        self.likeButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    } else {
+        ZCStyleSkeuoButton(self.likeButton, liked ? 0x2E7CF6 : (ZCIsDarkModeEnabled() ? 0x4A4A52 : 0xF4F5F8), liked);
+    }
 }
 
 - (void)detailImageTapped:(UITapGestureRecognizer *)gesture {
@@ -823,10 +912,10 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     static NSString *identifier = @"ZCJuboCommentCell";
     ZCJuboCommentCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (!cell) cell = [[ZCJuboCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
-    cell.contentView.frame = CGRectMake(0.0, 0.0, tableView.bounds.size.width, cell.contentView.bounds.size.height);
     if ((NSUInteger)indexPath.row < self.comments.count) {
         [cell configureWithComment:[self.comments objectAtIndex:(NSUInteger)indexPath.row]];
     }
+    if (!ZCIsFlatStyle()) ZCApplySkeuoCellAppearance(cell);
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     cell.onTapImage = ^(NSString *url) {
         if (url.length == 0) return;

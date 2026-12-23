@@ -296,6 +296,107 @@ UIImage *ZCInsetFieldBackgroundImage(void) {
     return ZCInsetFieldBackgroundImageForCapsule(NO);
 }
 
+UIImage *ZCSkeuoRoundedGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height, CGFloat radius) {
+    NSString *cacheKey = [NSString stringWithFormat:@"skeuo-rnd-%06x-%06x-%.1f-%.1f", topHex, bottomHex, height, radius];
+    UIImage *cached = [ZCUIResourceCache() objectForKey:cacheKey];
+    if (cached) return cached;
+    CGFloat width = radius * 2.0 + 6.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(width, height), NO, 0.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGRect rect = CGRectMake(0.5, 0.5, width - 1.0, height - 1.0);
+    UIBezierPath *clipPath = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+    CGContextSaveGState(context);
+    [clipPath addClip];
+    UIImage *grad = ZCGlossyGradientImage(topHex, bottomHex, height);
+    [grad drawInRect:CGRectMake(0.0, 0.0, width, height)];
+    CGContextRestoreGState(context);
+
+    UIBezierPath *strokePath = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+    strokePath.lineWidth = 1.0;
+    [[UIColor colorWithWhite:1.0 alpha:0.38] setStroke];
+    [strokePath stroke];
+
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) return nil;
+    CGFloat cap = floor(radius);
+    UIImage *result = nil;
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
+        result = [image resizableImageWithCapInsets:UIEdgeInsetsMake(cap, cap, cap, cap) resizingMode:UIImageResizingModeStretch];
+    } else {
+        result = [image stretchableImageWithLeftCapWidth:(NSInteger)cap topCapHeight:(NSInteger)cap];
+    }
+    if (result) [ZCUIResourceCache() setObject:result forKey:cacheKey];
+    return result;
+}
+
+UIImage *ZCSkeuoCardBackgroundImage(void) {
+    NSString *key = ZCIsDarkModeEnabled() ? @"skeuo-card-dark" : @"skeuo-card-light";
+    UIImage *cached = [ZCUIResourceCache() objectForKey:key];
+    if (cached) return cached;
+    BOOL dark = ZCIsDarkModeEnabled();
+    CGFloat size = 32.0, radius = 9.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 0.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGRect rect = CGRectMake(0.5, 0.5, size - 1.0, size - 1.0);
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+    CGContextSaveGState(context);
+    [path addClip];
+    unsigned int topHex = dark ? 0x323236 : 0xFFFFFF;
+    unsigned int bottomHex = dark ? 0x26262A : 0xF1F3F7;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[(__bridge id)ZCColorFromHex(topHex).CGColor, (__bridge id)ZCColorFromHex(bottomHex).CGColor];
+    CGFloat locs[2] = {0.0, 1.0};
+    CGGradientRef grad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, locs);
+    if (grad) {
+        CGContextDrawLinearGradient(context, grad, CGPointMake(0, 0), CGPointMake(0, size), 0);
+        CGGradientRelease(grad);
+    }
+    CGColorSpaceRelease(cs);
+    [[UIColor colorWithWhite:1.0 alpha:dark ? 0.10 : 0.85] setFill];
+    CGContextFillRect(context, CGRectMake(2, 1, size - 4, 1));
+    CGContextRestoreGState(context);
+    [ZCColorFromHex(dark ? 0x4A4A50 : 0xB7BDC8) setStroke];
+    path.lineWidth = 1.0;
+    [path stroke];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (!image) return nil;
+    UIImage *result = nil;
+    if ([image respondsToSelector:@selector(resizableImageWithCapInsets:resizingMode:)]) {
+        result = [image resizableImageWithCapInsets:UIEdgeInsetsMake(12, 12, 12, 12) resizingMode:UIImageResizingModeStretch];
+    } else {
+        result = [image stretchableImageWithLeftCapWidth:12 topCapHeight:12];
+    }
+    if (result) [ZCUIResourceCache() setObject:result forKey:key];
+    return result;
+}
+
+void ZCStyleSkeuoButton(UIButton *button, unsigned int baseHex, BOOL lightText) {
+    if (!button) return;
+    button.backgroundColor = [UIColor clearColor];
+    button.layer.cornerRadius = 6.0;
+    button.layer.masksToBounds = YES;
+    button.layer.borderWidth = 0.5;
+    button.layer.borderColor = [ZCColorFromHex(ZCShadedHex(baseHex, -46)) CGColor];
+    UIImage *normal = ZCSkeuoRoundedGradientImage(ZCShadedHex(baseHex, 28), ZCShadedHex(baseHex, -16), 30.0, 6.0);
+    UIImage *pressed = ZCSkeuoRoundedGradientImage(ZCShadedHex(baseHex, -10), ZCShadedHex(baseHex, -28), 30.0, 6.0);
+    [button setBackgroundImage:normal forState:UIControlStateNormal];
+    [button setBackgroundImage:pressed forState:UIControlStateHighlighted];
+    [button setBackgroundImage:pressed forState:UIControlStateSelected];
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
+    button.titleLabel.shadowOffset = CGSizeMake(0, 1.0);
+    CGFloat r = ((baseHex >> 16) & 0xFF), g = ((baseHex >> 8) & 0xFF), b = (baseHex & 0xFF);
+    CGFloat luma = (r * 299.0 + g * 587.0 + b * 114.0) / 1000.0;
+    if (lightText || luma < 120.0) {
+        [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        button.titleLabel.shadowColor = [UIColor colorWithWhite:0.0 alpha:0.35];
+    } else {
+        [button setTitleColor:ZCColorFromHex(0x222428) forState:UIControlStateNormal];
+        button.titleLabel.shadowColor = [UIColor colorWithWhite:1.0 alpha:0.75];
+    }
+}
+
 UIImage *ZCInputBarBackgroundImage(void) {
     BOOL dark = ZCIsDarkModeEnabled();
     CGFloat height = 46.0;
@@ -591,13 +692,26 @@ UIColor *ZCAvatarColorForName(NSString *name) {
         box.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
                                UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
 
-        UILabel *label = [[UILabel alloc] initWithFrame:box.bounds];
+        NSString *toastText = text ?: @"";
+        UIFont *toastFont = [UIFont systemFontOfSize:14.0];
+        CGFloat maxTextW = MAX(120.0, overlay.bounds.size.width - 100.0);
+        CGSize textSize = [toastText sizeWithFont:toastFont
+                                constrainedToSize:CGSizeMake(maxTextW, CGFLOAT_MAX)
+                                    lineBreakMode:NSLineBreakByWordWrapping];
+        CGFloat boxW = MAX(120.0, MIN(overlay.bounds.size.width - 48.0, ceil(textSize.width) + 28.0));
+        CGFloat boxH = MAX(44.0, ceil(textSize.height) + 20.0);
+        box.frame = CGRectMake(0, 0, boxW, boxH);
+        box.center = CGPointMake(overlay.bounds.size.width / 2.0, overlay.bounds.size.height / 2.0);
+
+        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(14, 10, boxW - 28, boxH - 20)];
         label.backgroundColor = [UIColor clearColor];
         label.textColor = [UIColor whiteColor];
-        label.font = [UIFont systemFontOfSize:14.0];
+        label.font = toastFont;
+        label.numberOfLines = 0;
+        label.lineBreakMode = NSLineBreakByWordWrapping;
         label.textAlignment = NSTextAlignmentCenter;
         label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        label.text = text ?: @"";
+        label.text = toastText;
         [box addSubview:label];
 
         [overlay addSubview:box];

@@ -46,6 +46,10 @@ UIImage *ZCInputBarBackgroundImage(void);
 UIImage *ZCTintedImage(UIImage *image, UIColor *color);
 // iOS 5/6 列表单元格拟物化：顶部亮线 + 底部暗线 + 蓝色渐变选中背景
 void ZCApplySkeuoCellAppearance(UITableViewCell *cell);
+// iOS 5/6 圆角拟物按钮底图（带玻璃高光与边缘亮线，可拉伸）与银色/彩色拟物按钮统一外观
+UIImage *ZCSkeuoRoundedGradientImage(unsigned int topHex, unsigned int bottomHex, CGFloat height, CGFloat radius);
+UIImage *ZCSkeuoCardBackgroundImage(void);
+void ZCStyleSkeuoButton(UIButton *button, unsigned int baseHex, BOOL lightText);
 
 void ZCApplyNavigationBarAppearance(UINavigationBar *bar);
 void ZCApplyTabBarAppearance(UITabBar *tabBar);

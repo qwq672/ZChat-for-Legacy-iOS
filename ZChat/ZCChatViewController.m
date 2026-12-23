@@ -805,6 +805,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             }
             NSString *absolute = [ZCImageLoader absoluteImageURLStringForContent:voiceURL];
             if (absolute.length == 0) return;
+            // 转码期间用户已切换播放其他语音时，放弃旧结果，避免抢占当前播放与加载状态
+            if (![strongSelf.voiceSourceMessageID isEqualToString:messageID]) return;
             strongSelf.voiceSourceRawURL = voiceURL;
             strongSelf.voiceLoadingMessageID = messageID;
             [strongSelf refreshVoiceStatesInVisibleCells];
@@ -814,7 +816,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                 if (!innerSelf) return;
                 BOOL ok = !getError && response.statusCode >= 200 && response.statusCode < 300 && data.length > 0;
                 if (ok) [innerSelf cacheVoiceData:data forAbsoluteURL:absolute];
-                if (![innerSelf.voiceLoadingMessageID isEqualToString:messageID]) return;
+                if (![innerSelf.voiceLoadingMessageID isEqualToString:messageID] ||
+                    ![innerSelf.voiceSourceMessageID isEqualToString:messageID]) return;
                 innerSelf.voiceLoadingMessageID = nil;
                 if (!ok) {
                     [innerSelf refreshVoiceStatesInVisibleCells];

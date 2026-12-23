@@ -1302,4 +1302,12 @@ static char kZCMockJuboCommentsKey;
     _mockCarePushCount = [self carePushCount] + 10;
     if (completion) completion(nil);
 }
+
+- (void)miniAppSharedGetWithRID:(NSString *)rid completion:(ZCMiniAppSharedCompletion)completion {
+    if (completion) completion(@{}, nil);
+}
+
+- (void)miniAppSharedWithRID:(NSString *)rid op:(NSString *)op key:(NSString *)key value:(NSString *)value setJSON:(NSString *)setJSON removeJSON:(NSString *)removeJSON completion:(ZCMiniAppSharedCompletion)completion {
+    if (completion) completion(@{}, nil);
+}
 @end
