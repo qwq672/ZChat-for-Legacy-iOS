@@ -573,12 +573,19 @@ void ZCConfigureViewControllerForBars(UIViewController *viewController) {
 }
 
 void ZCShowAlert(NSString *title, NSString *message) {
-    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title
-                                                    message:message
-                                                   delegate:nil
-                                          cancelButtonTitle:@"好"
-                                          otherButtonTitles:nil];
-    [alert show];
+    void (^showBlock)(void) = ^{
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title
+                                                        message:message
+                                                       delegate:nil
+                                              cancelButtonTitle:@"好"
+                                              otherButtonTitles:nil];
+        [alert show];
+    };
+    if ([NSThread isMainThread]) {
+        showBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), showBlock);
+    }
 }
 
 NSString *ZCInitialForName(NSString *name) {

@@ -14,6 +14,7 @@
 #import "ZCJuboDetailViewController.h"
 #import "ZCMiniAppRunnerViewController.h"
 #import <AVFoundation/AVFoundation.h>
+#import "ZCBootTrace.h"
 
 static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
@@ -294,8 +295,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self setupMemberPanel];
 
     [self applyTheme];
+    [self layoutContent];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];
+    ZCEventTrace(@"chat_view_did_load_done");
 }
 
 - (void)attachPressAnimationToButton:(UIButton *)button {
@@ -1162,6 +1165,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+    [self layoutContent];
     for (ZCContact *contact in [self service].contacts) {
         if ([contact.userID isEqualToString:self.peerID] && contact.displayName.length > 0) {
             self.title = contact.displayName;
@@ -1191,7 +1195,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self layoutContent];
     if (!self.initialLoadStarted) {
+        ZCEventTrace(@"chat_initial_fetch_begin");
         self.initialLoadStarted = YES;
         [self fetchMessagesWithUserAction:NO initial:YES];
     }
@@ -1479,8 +1485,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         if (!strongSelf || strongSelf.messages.count == 0) {
             return;
         }
+        if (strongSelf.tableView.bounds.size.width <= 1.0 || strongSelf.tableView.bounds.size.height <= 1.0) return;
         [strongSelf.tableView layoutIfNeeded];
         NSInteger lastRow = (NSInteger)strongSelf.messages.count - 1;
+        NSInteger tableRows = [strongSelf.tableView numberOfRowsInSection:0];
+        if (lastRow >= tableRows || tableRows <= 0) return;
         NSIndexPath *indexPath = [NSIndexPath indexPathForRow:lastRow inSection:0];
         [strongSelf.tableView scrollToRowAtIndexPath:indexPath
                                      atScrollPosition:UITableViewScrollPositionBottom
@@ -1505,6 +1514,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [self.loadingView startAnimating];
     }
     [service fetchMessagesWithPeer:self.peerID beforeID:nil markRead:YES completion:^(NSArray *messages, NSError *error) {
+      void (^handleResult)(void) = ^{
+        ZCEventTrace(error ? @"chat_initial_fetch_error" : @"chat_initial_fetch_ok");
         self.refreshing = NO;
         self.refreshingByUser = NO;
         self.refreshButton.enabled = YES;
@@ -1524,6 +1535,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         if (initial) {
             self.initialLoadFinished = YES;
         }
+      };
+      if ([NSThread isMainThread]) handleResult(); else dispatch_async(dispatch_get_main_queue(), handleResult);
     }];
 }
 
@@ -1982,7 +1995,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                      animations:^{
                          [self layoutContent];
                          [self.tableView layoutIfNeeded];
-                         if (self.messages.count > 0) {
+                         NSInteger rows = [self.tableView numberOfRowsInSection:0];
+                         if (self.messages.count > 0 && rows > 0 && self.messages.count <= rows && self.tableView.bounds.size.height > 1.0) {
                              NSIndexPath *last = [NSIndexPath indexPathForRow:(NSInteger)self.messages.count - 1 inSection:0];
                              [self.tableView scrollToRowAtIndexPath:last atScrollPosition:UITableViewScrollPositionBottom animated:NO];
                          }
@@ -2001,7 +2015,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                      animations:^{
                          [self layoutContent];
                          [self.tableView layoutIfNeeded];
-                         if (nearBottom && self.messages.count > 0) {
+                         NSInteger rows = [self.tableView numberOfRowsInSection:0];
+                         if (nearBottom && self.messages.count > 0 && rows > 0 && self.messages.count <= rows && self.tableView.bounds.size.height > 1.0) {
                              NSIndexPath *last = [NSIndexPath indexPathForRow:(NSInteger)self.messages.count - 1 inSection:0];
                              [self.tableView scrollToRowAtIndexPath:last atScrollPosition:UITableViewScrollPositionBottom animated:NO];
                          }

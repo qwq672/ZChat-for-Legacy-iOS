@@ -4,6 +4,12 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261223-7（Pre-release）
+- 重制发送 AppDoge 软件卡片页：拟物（iOS 4–6 金属底栏/渐变立体按钮/卡片投影）与扁平（iOS 7+ 简洁描边卡片）双皮肤；独立卡片 cell 展示圆角图标、名称、置顶徽标、`iOS5` 等兼容标签、版本与大小、更新日期与格式化下载量；选中态改为蓝色描边高亮 + 圆形勾选徽章，底部新增固定发送预览栏（实时显示将发出的软件卡片样式与发送大按钮，随键盘抬升）；补充数量统计、刷新按钮、加载指示、错误重试按钮、搜索代际去重与 cell 复用图标竞态保护
+- 修复 iOS 4 布局与打开会话闪退隐患：iOS 4 无 `viewDidLayoutSubviews`，原仅在 `viewDidAppear` 回调一次导致 `tableView` 在首次 `reloadData`/`scrollToRowAtIndexPath` 时仍是 0×0；现补齐 `viewWillAppear` 与旋转结束后的布局回调，并在会话页 `viewDidLoad`/`viewWillAppear` 主动排版，滚动到底与键盘滚动前校验 tableView 尺寸及行数一致
+- 兼容与线程安全加固：会话历史拉取回调、发送卡片回调、`ZCShowAlert` 统一切回主线程更新 UI；`ZCStore` 落盘在 `writeToFile:options:error:` 不可用时回退原子写入并净化账号目录名；会话打开关键节点写入 `zchat_boot.log` 事件追踪便于真机回溯
+- 版本号更新为 v261223-7
+
 ## v261222-8（Pre-release）
 - 修复 iPad 4（iOS 8.4.1）看见启动图后即闪退：iPad 双栏初始化加入「待完成标记 + 自愈降级」机制——若双栏构建/显示阶段在 iOS 8~10 崩溃，下次冷启动自动回退单栏导航保证可进入；`UISplitViewController` 改用独立 `UITabBarItem`（不再与会话列表共享同一实例）、设置 delegate 实现竖屏 collapse 返回 YES，并通过 `objc_msgSend` 运行时适配 iOS 8+ `preferredDisplayMode`
 - iPad 详情栏占位提示改为随分栏宽度/横竖屏实时居中，不再硬编码 320×240 坐标

@@ -18,7 +18,8 @@
         _saveQueue = dispatch_queue_create("lat.awa.zchat.store.save", DISPATCH_QUEUE_SERIAL);
         NSArray *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
         NSString *docDir = documents.count > 0 ? documents[0] : NSTemporaryDirectory();
-        NSString *safeKey = accountKey.length > 0 ? accountKey : @"default";
+        NSString *safeKey = [accountKey stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+        if (safeKey.length == 0) safeKey = @"default";
         NSString *dir = [[docDir stringByAppendingPathComponent:@"ZChat"] stringByAppendingPathComponent:safeKey];
         NSFileManager *fm = [NSFileManager defaultManager];
         NSError *dirError = nil;
@@ -105,7 +106,11 @@
             }
             NSData *data = ZCJSONSerializeObject(snapshot);
             if (data) {
-                [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
+                if ([data respondsToSelector:@selector(writeToFile:options:error:)]) {
+                    [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
+                } else {
+                    [data writeToFile:self.filePath atomically:YES];
+                }
             }
         }
     });
