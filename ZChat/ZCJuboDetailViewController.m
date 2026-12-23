@@ -32,7 +32,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     }
     ZCWeakReference *weakImageView = [ZCWeakReference referenceWithObject:imageView];
     [[ZCImageLoader sharedLoader] loadImageForContent:content maxPixelSize:pixelSize completion:^(UIImage *image) {
-        if (image) [weakImageView object].image = image;
+        UIImageView *strongView = [weakImageView object]; if (image && strongView) strongView.image = image;
     }];
 }
 
@@ -139,7 +139,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     if (avatar.length > 0) {
         ZCWeakReference *weakAvatarView = [ZCWeakReference referenceWithObject:self.avatarImageView];
         [[ZCImageLoader sharedLoader] loadImageForContent:avatar maxPixelSize:64.0 completion:^(UIImage *image) {
-            if (image) [weakAvatarView object].image = image;
+            UIImageView *strongView = [weakAvatarView object]; if (image && strongView) strongView.image = image;
         }];
     }
 
@@ -374,7 +374,7 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     if (post.avatar.length > 0) {
         ZCWeakReference *weakAvatar = [ZCWeakReference referenceWithObject:avatarImageView];
         [[ZCImageLoader sharedLoader] loadImageForContent:post.avatar maxPixelSize:88.0 completion:^(UIImage *image) {
-            if (image) [weakAvatar object].image = image;
+            UIImageView *strongView = [weakAvatar object]; if (image && strongView) strongView.image = image;
         }];
     }
 
