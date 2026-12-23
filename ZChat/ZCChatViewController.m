@@ -523,7 +523,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (NSString *)newVoiceRecordingPath {
-    NSString *cache = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+    NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSString *cache = caches.count > 0 ? [caches objectAtIndex:0] : NSTemporaryDirectory();
     NSString *directory = [cache stringByAppendingPathComponent:@"ZChatVoice"];
     [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
     NSString *name = [NSString stringWithFormat:@"voice-%.0f-%u.m4a", [[NSDate date] timeIntervalSince1970] * 1000.0, (unsigned int)arc4random()];
@@ -626,7 +627,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (absoluteURL.length == 0) {
         return nil;
     }
-    NSString *cache = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+    NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSString *cache = caches.count > 0 ? [caches objectAtIndex:0] : NSTemporaryDirectory();
     NSString *dir = [cache stringByAppendingPathComponent:@"ZChatVoiceCache"];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     return [dir stringByAppendingPathComponent:[ZCStableHashHex(absoluteURL) stringByAppendingString:@".audio"]];
@@ -1443,7 +1445,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [ZCHUD showToastWithText:@"没有更早的消息了"];
         return;
     }
-    ZCMessage *oldest = self.messages.firstObject;
+    // firstObject 是 iOS 7+ API，iOS 4~6 裸调会 unrecognized selector。
+    ZCMessage *oldest = self.messages.count > 0 ? [self.messages objectAtIndex:0] : nil;
     if (oldest.messageID.length == 0) {
         [self.historyHeader endRefreshing];
         return;
@@ -1463,7 +1466,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [self.tableView layoutIfNeeded];
         CGFloat addedHeight = MAX(0.0, self.tableView.contentSize.height - oldContentHeight);
         self.tableView.contentOffset = CGPointMake(oldOffset.x, oldOffset.y + addedHeight);
-        ZCMessage *newOldest = self.messages.firstObject;
+        ZCMessage *newOldest = self.messages.count > 0 ? [self.messages objectAtIndex:0] : nil;
         self.hasMoreHistory = newOldest.messageID.length > 0 && ![newOldest.messageID isEqualToString:oldOldestID];
         [self.historyHeader endRefreshing];
         if (addedHeight < 1.0) {

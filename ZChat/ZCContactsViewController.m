@@ -469,12 +469,20 @@
     ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:contact.userID
                                                                    peerName:contact.displayName.length > 0 ? contact.displayName : contact.username];
     if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad && self.splitViewController) {
-        UINavigationController *detailNav = [[UINavigationController alloc] initWithRootViewController:chat];
-        ZCApplyNavigationBarAppearance(detailNav.navigationBar);
-        NSArray *columns = self.splitViewController.viewControllers;
+        UISplitViewController *split = self.splitViewController;
+        NSArray *columns = split.viewControllers;
         id master = columns.count > 0 ? columns[0] : self.navigationController;
         if ([master isKindOfClass:[UIViewController class]]) {
-            self.splitViewController.viewControllers = @[master, detailNav];
+            // 复用右侧详情导航栈，避免反复重建 split.viewControllers 触发额外折叠/布局抖动。
+            UINavigationController *detailNav = (columns.count > 1 && [columns[1] isKindOfClass:[UINavigationController class]])
+                                                ? (UINavigationController *)columns[1] : nil;
+            if (detailNav) {
+                [detailNav setViewControllers:@[chat] animated:NO];
+            } else {
+                detailNav = [[UINavigationController alloc] initWithRootViewController:chat];
+                ZCApplyNavigationBarAppearance(detailNav.navigationBar);
+                split.viewControllers = @[master, detailNav];
+            }
         } else {
             [self.navigationController pushViewController:chat animated:YES];
         }

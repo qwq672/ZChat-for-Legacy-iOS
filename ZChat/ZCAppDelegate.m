@@ -175,9 +175,20 @@ void ZCSetNoticeEnabled(BOOL enabled) {
                 break;
             }
         }
+        // iPad 下 tab.viewControllers[0] 是 UISplitViewController，不能直接找第一个 UINavigationController
+        //（否则会误中第二个 Tab 的联系人导航栈）。消息入口可能是 messagesNav 或 split。
         UINavigationController *nav = nil;
+        UISplitViewController *messagesSplit = nil;
         for (UIViewController *vc in tab.viewControllers) {
-            if ([vc isKindOfClass:[UINavigationController class]]) {
+            if ([vc isKindOfClass:[UISplitViewController class]]) {
+                messagesSplit = (UISplitViewController *)vc;
+                NSArray *columns = messagesSplit.viewControllers;
+                if (columns.count > 0 && [columns[0] isKindOfClass:[UINavigationController class]]) {
+                    nav = (UINavigationController *)columns[0];
+                }
+                break;
+            }
+            if ([vc isKindOfClass:[UINavigationController class]] && vc.tabBarItem.tag == 0) {
                 nav = (UINavigationController *)vc;
                 break;
             }
@@ -185,11 +196,17 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         if (!nav) {
             return;
         }
-        tab.selectedViewController = nav;
-        [nav popToRootViewControllerAnimated:NO];
+        tab.selectedViewController = (messagesSplit ?: (UIViewController *)nav);
         ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:peerID peerName:peerName];
-        chat.hidesBottomBarWhenPushed = YES;
-        [nav pushViewController:chat animated:NO];
+        if (messagesSplit) {
+            UINavigationController *detailNav = [[UINavigationController alloc] initWithRootViewController:chat];
+            ZCApplyNavigationBarAppearance(detailNav.navigationBar);
+            messagesSplit.viewControllers = @[nav, detailNav];
+        } else {
+            chat.hidesBottomBarWhenPushed = YES;
+            [nav popToRootViewControllerAnimated:NO];
+            [nav pushViewController:chat animated:NO];
+        }
     });
 }
 
@@ -310,7 +327,9 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     UINavigationController *messagesNav = [self navigationControllerWithRoot:contacts title:@"消息" icon:@"tab_messages" tag:0];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     BOOL ipadSplitPending = [defaults boolForKey:kZCIPadSplitPendingDefaultsKey];
+    BOOL usedIPadSplit = NO;
     if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad && !ipadSplitPending) {
+        usedIPadSplit = YES;
         // iPad 消息页使用真正的双栏：会话列表常驻，右侧独立聊天导航栈。
         // 先在偏好中留下待完成标记，双栏构建并展示完成后清除；若中途在 iOS 8~10 闪退，
         // 下次启动自动降级为单栏，保证用户能正常进入 App。
@@ -334,8 +353,7 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         }
         split.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"消息" image:tabIcon tag:0];
         messagesItem = split;
-        [defaults setBool:NO forKey:kZCIPadSplitPendingDefaultsKey];
-        [defaults synchronize];
+        // 注意：待完成标记必须保留到根视图真正挂载完成之后才能清除。
     } else {
         if (ipadSplitPending) {
             ZCBootTrace(@"app_ipad_split_fallback_single_column");
@@ -352,6 +370,14 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     tab.viewControllers = @[messagesItem, contactsNav, discoverNav, meNav];
     ZCApplyTabBarAppearance(tab.tabBar);
     [self switchRootViewController:tab animated:animated];
+    if (usedIPadSplit) {
+        // 延后到下一轮主队列再清除：等首次 CATransaction 布局/提交跑完，若这期间闪退，下次启动仍会降级单栏。
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [defaults setBool:NO forKey:kZCIPadSplitPendingDefaultsKey];
+            [defaults synchronize];
+        });
+        ZCBootTrace(@"app_ipad_split_root_attached");
+    }
     ZCBootTrace(@"app_showMain_end");
 }
 

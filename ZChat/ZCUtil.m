@@ -86,7 +86,7 @@ void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView) {
         view = [UIApplication sharedApplication].keyWindow;
     }
     if (!view) {
-        [sheet showInView:nil];
+        // iPad 上 showInView:nil 必抛异常；窗口尚未就绪时宁可放弃本次弹窗。
         return;
     }
     if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {

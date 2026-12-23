@@ -17,11 +17,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>v261222-8</string>
+	<string>v261223-1</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>261222-8</string>
+	<string>261223-1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
@@ -87,5 +87,9 @@
 	<string>UIStatusBarStyleDefault</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>拍摄照片并通过 ZChat 发送或设置为头像</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>从相册选择照片并通过 ZChat 发送或设置为头像</string>
 </dict>
 </plist>
