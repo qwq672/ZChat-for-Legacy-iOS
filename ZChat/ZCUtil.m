@@ -36,6 +36,9 @@ void ZCPresentModalController(UIViewController *parent, UIViewController *contro
                     [pop setValue:anchorView forKey:@"sourceView"];
                     [pop setValue:[NSValue valueWithCGRect:rect] forKey:@"sourceRect"];
                     [pop setValue:@(UIPopoverArrowDirectionAny) forKey:@"permittedArrowDirections"];
+                    // 锚点写入失败时 present 会抛 NSInvalidArgumentException，宁可安全放弃。
+                    id appliedAnchor = [pop valueForKey:@"sourceView"];
+                    if (![appliedAnchor isKindOfClass:[UIView class]]) return;
                 }
             } else {
                 // iOS 4~7 iPad：使用 UIPopoverController 并关联到 content VC，防止提前释放。
@@ -55,6 +58,13 @@ void ZCPresentModalController(UIViewController *parent, UIViewController *contro
                 }
             }
         }
+    }
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
+        // iPad 上父控制器视图未挂载窗口或已在呈现其它控制器时继续 present，
+        // 在 iOS 8~10 会抛异常闪退；此处安全放弃本次呈现。
+        if (!parent.view.window) return;
+        if ([parent respondsToSelector:@selector(presentedViewController)] &&
+            [parent presentedViewController] != nil) return;
     }
     if ([parent respondsToSelector:@selector(presentViewController:animated:completion:)]) {
         [parent presentViewController:controller animated:animated completion:nil];
@@ -84,7 +94,7 @@ void ZCDismissModalController(UIViewController *controller, BOOL animated, void 
 }
 
 void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView) {
-    if (!sheet) return;
+    if (!sheet || sheet.window) return; // 已显示时重复 showFromRect/showInView 会抛异常
     UIView *view = anchorView;
     if (!view || !view.window) {
         view = [UIApplication sharedApplication].keyWindow.rootViewController.view;
@@ -96,6 +106,7 @@ void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView) {
         // iPad 上 showInView:nil / showFromRect 无窗口锚点必抛异常；窗口尚未就绪时宁可放弃本次弹窗。
         return;
     }
+    if (view.bounds.size.width <= 0.0 || view.bounds.size.height <= 0.0) return;
     if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
         // iPad 的 UIActionSheet 以 popover 呈现，必须提供锚点矩形，否则可能显示错乱或崩溃。
         CGRect rect = CGRectMake(view.bounds.size.width / 2.0,

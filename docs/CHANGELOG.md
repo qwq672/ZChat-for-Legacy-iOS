@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261223-10（Pre-release）
+- 继续复核加固 iPad 4（iOS 8.4.1）启动闪退与 iOS 8~10 / iPad 适配：主界面 root 切换统一切回主线程，安装或卸载含 `UISplitViewController` 的 TabBar 时跳过 window 交叉淡入转场，避免分栏首次布局/释放冲突
+- iPad 弹窗锚点加固：`ZCPresentModalController` 在 popover 锚点写入失败、父视图未挂载窗口或父控制器已在呈现其它控制器时安全放弃，避免 iOS 8~10 上 `NSInvalidArgumentException` 闪退
+- `ZCShowActionSheet` 增加重复呈现与零尺寸锚点保护，防止 iPad `showFromRect` 异常
+- 修复 iPad 竖屏折叠状态下点击会话可能重建双栏导致的布局异常：检测到分栏 `isCollapsed` 时直接在主导航栈 push 聊天页，并补齐分区越界与导航控制器空值校验
+- 版本号更新为 v261223-10
+
 ## v261223-9（Pre-release）
 - 全面加固 iPad 4（iOS 8.4.1）启动闪退与 iOS 8~10 / iPad 适配：仅 iOS 8+ 允许将 `UISplitViewController` 嵌入 `UITabBarController`（iOS 8 之前会直接抛异常导致启动闪退），iOS 4~7 iPad 自动使用单栏导航
 - 含 iPad 双栏的主界面切换跳过 window 交叉淡入转场，避免 iOS 8~10 上转场与分栏首次布局冲突引发「看见启动图后闪退」

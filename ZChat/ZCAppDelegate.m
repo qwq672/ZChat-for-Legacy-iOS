@@ -424,21 +424,32 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     return nav;
 }
 
+static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
+    if (![controller isKindOfClass:[UITabBarController class]]) {
+        return NO;
+    }
+    for (UIViewController *vc in ((UITabBarController *)controller).viewControllers) {
+        if ([vc isKindOfClass:[UISplitViewController class]]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (void)switchRootViewController:(UIViewController *)controller animated:(BOOL)animated {
     if (!controller) {
         return;
     }
-    // iOS 8~10 上在 window 转场动画中安装含 UISplitViewController 的 TabBar，
-    // 可能与分栏首次布局冲突导致「看见启动图后闪退」，此时直接替换 root 更稳。
-    BOOL hasEmbeddedSplit = NO;
-    if ([controller isKindOfClass:[UITabBarController class]]) {
-        for (UIViewController *vc in ((UITabBarController *)controller).viewControllers) {
-            if ([vc isKindOfClass:[UISplitViewController class]]) {
-                hasEmbeddedSplit = YES;
-                break;
-            }
-        }
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self switchRootViewController:controller animated:animated];
+        });
+        return;
     }
+    // iOS 8~10 上在 window 转场动画中安装或卸载含 UISplitViewController 的 TabBar，
+    // 可能与分栏首次布局/释放冲突导致「看见启动图后闪退」，此时直接替换 root 更稳。
+    BOOL hasEmbeddedSplit = ZCTabBarContainsSplit(controller) ||
+                            ZCTabBarContainsSplit(self.window.rootViewController);
     BOOL canAnimate = animated && !hasEmbeddedSplit && self.window.rootViewController != nil && self.window.isKeyWindow;
     if (!canAnimate) {
         self.window.rootViewController = controller;
