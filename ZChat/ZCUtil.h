@@ -15,6 +15,9 @@ NSString *ZCRelativeTimeString(NSDate *date);
 NSString *ZCStableHashHex(NSString *string);
 NSString *ZCStringValue(id value);
 BOOL ZCIsDigits(NSString *string);
+// 官方 2.3.0 巨博分享卡片：__zchat_jubo_card == 1 的 text 消息。
+NSDictionary *ZCJuboCardDictionary(NSString *text);
+NSString *ZCJuboExcerpt(NSString *text, NSUInteger limit);
 NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recalled);
 NSString *ZCLegacyEmojiDisplayText(NSString *text);
 // AppDoge 软件分享：兼容软件消息、JSON 卡片和普通文本中的 /app/<id> 链接。

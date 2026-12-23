@@ -43,6 +43,9 @@
     } else {
         post.createdAt = [NSDate date];
     }
+    post.liked = [dictionary[@"liked"] boolValue];
+    post.likes = MAX(0, [dictionary[@"likes"] integerValue]);
+    post.commentsCount = MAX(0, [dictionary[@"comments"] integerValue]);
     return post;
 }
 
@@ -60,7 +63,10 @@
         @"content": self.content ?: @"",
         @"images": [images copy],
         @"created_at": @((long long)(self.createdAt ? [self.createdAt timeIntervalSince1970] : 0)),
-        @"mine": @(self.mine)
+        @"mine": @(self.mine),
+        @"liked": @(self.liked),
+        @"likes": @(self.likes),
+        @"comments": @(self.commentsCount)
     };
 }
 

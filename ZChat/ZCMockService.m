@@ -4,6 +4,8 @@
 #import "ZCSession.h"
 #import "ZCBootTrace.h"
 #import "ZCJuboPost.h"
+#import "ZCImageLoader.h"
+#import <objc/runtime.h>
 
 @interface ZCMockService ()
 @property (nonatomic, copy, readwrite) NSString *currentUserID;
@@ -31,6 +33,8 @@
 @property (nonatomic, assign) BOOL mockCheckinToday;
 @property (nonatomic, assign) NSInteger mockCheckinStreak;
 @end
+
+static char kZCMockJuboCommentsKey;
 
 @implementation ZCMockService
 
@@ -747,14 +751,39 @@
     if (completion) completion([posts copy], NO, nil);
 }
 
+- (NSMutableDictionary *)mockJuboCommentsByID {
+    NSMutableDictionary *dict = objc_getAssociatedObject(self, &kZCMockJuboCommentsKey);
+    if (!dict) {
+        dict = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, &kZCMockJuboCommentsKey, dict, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return dict;
+}
+
+- (ZCJuboPost *)mockJuboPostForID:(NSString *)postID {
+    for (ZCJuboPost *post in self.juboPosts) {
+        if ([post.postID isEqualToString:postID]) return post;
+    }
+    return nil;
+}
+
 - (void)postJuboContent:(NSString *)content completion:(ZCErrorCompletion)completion {
+    [self postJuboContent:content images:nil completion:completion];
+}
+
+- (void)postJuboContent:(NSString *)content images:(NSArray *)images completion:(ZCErrorCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
     }
     NSString *text = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (text.length == 0) {
-        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么再发布"));
+    NSMutableArray *validImages = [NSMutableArray array];
+    for (id item in images) {
+        NSString *url = ZCStringValue(item);
+        if (url.length > 0) [validImages addObject:url];
+    }
+    if (text.length == 0 && validImages.count == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么，或者加张图片"));
         return;
     }
     [self seedDemoJuboIfNeeded];
@@ -763,11 +792,71 @@
     post.name = self.currentUsername ?: @"我";
     post.avatar = self.currentUserAvatar ?: @"";
     post.content = text;
-    post.images = @[];
+    post.images = [validImages copy];
     post.mine = YES;
     post.createdAt = [NSDate date];
     [self.juboPosts insertObject:post atIndex:0];
     if (completion) completion(nil);
+}
+
+- (void)fetchJuboDetailWithID:(NSString *)postID completion:(ZCJuboDetailCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    ZCJuboPost *post = [self mockJuboPostForID:postID];
+    if (!post) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorServer, @"这条巨博不存在或已删除"));
+        return;
+    }
+    NSArray *comments = [self mockJuboCommentsByID][post.postID] ?: @[];
+    if (completion) completion(post, comments, nil);
+}
+
+- (void)likeJuboWithID:(NSString *)postID completion:(ZCJuboLikeCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(NO, 0, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    ZCJuboPost *post = [self mockJuboPostForID:postID];
+    if (!post) {
+        if (completion) completion(NO, 0, ZCMakeError(ZCChatServiceErrorServer, @"动态不存在"));
+        return;
+    }
+    post.liked = !post.liked;
+    post.likes = MAX(0, post.likes + (post.liked ? 1 : -1));
+    if (completion) completion(post.liked, post.likes, nil);
+}
+
+- (void)commentJuboWithID:(NSString *)postID content:(NSString *)content image:(NSString *)image completion:(ZCJuboCommentCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    ZCJuboPost *post = [self mockJuboPostForID:postID];
+    if (!post) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, @"动态不存在"));
+        return;
+    }
+    NSString *text = [ZCStringValue(content) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSDictionary *comment = @{@"name": self.currentUsername ?: @"我", @"avatar": self.currentUserAvatar ?: @"",
+                              @"content": text, @"image": image ?: @"",
+                              @"created_at": @((NSInteger)[[NSDate date] timeIntervalSince1970])};
+    NSMutableDictionary *store = [self mockJuboCommentsByID];
+    NSMutableArray *list = [store[post.postID] mutableCopy] ?: [NSMutableArray array];
+    [list addObject:comment];
+    store[post.postID] = list;
+    post.commentsCount = list.count;
+    if (completion) completion(comment, nil);
+}
+
+- (void)uploadJuboImageData:(NSData *)jpegData completion:(ZCJuboUploadCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *localPath = [ZCImageLoader saveUploadImageData:jpegData];
+    if (completion) completion(localPath, nil);
 }
 
 - (void)deleteJuboWithID:(NSString *)postID completion:(ZCErrorCompletion)completion {

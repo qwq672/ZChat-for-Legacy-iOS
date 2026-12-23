@@ -2,12 +2,19 @@
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
+#import "ZCImageLoader.h"
+#import <QuartzCore/QuartzCore.h>
 
-@interface ZCJuboComposeViewController () <UITextViewDelegate>
+@interface ZCJuboComposeViewController () <UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UIImageView *fieldBackgroundView;
 @property (nonatomic, strong) UITextView *textView;
 @property (nonatomic, strong) UILabel *placeholderLabel;
 @property (nonatomic, strong) UIBarButtonItem *publishButton;
+@property (nonatomic, strong) UIView *previewBox;
+@property (nonatomic, strong) UIImageView *previewImageView;
+@property (nonatomic, strong) UIButton *removeImageButton;
+@property (nonatomic, copy) NSString *uploadedImageURL;
+@property (nonatomic, assign) BOOL uploadingImage;
 @property (nonatomic, assign) BOOL publishing;
 @end
 
@@ -28,13 +35,10 @@
                                                          action:@selector(publishTapped)];
     self.navigationItem.rightBarButtonItem = self.publishButton;
 
-    // iOS 5/6：输入区域用凹槽背景图垫在 UITextView 下面；扁平系统保持纯色
     self.fieldBackgroundView = [[UIImageView alloc] initWithFrame:CGRectZero];
-    self.fieldBackgroundView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:self.fieldBackgroundView];
 
     self.textView = [[UITextView alloc] initWithFrame:CGRectZero];
-    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.textView.font = [UIFont systemFontOfSize:16.0];
     self.textView.delegate = self;
     [self.view addSubview:self.textView];
@@ -42,8 +46,36 @@
     self.placeholderLabel = [[UILabel alloc] initWithFrame:CGRectMake(8.0, 8.0, 200.0, 24.0)];
     self.placeholderLabel.backgroundColor = [UIColor clearColor];
     self.placeholderLabel.font = [UIFont systemFontOfSize:16.0];
-    self.placeholderLabel.text = @"写点什么…";
+    self.placeholderLabel.text = @"写点什么，或者加张图片…";
     [self.textView addSubview:self.placeholderLabel];
+
+    self.previewBox = [[UIView alloc] initWithFrame:CGRectZero];
+    self.previewBox.hidden = YES;
+    [self.view addSubview:self.previewBox];
+    self.previewImageView = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 0.0, 88.0, 88.0)];
+    self.previewImageView.contentMode = UIViewContentModeScaleAspectFill;
+    self.previewImageView.clipsToBounds = YES;
+    self.previewImageView.layer.cornerRadius = 6.0;
+    [self.previewBox addSubview:self.previewImageView];
+    self.removeImageButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.removeImageButton.frame = CGRectMake(74.0, -8.0, 30.0, 30.0);
+    [self.removeImageButton setTitle:@"×" forState:UIControlStateNormal];
+    [self.removeImageButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.removeImageButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.65];
+    self.removeImageButton.layer.cornerRadius = 15.0;
+    self.removeImageButton.layer.masksToBounds = YES;
+    [self.removeImageButton addTarget:self action:@selector(removeImageTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.previewBox addSubview:self.removeImageButton];
+
+    // 键盘上方附件条：原生支持 inputAccessoryView（iOS 3.2+）
+    UIToolbar *accessory = [[UIToolbar alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, 44.0)];
+    UIBarButtonItem *imageItem = [[UIBarButtonItem alloc] initWithTitle:@"添加图片"
+                                                                  style:UIBarButtonItemStyleBordered
+                                                                 target:self
+                                                                 action:@selector(chooseImageTapped)];
+    UIBarButtonItem *flex = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL];
+    [accessory setItems:@[imageItem, flex]];
+    self.textView.inputAccessoryView = accessory;
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(keyboardWillChange:)
@@ -68,8 +100,11 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect bounds = self.view.bounds;
-    self.fieldBackgroundView.frame = CGRectInset(bounds, 8.0, 8.0);
-    self.textView.frame = CGRectInset(bounds, 14.0, 12.0);
+    BOOL hasPreview = !self.previewBox.hidden;
+    CGFloat topInset = hasPreview ? 110.0 : 12.0;
+    self.fieldBackgroundView.frame = CGRectMake(8.0, hasPreview ? 104.0 : 8.0, MAX(10.0, bounds.size.width - 16.0), MAX(10.0, bounds.size.height - (hasPreview ? 112.0 : 16.0)));
+    self.textView.frame = CGRectMake(14.0, topInset, MAX(10.0, bounds.size.width - 28.0), MAX(10.0, bounds.size.height - topInset - 12.0));
+    self.previewBox.frame = CGRectMake(18.0, 12.0, 104.0, 96.0);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -95,7 +130,6 @@
 #pragma mark - Keyboard
 
 - (void)keyboardWillChange:(NSNotification *)notification {
-    // 只调 contentInset，让长文本能滚到键盘上方；布局交给系统
     NSValue *frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
     CGRect keyboardFrame = CGRectZero;
     if ([frameValue isKindOfClass:[NSValue class]]) {
@@ -117,19 +151,117 @@
     self.placeholderLabel.hidden = textView.text.length > 0;
 }
 
+#pragma mark - Image attach
+
+- (void)chooseImageTapped {
+    [self.textView resignFirstResponder];
+    BOOL hasCamera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
+    UIActionSheet *sheet = hasCamera
+        ? [[UIActionSheet alloc] initWithTitle:@"添加图片" delegate:self cancelButtonTitle:@"取消" destructiveButtonTitle:nil otherButtonTitles:@"拍照", @"从相册选择", nil]
+        : [[UIActionSheet alloc] initWithTitle:@"添加图片" delegate:self cancelButtonTitle:@"取消" destructiveButtonTitle:nil otherButtonTitles:@"从相册选择", nil];
+    sheet.tag = 910;
+    ZCShowActionSheet(sheet, self.view);
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet.tag != 910 || buttonIndex == actionSheet.cancelButtonIndex) return;
+    BOOL hasCamera = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
+    BOOL useCamera = hasCamera && buttonIndex == 0;
+    UIImagePickerControllerSourceType sourceType = useCamera ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary;
+    if (![UIImagePickerController isSourceTypeAvailable:sourceType]) return;
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = sourceType;
+    picker.delegate = self;
+    picker.allowsEditing = NO;
+    ZCPresentModalController(self, picker, YES);
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    UIImage *image = [info objectForKey:UIImagePickerControllerEditedImage] ?: [info objectForKey:UIImagePickerControllerOriginalImage];
+    ZCDismissModalController(picker, YES, nil);
+    if (!image) return;
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    if (!service) return;
+    self.uploadingImage = YES;
+    self.uploadedImageURL = nil;
+    self.previewImageView.image = image;
+    self.previewBox.hidden = NO;
+    [self setNeedsLayoutAndRedraw];
+    [ZCHUD showWithText:@"上传图片…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSData *jpeg = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ZCJuboComposeViewController *strongSelf = [weakSelf object];
+            if (!strongSelf) return;
+            if (jpeg.length == 0) {
+                [strongSelf resetFailedUpload];
+                ZCShowAlert(@"上传失败", @"无法读取所选图片");
+                return;
+            }
+            [service uploadJuboImageData:jpeg completion:^(NSString *imageURL, NSError *error) {
+                ZCJuboComposeViewController *innerSelf = [weakSelf object];
+                if (!innerSelf) return;
+                if (error || imageURL.length == 0) {
+                    [innerSelf resetFailedUpload];
+                    ZCShowAlert(@"上传失败", error.localizedDescription ?: @"图片上传失败");
+                    return;
+                }
+                innerSelf.uploadingImage = NO;
+                innerSelf.uploadedImageURL = imageURL;
+                [ZCHUD showToastWithText:@"图片已上传"];
+            }];
+        });
+    });
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    ZCDismissModalController(picker, YES, ^{ [self setNeedsLayoutAndRedraw]; });
+}
+
+- (void)resetFailedUpload {
+    self.uploadingImage = NO;
+    self.uploadedImageURL = nil;
+    self.previewImageView.image = nil;
+    self.previewBox.hidden = YES;
+    [ZCHUD hide];
+    [self setNeedsLayoutAndRedraw];
+    [self.textView becomeFirstResponder];
+}
+
+- (void)removeImageTapped {
+    if (self.uploadingImage) return;
+    self.uploadedImageURL = nil;
+    self.previewImageView.image = nil;
+    self.previewBox.hidden = YES;
+    [self setNeedsLayoutAndRedraw];
+}
+
+- (void)setNeedsLayoutAndRedraw {
+    if ([self respondsToSelector:@selector(view)]) {
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+    }
+}
+
 #pragma mark - Actions
 
 - (void)cancelTapped {
-    if (self.publishing) return;
+    if (self.publishing || self.uploadingImage) return;
     [self.textView resignFirstResponder];
     [self dismissWithResult:NO];
 }
 
 - (void)publishTapped {
-    if (self.publishing) return; // 防止连点重复发布
+    if (self.publishing) return;
+    if (self.uploadingImage) {
+        [ZCHUD showToastWithText:@"图片上传中，请稍候"];
+        return;
+    }
     NSString *text = [self.textView.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (text.length == 0) {
-        [ZCHUD showToastWithText:@"写点什么再发布"];
+    NSString *imageURL = self.uploadedImageURL ?: @"";
+    if (text.length == 0 && imageURL.length == 0) {
+        [ZCHUD showToastWithText:@"写点什么，或者加张图片"];
         return;
     }
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
@@ -141,8 +273,9 @@
     self.publishButton.enabled = NO;
     [self.textView resignFirstResponder];
     [ZCHUD showWithText:@"发布中…"];
+    NSArray *images = imageURL.length > 0 ? @[imageURL] : @[];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
-    [service postJuboContent:text completion:^(NSError *error) {
+    [service postJuboContent:text images:images completion:^(NSError *error) {
         ZCJuboComposeViewController *strongSelf = [weakSelf object];
         if (!strongSelf) return;
         if (error) {

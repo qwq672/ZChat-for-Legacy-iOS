@@ -477,6 +477,43 @@ NSString *ZCAppDogeAppName(NSString *text, NSString *msgType) {
     return name.length > 0 ? name : @"AppDoge 软件";
 }
 
+
+NSDictionary *ZCJuboCardDictionary(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || [text rangeOfString:@"__zchat_jubo_card"].location == NSNotFound) {
+        return nil;
+    }
+    id object = ZCJSONParseData([text dataUsingEncoding:NSUTF8StringEncoding]);
+    if (![object isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSDictionary *dict = (NSDictionary *)object;
+    if ([dict[@"__zchat_jubo_card"] integerValue] != 1) {
+        return nil;
+    }
+    NSInteger postID = [dict[@"id"] integerValue];
+    if (postID <= 0) {
+        return nil;
+    }
+    NSString *name = ZCStringValue(dict[@"name"]);
+    NSString *avatar = ZCStringValue(dict[@"avatar"]);
+    NSString *preview = ZCJuboExcerpt(ZCStringValue(dict[@"preview"]), 80);
+    return @{
+        @"id": @(postID),
+        @"name": [name substringToIndex:MIN((NSUInteger)40, name.length)],
+        @"avatar": [avatar substringToIndex:MIN((NSUInteger)200, avatar.length)],
+        @"preview": preview,
+        @"created_at": @([dict[@"created_at"] integerValue])
+    };
+}
+
+NSString *ZCJuboExcerpt(NSString *text, NSUInteger limit) {
+    if (![text isKindOfClass:[NSString class]]) return @"";
+    NSArray *parts = [text componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *joined = [[parts componentsJoinedByString:@" "] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (joined.length <= limit || limit == 0) return joined;
+    return [joined substringToIndex:limit];
+}
+
 static BOOL ZCIsVoiceStoragePath(NSString *string) {
     return [string hasPrefix:@"storage/voice/"] || [string hasPrefix:@"/storage/voice/"];
 }
@@ -541,6 +578,11 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
     }
     if ([msgType isEqualToString:@"emoji"]) {
         return ZCLegacyEmojiDisplayText(text);
+    }
+    NSDictionary *juboCard = ZCJuboCardDictionary(text);
+    if (juboCard) {
+        NSString *excerpt = ZCJuboExcerpt(juboCard[@"preview"], 20);
+        return excerpt.length > 0 ? [NSString stringWithFormat:@"[巨博] %@", excerpt] : @"[巨博]";
     }
     if (ZCAppDogeAppURLString(text, msgType)) {
         NSString *name = ZCAppDogeAppName(text, msgType);

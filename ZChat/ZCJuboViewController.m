@@ -1,6 +1,8 @@
 #import "ZCJuboViewController.h"
 #import "ZCJuboPost.h"
 #import "ZCJuboComposeViewController.h"
+#import "ZCJuboDetailViewController.h"
+#import "ZCJuboShareViewController.h"
 #import "ZCPullRefreshHeader.h"
 #import "ZCChatClient.h"
 #import "ZCUI.h"
@@ -19,6 +21,7 @@ typedef struct {
     CGRect contentFrame;
     CGRect imagesFrame;
     CGRect deleteFrame;
+    CGRect actionsFrame;
     CGFloat cellHeight;
     CGFloat imageSide;
     NSUInteger imageColumns;
@@ -82,6 +85,8 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
                                         rows * side + (rows - 1) * kJuboGap);
         y = CGRectGetMaxY(layout.imagesFrame) + 8.0;
     }
+    layout.actionsFrame = CGRectMake(contentX, y + 2.0, contentW, 32.0);
+    y = CGRectGetMaxY(layout.actionsFrame) + 8.0;
     layout.cellHeight = MAX(y, CGRectGetMaxY(layout.avatarFrame) + 10.0);
     return layout;
 }
@@ -89,6 +94,9 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @protocol ZCJuboCellDelegate <NSObject>
 - (void)juboCell:(UITableViewCell *)cell didTapImageAtIndex:(NSUInteger)index;
 - (void)juboCellDidTapDelete:(UITableViewCell *)cell;
+- (void)juboCellDidTapLike:(UITableViewCell *)cell;
+- (void)juboCellDidTapComment:(UITableViewCell *)cell;
+- (void)juboCellDidTapShare:(UITableViewCell *)cell;
 @end
 
 @interface ZCJuboCell : UITableViewCell
@@ -230,6 +238,32 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         [thumb addGestureRecognizer:tap];
     }
 
+    UIButton *likeBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    CGFloat ax = layout.actionsFrame.origin.x;
+    CGFloat ay = layout.actionsFrame.origin.y;
+    likeBtn.frame = CGRectMake(ax, ay, 96.0, 32.0);
+    likeBtn.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    NSString *likeTitle = post.liked ? (post.likes > 0 ? [NSString stringWithFormat:@"已赞 %ld", (long)post.likes] : @"已赞")
+                                     : (post.likes > 0 ? [NSString stringWithFormat:@"赞 %ld", (long)post.likes] : @"赞");
+    [likeBtn setTitle:likeTitle forState:UIControlStateNormal];
+    [likeBtn setTitleColor:(post.liked ? ZCWarningRedColor() : ZCPrimaryBlueColor()) forState:UIControlStateNormal];
+    [likeBtn addTarget:self action:@selector(likeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:likeBtn];
+
+    UIButton *commentBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    commentBtn.frame = CGRectMake(ax + 102.0, ay, 96.0, 32.0);
+    commentBtn.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    [commentBtn setTitle:(post.commentsCount > 0 ? [NSString stringWithFormat:@"评论 %ld", (long)post.commentsCount] : @"评论") forState:UIControlStateNormal];
+    [commentBtn addTarget:self action:@selector(commentTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:commentBtn];
+
+    UIButton *shareBtn = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    shareBtn.frame = CGRectMake(ax + 204.0, ay, 66.0, 32.0);
+    shareBtn.titleLabel.font = [UIFont systemFontOfSize:12.0];
+    [shareBtn setTitle:@"转发" forState:UIControlStateNormal];
+    [shareBtn addTarget:self action:@selector(shareTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:shareBtn];
+
     if (showDelete) {
         UIButton *deleteButton = [UIButton buttonWithType:UIButtonTypeCustom];
         deleteButton.frame = layout.deleteFrame;
@@ -254,6 +288,24 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     }
 }
 
+- (void)likeTapped {
+    if ([self.delegate respondsToSelector:@selector(juboCellDidTapLike:)]) {
+        [self.delegate juboCellDidTapLike:self];
+    }
+}
+
+- (void)commentTapped {
+    if ([self.delegate respondsToSelector:@selector(juboCellDidTapComment:)]) {
+        [self.delegate juboCellDidTapComment:self];
+    }
+}
+
+- (void)shareTapped {
+    if ([self.delegate respondsToSelector:@selector(juboCellDidTapShare:)]) {
+        [self.delegate juboCellDidTapShare:self];
+    }
+}
+
 @end
 
 @interface ZCJuboViewController () <UITableViewDataSource, UITableViewDelegate, ZCJuboCellDelegate, UIActionSheetDelegate>
@@ -270,6 +322,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 @property (nonatomic, copy) NSString *minID;
 @property (nonatomic, copy) NSString *pendingDeleteID;
 @property (nonatomic, strong) ZCPullRefreshHeader *pullHeader;
+@property (nonatomic, strong) NSMutableSet *likingIDs;
 @end
 
 @implementation ZCJuboViewController
@@ -290,6 +343,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     self.heightCache = [NSMutableDictionary dictionary];
     self.minID = @"";
     self.hasMore = YES;
+    self.likingIDs = [NSMutableSet set];
 
     UIBarButtonItem *compose = [[UIBarButtonItem alloc] initWithTitle:@"发布"
                                                                 style:UIBarButtonItemStyleBordered
@@ -616,6 +670,95 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ((NSUInteger)indexPath.row >= self.posts.count) return;
+    [self openDetailForPost:[self.posts objectAtIndex:(NSUInteger)indexPath.row]];
+}
+
+#pragma mark - Like / Detail / Share
+
+- (void)openDetailForPost:(ZCJuboPost *)post {
+    ZCJuboDetailViewController *detail = [[ZCJuboDetailViewController alloc] initWithPost:post];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    detail.onPostUpdated = ^(ZCJuboPost *updated) {
+        ZCJuboViewController *strongSelf = [weakSelf object];
+        if (!strongSelf || !updated) return;
+        for (NSUInteger i = 0; i < strongSelf.posts.count; i++) {
+            ZCJuboPost *item = [strongSelf.posts objectAtIndex:i];
+            if ([item.postID isEqualToString:updated.postID]) {
+                item.liked = updated.liked;
+                item.likes = updated.likes;
+                item.commentsCount = updated.commentsCount;
+                NSIndexPath *path = [NSIndexPath indexPathForRow:(NSInteger)i inSection:0];
+                [strongSelf.tableView reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+                break;
+            }
+        }
+    };
+    detail.onPostDeleted = ^(NSString *deletedID) {
+        ZCJuboViewController *strongSelf = [weakSelf object];
+        if (!strongSelf || deletedID.length == 0) return;
+        NSMutableArray *remove = [NSMutableArray array];
+        for (ZCJuboPost *item in strongSelf.posts) {
+            if ([item.postID isEqualToString:deletedID]) [remove addObject:item];
+        }
+        [strongSelf.posts removeObjectsInArray:remove];
+        [strongSelf.heightCache removeAllObjects];
+        strongSelf.emptyLabel.hidden = strongSelf.posts.count > 0;
+        [strongSelf.tableView reloadData];
+    };
+    [self.navigationController pushViewController:detail animated:YES];
+}
+
+- (void)presentShareForPost:(ZCJuboPost *)post {
+    ZCJuboShareViewController *share = [[ZCJuboShareViewController alloc] initWithPost:post];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:share];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
+    ZCPresentModalController(self, nav, YES);
+}
+
+- (void)juboCellDidTapLike:(UITableViewCell *)cell {
+    NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
+    if (!indexPath || (NSUInteger)indexPath.row >= self.posts.count) return;
+    ZCJuboPost *post = [self.posts objectAtIndex:(NSUInteger)indexPath.row];
+    if (post.postID.length == 0 || [self.likingIDs containsObject:post.postID]) return;
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    if (!service) return;
+    [self.likingIDs addObject:post.postID];
+    BOOL wasLiked = post.liked;
+    NSInteger wasLikes = post.likes;
+    post.liked = !wasLiked;
+    post.likes = MAX(0, wasLikes + (wasLiked ? -1 : 1));
+    [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service likeJuboWithID:post.postID completion:^(BOOL liked, NSInteger likes, NSError *error) {
+        ZCJuboViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        [strongSelf.likingIDs removeObject:post.postID];
+        if (error) {
+            post.liked = wasLiked;
+            post.likes = wasLikes;
+            [ZCHUD showToastWithText:error.localizedDescription ?: @"操作失败"];
+        } else {
+            post.liked = liked;
+            post.likes = likes;
+        }
+        NSIndexPath *current = [strongSelf.tableView indexPathForCell:cell];
+        if (current && [strongSelf.tableView cellForRowAtIndexPath:current]) {
+            [strongSelf.tableView reloadRowsAtIndexPaths:@[current] withRowAnimation:UITableViewRowAnimationNone];
+        }
+    }];
+}
+
+- (void)juboCellDidTapComment:(UITableViewCell *)cell {
+    NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
+    if (!indexPath || (NSUInteger)indexPath.row >= self.posts.count) return;
+    [self openDetailForPost:[self.posts objectAtIndex:(NSUInteger)indexPath.row]];
+}
+
+- (void)juboCellDidTapShare:(UITableViewCell *)cell {
+    NSIndexPath *indexPath = [self.tableView indexPathForCell:cell];
+    if (!indexPath || (NSUInteger)indexPath.row >= self.posts.count) return;
+    [self presentShareForPost:[self.posts objectAtIndex:(NSUInteger)indexPath.row]];
 }
 
 @end

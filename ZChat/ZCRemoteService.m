@@ -1899,17 +1899,139 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)postJuboContent:(NSString *)content completion:(ZCErrorCompletion)completion {
+    [self postJuboContent:content images:nil completion:completion];
+}
+
+- (void)postJuboContent:(NSString *)content images:(NSArray *)images completion:(ZCErrorCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
     }
     NSString *text = [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (text.length == 0) {
-        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么再发布"));
+    NSMutableArray *validImages = [NSMutableArray array];
+    for (id item in images) {
+        NSString *url = ZCStringValue(item);
+        if (url.length > 0) [validImages addObject:url];
+    }
+    if (text.length == 0 && validImages.count == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么，或者加张图片"));
         return;
     }
-    [self postAction:@"jubo_post" params:@{@"content": text} completion:^(NSDictionary *response, NSError *error) {
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    params[@"content"] = text;
+    if (validImages.count > 0) {
+        NSData *jsonData = ZCJSONSerializeObject([validImages copy]);
+        NSString *json = jsonData ? [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding] : nil;
+        if (json.length > 0) params[@"images"] = json;
+    }
+    [self postAction:@"jubo_post" params:params completion:^(NSDictionary *response, NSError *error) {
         if (completion) completion(error);
+    }];
+}
+
+- (void)fetchJuboDetailWithID:(NSString *)postID completion:(ZCJuboDetailCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *identifier = ZCStringValue(postID);
+    if (identifier.length == 0) {
+        if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"动态不存在"));
+        return;
+    }
+    [self postAction:@"jubo_detail" params:@{@"id": @([identifier integerValue])} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSDictionary *item = [data[@"item"] isKindOfClass:[NSDictionary class]] ? data[@"item"] : nil;
+        if (!item) {
+            if (completion) completion(nil, nil, ZCMakeError(ZCChatServiceErrorServer, @"这条巨博不存在或已删除"));
+            return;
+        }
+        NSArray *rawComments = [data[@"comments"] isKindOfClass:[NSArray class]] ? data[@"comments"] : @[];
+        NSMutableArray *comments = [NSMutableArray arrayWithCapacity:rawComments.count];
+        for (id raw in rawComments) {
+            if ([raw isKindOfClass:[NSDictionary class]]) [comments addObject:raw];
+        }
+        if (completion) completion([ZCJuboPost postWithDictionary:item], [comments copy], nil);
+    }];
+}
+
+- (void)likeJuboWithID:(NSString *)postID completion:(ZCJuboLikeCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(NO, 0, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *identifier = ZCStringValue(postID);
+    if (identifier.length == 0) {
+        if (completion) completion(NO, 0, ZCMakeError(ZCChatServiceErrorInvalidInput, @"动态不存在"));
+        return;
+    }
+    [self postAction:@"jubo_like" params:@{@"id": @([identifier integerValue])} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(NO, 0, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        if (completion) completion([data[@"liked"] boolValue], MAX(0, [data[@"likes"] integerValue]), nil);
+    }];
+}
+
+- (void)commentJuboWithID:(NSString *)postID content:(NSString *)content image:(NSString *)image completion:(ZCJuboCommentCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *identifier = ZCStringValue(postID);
+    NSString *text = [ZCStringValue(content) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *imageURL = ZCStringValue(image);
+    if (identifier.length == 0 || (text.length == 0 && imageURL.length == 0)) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"写点什么再评论"));
+        return;
+    }
+    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    params[@"id"] = @([identifier integerValue]);
+    params[@"content"] = text;
+    if (imageURL.length > 0) params[@"image"] = imageURL;
+    [self postAction:@"jubo_comment" params:params completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSDictionary *comment = [data[@"comment"] isKindOfClass:[NSDictionary class]] ? data[@"comment"] : nil;
+        if (!comment) {
+            comment = @{@"name": self.currentUsername ?: @"我", @"avatar": self.currentUserAvatar ?: @"",
+                        @"content": text, @"image": imageURL, @"created_at": @((NSInteger)[[NSDate date] timeIntervalSince1970])};
+        }
+        if (completion) completion(comment, nil);
+    }];
+}
+
+- (void)uploadJuboImageData:(NSData *)jpegData completion:(ZCJuboUploadCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (jpegData.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"图片数据为空"));
+        return;
+    }
+    NSString *dataURL = [@"data:image/jpeg;base64," stringByAppendingString:ZCBase64Encode(jpegData)];
+    [self postAction:@"jubo_upload_image" params:@{@"image_data": dataURL} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSString *url = ZCStringValue(data[@"url"]);
+        if (url.length == 0) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"图片上传失败，服务器未返回地址"));
+            return;
+        }
+        if (completion) completion(url, nil);
     }];
 }
 

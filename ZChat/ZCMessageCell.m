@@ -31,6 +31,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL recalled = message.recalled;
     BOOL image = !recalled && [message.msgType isEqualToString:@"image"];
     BOOL appCard = !recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
+    BOOL juboCard = !recalled && ZCJuboCardDictionary(message.text) != nil;
+    appCard = appCard || juboCard;
     BOOL voice = !recalled && !image && ZCIsVoiceMessage(message.msgType, message.text);
     CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
@@ -540,10 +542,39 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 
     BOOL isImage = !message.recalled && [message.msgType isEqualToString:@"image"];
     BOOL isAppCard = !message.recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
-    BOOL isVoice = !message.recalled && !isImage && !isAppCard && ZCIsVoiceMessage(message.msgType, message.text);
-    self.appCardView.hidden = !isAppCard;
-    if (isAppCard) {
+    NSDictionary *juboCard = message.recalled ? nil : ZCJuboCardDictionary(message.text);
+    BOOL isJuboCard = juboCard != nil;
+    BOOL showCard = isAppCard || isJuboCard;
+    BOOL isVoice = !message.recalled && !isImage && !showCard && ZCIsVoiceMessage(message.msgType, message.text);
+    self.appCardView.hidden = !showCard;
+    if (isJuboCard) {
+        NSString *preview = ZCJuboExcerpt(juboCard[@"preview"], 40);
+        self.appIconLabel.backgroundColor = [UIColor colorWithRed:0.95 green:0.55 blue:0.18 alpha:1.0];
+        self.appIconLabel.text = @"博";
+        self.appNameLabel.text = preview.length > 0 ? preview : @"分享了一条巨博";
+        self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+        self.appSubtitleLabel.text = @"巨博 · 点击查看详情";
+        self.appSubtitleLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.82] : ZCMutedTextColor();
+        self.appIconImageView.image = nil;
+        self.appIconImageView.hidden = YES;
+        self.appIconLabel.hidden = NO;
+        NSString *avatar = ZCStringValue(juboCard[@"avatar"]);
+        NSString *requestKey = [NSString stringWithFormat:@"jubo:%@:%@", message.messageID ?: @"", avatar ?: @""];
+        self.currentAppIconPath = requestKey;
+        if (avatar.length > 0) {
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+            [[ZCImageLoader sharedLoader] loadImageForContent:avatar maxPixelSize:96.0 completion:^(UIImage *image) {
+                ZCMessageCell *strongSelf = [weakSelf object];
+                if (!strongSelf || ![strongSelf.currentAppIconPath isEqualToString:requestKey] || !image) return;
+                strongSelf.appIconImageView.image = image;
+                strongSelf.appIconImageView.hidden = NO;
+                strongSelf.appIconLabel.hidden = YES;
+            }];
+        }
+    } else if (isAppCard) {
         NSString *appName = ZCAppDogeAppName(message.text, message.msgType);
+        self.appIconLabel.backgroundColor = ZCPrimaryBlueColor();
+        self.appSubtitleLabel.text = @"AppDoge · 点击查看与下载";
         self.appIconLabel.text = ZCInitialForName(appName);
         self.appNameLabel.text = appName;
         self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
@@ -580,7 +611,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.senderLabel.text = @"";
     }
 
-    self.messageLabel.hidden = isImage || isAppCard || isVoice;
+    self.messageLabel.hidden = isImage || showCard || isVoice;
     self.messageImageView.hidden = !isImage;
     self.voiceView.hidden = !isVoice;
     if (isImage) {
