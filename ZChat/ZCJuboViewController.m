@@ -297,7 +297,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
     }
 
     if (ZCIsFlatStyle()) {
-        UIView *actionSep = [[UIView alloc] initWithFrame:CGRectMake(innerX, layout.actionSepY, innerW, 0.5)];
+        UIView *actionSep = [[UIView alloc] initWithFrame:CGRectMake(layout.actionsFrame.origin.x, layout.actionSepY, layout.actionsFrame.size.width, 0.5)];
         actionSep.backgroundColor = [ZCSeparatorColor() colorWithAlphaComponent:0.7];
         [self.contentView addSubview:actionSep];
     }
