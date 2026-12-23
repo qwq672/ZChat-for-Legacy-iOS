@@ -428,7 +428,18 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     if (!controller) {
         return;
     }
-    BOOL canAnimate = animated && self.window.rootViewController != nil && self.window.isKeyWindow;
+    // iOS 8~10 上在 window 转场动画中安装含 UISplitViewController 的 TabBar，
+    // 可能与分栏首次布局冲突导致「看见启动图后闪退」，此时直接替换 root 更稳。
+    BOOL hasEmbeddedSplit = NO;
+    if ([controller isKindOfClass:[UITabBarController class]]) {
+        for (UIViewController *vc in ((UITabBarController *)controller).viewControllers) {
+            if ([vc isKindOfClass:[UISplitViewController class]]) {
+                hasEmbeddedSplit = YES;
+                break;
+            }
+        }
+    }
+    BOOL canAnimate = animated && !hasEmbeddedSplit && self.window.rootViewController != nil && self.window.isKeyWindow;
     if (!canAnimate) {
         self.window.rootViewController = controller;
         return;
@@ -466,7 +477,11 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     BOOL ipadSplitPending = [defaults boolForKey:kZCIPadSplitPendingDefaultsKey];
     BOOL usedIPadSplit = NO;
-    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad && !ipadSplitPending) {
+    // iOS 8 之前 UISplitViewController 只能作为 window 的根控制器，嵌入 UITabBarController
+    // 会直接抛异常导致 iPad 启动闪退；仅 iOS 8+ 允许嵌套分栏。
+    BOOL ipadSupportsEmbeddedSplit = [[[UIDevice currentDevice] systemVersion] floatValue] >= 8.0;
+    if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad &&
+        ipadSupportsEmbeddedSplit && !ipadSplitPending) {
         usedIPadSplit = YES;
         // iPad 消息页使用真正的双栏：会话列表常驻，右侧独立聊天导航栈。
         // 先在偏好中留下待完成标记，双栏构建并展示完成后清除；若中途在 iOS 8~10 闪退，
@@ -509,8 +524,9 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     ZCApplyTabBarAppearance(tab.tabBar);
     [self switchRootViewController:tab animated:animated];
     if (usedIPadSplit) {
-        // 延后到下一轮主队列再清除：等首次 CATransaction 布局/提交跑完，若这期间闪退，下次启动仍会降级单栏。
-        dispatch_async(dispatch_get_main_queue(), ^{
+        // 延后到主界面稳定显示后再清除：覆盖启动后首轮布局/加载阶段的闪退，
+        // 若这期间崩溃，下次冷启动仍会自动降级单栏保证可进入 App。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [defaults setBool:NO forKey:kZCIPadSplitPendingDefaultsKey];
             [defaults synchronize];
         });

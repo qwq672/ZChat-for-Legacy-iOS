@@ -518,7 +518,7 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
         UISplitViewController *split = self.splitViewController;
         NSArray *columns = split.viewControllers;
         id master = columns.count > 0 ? columns[0] : self.navigationController;
-        if ([master isKindOfClass:[UIViewController class]]) {
+        if ([master isKindOfClass:[UINavigationController class]]) {
             // 复用右侧详情导航栈，避免反复重建 split.viewControllers 触发额外折叠/布局抖动。
             UINavigationController *detailNav = (columns.count > 1 && [columns[1] isKindOfClass:[UINavigationController class]])
                                                 ? (UINavigationController *)columns[1] : nil;

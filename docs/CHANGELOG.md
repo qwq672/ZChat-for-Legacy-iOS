@@ -4,6 +4,14 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261223-9（Pre-release）
+- 全面加固 iPad 4（iOS 8.4.1）启动闪退与 iOS 8~10 / iPad 适配：仅 iOS 8+ 允许将 `UISplitViewController` 嵌入 `UITabBarController`（iOS 8 之前会直接抛异常导致启动闪退），iOS 4~7 iPad 自动使用单栏导航
+- 含 iPad 双栏的主界面切换跳过 window 交叉淡入转场，避免 iOS 8~10 上转场与分栏首次布局冲突引发「看见启动图后闪退」
+- iPad 双栏自愈标记延后至主界面稳定显示 2 秒后清除，覆盖首屏布局/加载阶段的闪退，确保下次冷启动自动降级单栏
+- iPad 相册/头像选择与 `UIActionSheet` 增加窗口锚点校验，popover 锚点视图未挂载到窗口时安全降级/放弃，避免空锚点抛 `NSInvalidArgumentException`
+- 会话列表点击会话替换分栏详情时校验 master 为 `UINavigationController`，避免异常构造 `viewControllers` 数组
+- 版本号更新为 v261223-9
+
 ## v261223-8（Pre-release）
 - 修复 iOS 4 dyld 启动即失败：在 `ZCARCCompat.c` 补齐 ARC 运行时缺失的 `objc_retainBlock` 符号；移除两个搜索页面对 `UISearchBarDelegate` 协议的硬引用（iOS 5 起其父协议 `UIBarPositioningDelegate` 在 iOS 4 UIKit 中不存在，会导致协议元数据引用缺失符号）
 - 修复 iOS 4 进入主界面导航栏设置闪退：`UINavigationBar.tintColor`（iOS 5 新增属性）统一加 `respondsToSelector:` 保护

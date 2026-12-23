@@ -17,16 +17,23 @@ void ZCPresentModalController(UIViewController *parent, UIViewController *contro
         UIImagePickerController *picker = (UIImagePickerController *)controller;
         BOOL hasPopoverAPI = [controller respondsToSelector:@selector(popoverPresentationController)];
         BOOL needsPopover = picker.sourceType != UIImagePickerControllerSourceTypeCamera || !hasPopoverAPI;
-        if (needsPopover && parent.view) {
-            CGRect rect = CGRectMake(parent.view.bounds.size.width / 2.0,
-                                     parent.view.bounds.size.height / 2.0, 1.0, 1.0);
+        if (needsPopover) {
+            // popover 锚点必须已挂载到窗口，否则 iOS 8~10 上 present 会抛异常闪退。
+            UIView *anchorView = parent.view.window ? parent.view : nil;
+            if (!anchorView) {
+                UIView *rootView = [UIApplication sharedApplication].keyWindow.rootViewController.view;
+                if (rootView.window) anchorView = rootView;
+            }
+            if (!anchorView) return;
+            CGRect rect = CGRectMake(anchorView.bounds.size.width / 2.0,
+                                     anchorView.bounds.size.height / 2.0, 1.0, 1.0);
             if (hasPopoverAPI) {
                 // iOS 8+：UIPopoverPresentationController 属于 iOS 8 SDK，
                 // 用 respondsToSelector + KVC 设置锚点，避免在 iOS 7.1 SDK 硬链接新类符号。
                 ((void (*)(id, SEL, NSInteger))objc_msgSend)(controller, @selector(setModalPresentationStyle:), 7);
                 id pop = [controller performSelector:@selector(popoverPresentationController)];
                 if (pop) {
-                    [pop setValue:parent.view forKey:@"sourceView"];
+                    [pop setValue:anchorView forKey:@"sourceView"];
                     [pop setValue:[NSValue valueWithCGRect:rect] forKey:@"sourceRect"];
                     [pop setValue:@(UIPopoverArrowDirectionAny) forKey:@"permittedArrowDirections"];
                 }
@@ -42,7 +49,7 @@ void ZCPresentModalController(UIViewController *parent, UIViewController *contro
                                                  popover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         ((void (*)(id, SEL, CGRect, UIView *, NSUInteger, BOOL))objc_msgSend)(
                             popover, @selector(presentPopoverFromRect:inView:permittedArrowDirections:animated:),
-                            rect, parent.view, (NSUInteger)UIPopoverArrowDirectionAny, animated);
+                            rect, anchorView, (NSUInteger)UIPopoverArrowDirectionAny, animated);
                         return;
                     }
                 }
@@ -85,8 +92,8 @@ void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView) {
     if (!view) {
         view = [UIApplication sharedApplication].keyWindow;
     }
-    if (!view) {
-        // iPad 上 showInView:nil 必抛异常；窗口尚未就绪时宁可放弃本次弹窗。
+    if (!view || !view.window) {
+        // iPad 上 showInView:nil / showFromRect 无窗口锚点必抛异常；窗口尚未就绪时宁可放弃本次弹窗。
         return;
     }
     if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad) {
