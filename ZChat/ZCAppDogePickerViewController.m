@@ -280,7 +280,7 @@ static NSString *ZCAppDogeUpdateShortText(NSDictionary *app) {
 
 @end
 
-@interface ZCAppDogePickerViewController () <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+@interface ZCAppDogePickerViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, copy) NSString *peerID;
 @property (nonatomic, strong) UIView *searchHeaderView;
 @property (nonatomic, strong) UIImageView *searchHeaderBackgroundView;
@@ -348,7 +348,7 @@ static NSString *ZCAppDogeUpdateShortText(NSDictionary *app) {
     self.searchBar.placeholder = @"搜索软件名称或关键词";
     self.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.searchBar.delegate = self;
+    self.searchBar.delegate = (id)self;
     [self.searchHeaderView addSubview:self.searchBar];
     self.searchHeaderLine = [[UIView alloc] initWithFrame:CGRectZero];
     self.searchHeaderLine.backgroundColor = ZCSeparatorColor();

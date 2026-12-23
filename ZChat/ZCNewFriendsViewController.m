@@ -156,11 +156,11 @@ static const NSInteger kZCNewFriendsAlertJoin = 502;
     NSDictionary *item = nil;
     NSString *subtitle = nil;
     if (indexPath.section == 0) {
-        item = self.friendRequests[(NSUInteger)indexPath.row];
+        if ((NSUInteger)indexPath.row < self.friendRequests.count) item = self.friendRequests[(NSUInteger)indexPath.row];
         NSString *message = ZCStringValue(item[@"message"]);
         subtitle = message.length > 0 ? message : @"请求添加你为好友";
     } else {
-        item = self.joinRequests[(NSUInteger)indexPath.row];
+        if ((NSUInteger)indexPath.row < self.joinRequests.count) item = self.joinRequests[(NSUInteger)indexPath.row];
         NSString *groupName = ZCStringValue(item[@"group_name"]);
         NSString *message = ZCStringValue(item[@"message"]);
         subtitle = [NSString stringWithFormat:@"申请加入群聊 %@%@%@", groupName, message.length > 0 ? @"：" : @"", message];
@@ -181,7 +181,9 @@ static const NSInteger kZCNewFriendsAlertJoin = 502;
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section != 0 && indexPath.section != 1) return;
     NSArray *items = indexPath.section == 0 ? self.friendRequests : self.joinRequests;
+    if ((NSUInteger)indexPath.row >= items.count) return;
     NSDictionary *item = items[(NSUInteger)indexPath.row];
     self.pendingRequestID = ZCStringValue(item[@"id"]);
     self.pendingActionPrefix = indexPath.section == 0 ? @"好友请求" : @"入群请求";

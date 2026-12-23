@@ -762,7 +762,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
                 item.likes = updated.likes;
                 item.commentsCount = updated.commentsCount;
                 NSIndexPath *path = [NSIndexPath indexPathForRow:(NSInteger)i inSection:0];
-                [strongSelf.tableView reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationNone];
+                [strongSelf.tableView reloadData];
                 break;
             }
         }
@@ -819,7 +819,7 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
             ZCJuboPost *item = [strongSelf.posts objectAtIndex:i];
             if ([item.postID isEqualToString:post.postID]) {
                 NSIndexPath *current = [NSIndexPath indexPathForRow:(NSInteger)i inSection:0];
-                [strongSelf.tableView reloadRowsAtIndexPaths:@[current] withRowAnimation:UITableViewRowAnimationNone];
+                [strongSelf.tableView reloadData];
                 break;
             }
         }

@@ -364,7 +364,8 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
     }
     if (indexPath.section == 0) {
-        [cell configureWithTitle:[self groupRows][(NSUInteger)indexPath.row]
+        NSArray *groupRows = [self groupRows];
+        [cell configureWithTitle:((NSUInteger)indexPath.row < groupRows.count ? groupRows[(NSUInteger)indexPath.row] : nil)
                         subtitle:nil
                       avatarPath:nil
                       avatarName:nil
@@ -373,7 +374,8 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
                      showChevron:YES
                      destructive:NO];
     } else if (indexPath.section == 1) {
-        NSString *title = [self managementRows][(NSUInteger)indexPath.row];
+        NSArray *managementRows = [self managementRows];
+        NSString *title = (NSUInteger)indexPath.row < managementRows.count ? managementRows[(NSUInteger)indexPath.row] : nil;
         BOOL isJoinRow = [title isEqualToString:@"允许所有人直接入群"];
         [cell configureWithTitle:title
                         subtitle:nil
@@ -396,7 +398,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
                          showChevron:NO
                          destructive:NO];
         } else {
-            ZCContact *member = self.members[(NSUInteger)indexPath.row];
+            ZCContact *member = (NSUInteger)indexPath.row < self.members.count ? self.members[(NSUInteger)indexPath.row] : nil;
             NSString *name = member.displayName.length > 0 ? member.displayName : member.username;
             [cell configureWithTitle:name
                             subtitle:nil
@@ -409,7 +411,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
         }
     } else {
         NSArray *rows = [self operationRows];
-        NSString *title = rows[(NSUInteger)indexPath.row];
+        NSString *title = (NSUInteger)indexPath.row < rows.count ? rows[(NSUInteger)indexPath.row] : nil;
         [cell configureWithTitle:title
                         subtitle:nil
                       avatarPath:nil
@@ -425,7 +427,9 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
-        NSString *title = [self groupRows][(NSUInteger)indexPath.row];
+        NSArray *rows = [self groupRows];
+        if ((NSUInteger)indexPath.row >= rows.count) return;
+        NSString *title = rows[(NSUInteger)indexPath.row];
         if ([title isEqualToString:@"进入群聊"]) {
             ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:self.groupKey peerName:self.group.displayName];
             [self.navigationController pushViewController:chat animated:YES];
@@ -435,7 +439,9 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             [self joinGroupTapped];
         }
     } else if (indexPath.section == 1) {
-        NSString *title = [self managementRows][(NSUInteger)indexPath.row];
+        NSArray *rows = [self managementRows];
+        if ((NSUInteger)indexPath.row >= rows.count) return;
+        NSString *title = rows[(NSUInteger)indexPath.row];
         if ([title isEqualToString:@"更换群头像"]) {
             [self changeGroupAvatarTapped];
         } else if ([title isEqualToString:@"修改群名称"]) {
@@ -451,6 +457,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             self.membersExpanded = !self.membersExpanded;
             [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:2] withRowAnimation:UITableViewRowAnimationFade];
         } else {
+            if ((NSUInteger)indexPath.row >= self.members.count) return;
             ZCContact *member = self.members[(NSUInteger)indexPath.row];
             ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:member.userID
                                                                                             name:member.username
@@ -462,7 +469,9 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             [self.navigationController pushViewController:info animated:YES];
         }
     } else {
-        NSString *title = [self operationRows][(NSUInteger)indexPath.row];
+        NSArray *rows = [self operationRows];
+        if ((NSUInteger)indexPath.row >= rows.count) return;
+        NSString *title = rows[(NSUInteger)indexPath.row];
         if ([title isEqualToString:@"解散群聊"]) {
             [self confirmDisband];
         } else {

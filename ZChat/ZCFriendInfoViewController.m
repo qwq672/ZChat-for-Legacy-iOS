@@ -306,7 +306,7 @@ static const NSInteger kZCUserAlertExtendCare = 6;
     }
     if (indexPath.section == 0) {
         NSArray *rows = [self actionRows];
-        NSString *title = rows[(NSUInteger)indexPath.row];
+        NSString *title = (NSUInteger)indexPath.row < rows.count ? rows[(NSUInteger)indexPath.row] : nil;
         BOOL isCareRow = [title isEqualToString:@"特别关心"];
         BOOL isCareCountRow = [title isEqualToString:@"特别关心剩余次数"];
         NSString *rightText = nil;
@@ -325,8 +325,9 @@ static const NSInteger kZCUserAlertExtendCare = 6;
                      destructive:NO];
     } else if (indexPath.section == 1) {
         NSArray *rows = [self managementRows];
-        BOOL destructive = [rows[(NSUInteger)indexPath.row] isEqualToString:@"移除群成员"];
-        [cell configureWithTitle:rows[(NSUInteger)indexPath.row]
+        NSString *rowTitle = (NSUInteger)indexPath.row < rows.count ? rows[(NSUInteger)indexPath.row] : nil;
+        BOOL destructive = [rowTitle isEqualToString:@"移除群成员"];
+        [cell configureWithTitle:rowTitle
                         subtitle:nil
                       avatarPath:nil
                       avatarName:nil
@@ -336,7 +337,7 @@ static const NSInteger kZCUserAlertExtendCare = 6;
                      destructive:destructive];
     } else {
         NSArray *rows = [self dangerRows];
-        [cell configureWithTitle:rows[(NSUInteger)indexPath.row]
+        [cell configureWithTitle:((NSUInteger)indexPath.row < rows.count ? rows[(NSUInteger)indexPath.row] : nil)
                         subtitle:nil
                       avatarPath:nil
                       avatarName:nil
@@ -351,7 +352,9 @@ static const NSInteger kZCUserAlertExtendCare = 6;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
-        NSString *title = [self actionRows][(NSUInteger)indexPath.row];
+        NSArray *rows = [self actionRows];
+        if ((NSUInteger)indexPath.row >= rows.count) return;
+        NSString *title = rows[(NSUInteger)indexPath.row];
         if ([title isEqualToString:@"发送消息"]) {
             [self sendMessage];
         } else if ([title isEqualToString:@"修改备注名"]) {
@@ -364,13 +367,15 @@ static const NSInteger kZCUserAlertExtendCare = 6;
             [self confirmExtendCarePushes];
         }
     } else if (indexPath.section == 1) {
-        NSString *title = [self managementRows][(NSUInteger)indexPath.row];
+        NSArray *rows = [self managementRows];
+        if ((NSUInteger)indexPath.row >= rows.count) return;
+        NSString *title = rows[(NSUInteger)indexPath.row];
         if ([title isEqualToString:@"移除群成员"]) {
             [self confirmRemoveMember];
         } else {
             [self confirmToggleAdmin];
         }
-    } else {
+    } else if (indexPath.section == 2 && (NSUInteger)indexPath.row < [self dangerRows].count) {
         [self confirmDeleteFriend];
     }
 }

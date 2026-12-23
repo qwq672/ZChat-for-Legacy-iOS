@@ -498,7 +498,9 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
         if ([bar respondsToSelector:@selector(setBarTintColor:)]) {
             bar.barTintColor = nil;
         }
-        bar.tintColor = dark ? [UIColor whiteColor] : nil;
+        if ([bar respondsToSelector:@selector(setTintColor:)]) {
+            bar.tintColor = dark ? [UIColor whiteColor] : nil;
+        }
     } else {
         // iOS 5/6：经典黑色拟物玻璃渐变顶栏（浅色 / 深色模式统一黑顶栏，参考 QQ1.0 / 微信2.5）
         bar.translucent = NO;
@@ -509,7 +511,9 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
                                                          ZCShadedHex(baseHex, -28), 44.0);
             [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
         }
-        bar.tintColor = nil; // 由 UIBarStyleBlack 生成系统深色拟物按钮（白字）
+        if ([bar respondsToSelector:@selector(setTintColor:)]) {
+            bar.tintColor = nil; // 由 UIBarStyleBlack 生成系统深色拟物按钮（白字）
+        }
         [bar setNeedsLayout];
         [bar setNeedsDisplay];
     }

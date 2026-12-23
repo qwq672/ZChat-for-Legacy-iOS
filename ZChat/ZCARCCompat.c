@@ -28,6 +28,16 @@ id objc_autorelease(id obj) {
     return ((id (*)(id, SEL))objc_msgSend)(obj, ZCARCSel("autorelease"));
 }
 
+extern void *_Block_copy(const void *block);
+id objc_retainBlock(id obj) {
+    if (!obj) return nil;
+#if __has_feature(objc_arc)
+    return (__bridge id)_Block_copy((__bridge const void *)obj);
+#else
+    return (id)_Block_copy((const void *)obj);
+#endif
+}
+
 id objc_retainAutorelease(id obj) {
     if (!obj) return nil;
     objc_retain(obj);

@@ -215,7 +215,7 @@
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
     }
     if (indexPath.section == 0) {
-        ZCContact *friend = self.friends[(NSUInteger)indexPath.row];
+        ZCContact *friend = (NSUInteger)indexPath.row < self.friends.count ? self.friends[(NSUInteger)indexPath.row] : nil;
         NSString *name = friend.displayName.length > 0 ? friend.displayName : friend.username;
         [cell configureWithTitle:name
                         subtitle:friend.username
@@ -226,7 +226,7 @@
                      showChevron:NO
                      destructive:NO];
     } else {
-        ZCContact *group = self.groups[(NSUInteger)indexPath.row];
+        ZCContact *group = (NSUInteger)indexPath.row < self.groups.count ? self.groups[(NSUInteger)indexPath.row] : nil;
         NSString *subtitle = group.memberCount > 0 ? [NSString stringWithFormat:@"%ld 名成员", (long)group.memberCount] : @"群聊";
         [cell configureWithTitle:group.username
                         subtitle:subtitle
@@ -243,6 +243,7 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
+        if ((NSUInteger)indexPath.row >= self.friends.count) return;
         ZCContact *friend = self.friends[(NSUInteger)indexPath.row];
         ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:friend.userID
                                                                                         name:friend.username
@@ -250,6 +251,7 @@
                                                                                     isFriend:YES];
         [self.navigationController pushViewController:info animated:YES];
     } else {
+        if (indexPath.section != 1 || (NSUInteger)indexPath.row >= self.groups.count) return;
         ZCContact *group = self.groups[(NSUInteger)indexPath.row];
         ZCGroupInfoViewController *info = [[ZCGroupInfoViewController alloc] initWithGroup:group];
         [self.navigationController pushViewController:info animated:YES];

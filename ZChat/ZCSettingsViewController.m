@@ -693,6 +693,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (buttonIndex < 0 || buttonIndex >= actionSheet.numberOfButtons) return;
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
     if (actionSheet.tag == 203) {
         NSInteger hours = 0;

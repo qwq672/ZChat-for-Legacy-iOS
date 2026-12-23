@@ -7,7 +7,7 @@
 #import "ZCGroupInfoViewController.h"
 #import "ZCLegacyTextInputAlertView.h"
 
-@interface ZCContactSearchViewController () <UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
+@interface ZCContactSearchViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -44,7 +44,7 @@
 
     self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44.0)];
     self.searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    self.searchBar.delegate = self;
+    self.searchBar.delegate = (id)self;
     self.searchBar.placeholder = @"搜索用户名 / 群名称";
     self.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -224,7 +224,7 @@
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
     }
     if (indexPath.section == 0) {
-        ZCContact *user = self.users[(NSUInteger)indexPath.row];
+        ZCContact *user = (NSUInteger)indexPath.row < self.users.count ? self.users[(NSUInteger)indexPath.row] : nil;
         NSString *name = user.displayName.length > 0 ? user.displayName : user.username;
         [cell configureWithTitle:name
                         subtitle:user.username
@@ -235,7 +235,7 @@
                      showChevron:YES
                      destructive:NO];
     } else {
-        ZCContact *group = self.groups[(NSUInteger)indexPath.row];
+        ZCContact *group = (NSUInteger)indexPath.row < self.groups.count ? self.groups[(NSUInteger)indexPath.row] : nil;
         NSString *subtitle = group.memberCount > 0 ? [NSString stringWithFormat:@"%ld 名成员", (long)group.memberCount] : @"群聊";
         [cell configureWithTitle:group.username
                         subtitle:subtitle
@@ -252,6 +252,7 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
+        if ((NSUInteger)indexPath.row >= self.users.count) return;
         ZCContact *user = self.users[(NSUInteger)indexPath.row];
         ZCFriendInfoViewController *info = [[ZCFriendInfoViewController alloc] initWithUserID:user.userID
                                                                                         name:user.username
@@ -259,6 +260,7 @@
                                                                                     isFriend:user.isFriend];
         [self.navigationController pushViewController:info animated:YES];
     } else {
+        if (indexPath.section != 1 || (NSUInteger)indexPath.row >= self.groups.count) return;
         ZCContact *group = self.groups[(NSUInteger)indexPath.row];
         ZCGroupInfoViewController *info = [[ZCGroupInfoViewController alloc] initWithGroup:group];
         [self.navigationController pushViewController:info animated:YES];

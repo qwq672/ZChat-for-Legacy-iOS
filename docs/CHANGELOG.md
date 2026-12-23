@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261223-8（Pre-release）
+- 修复 iOS 4 dyld 启动即失败：在 `ZCARCCompat.c` 补齐 ARC 运行时缺失的 `objc_retainBlock` 符号；移除两个搜索页面对 `UISearchBarDelegate` 协议的硬引用（iOS 5 起其父协议 `UIBarPositioningDelegate` 在 iOS 4 UIKit 中不存在，会导致协议元数据引用缺失符号）
+- 修复 iOS 4 进入主界面导航栏设置闪退：`UINavigationBar.tintColor`（iOS 5 新增属性）统一加 `respondsToSelector:` 保护
+- 加固网络与解析稳定性：HTTP 请求头跳过非字符串/nil 值避免 `setValue:forHTTPHeaderField:` 抛异常；AppDoge 图标 HTML 非 UTF-8 解码失败时跳过正则匹配并校验匹配区间
+- 修复多处列表与回调越界闪退隐患：通讯录、联系人搜索、好友/入群申请、好友资料、群资料等页面的 `cellForRow` / `didSelectRow` 补齐行号与分区边界检查；聚博帖子更新回调改用 `reloadData` 避免单行刷新不一致异常；设置页 ActionSheet 回调校验按钮下标
+- 版本号更新为 v261223-8
+
 ## v261223-7（Pre-release）
 - 重制发送 AppDoge 软件卡片页：拟物（iOS 4–6 金属底栏/渐变立体按钮/卡片投影）与扁平（iOS 7+ 简洁描边卡片）双皮肤；独立卡片 cell 展示圆角图标、名称、置顶徽标、`iOS5` 等兼容标签、版本与大小、更新日期与格式化下载量；选中态改为蓝色描边高亮 + 圆形勾选徽章，底部新增固定发送预览栏（实时显示将发出的软件卡片样式与发送大按钮，随键盘抬升）；补充数量统计、刷新按钮、加载指示、错误重试按钮、搜索代际去重与 cell 复用图标竞态保护
 - 修复 iOS 4 布局与打开会话闪退隐患：iOS 4 无 `viewDidLayoutSubviews`，原仅在 `viewDidAppear` 回调一次导致 `tableView` 在首次 `reloadData`/`scrollToRowAtIndexPath` 时仍是 0×0；现补齐 `viewWillAppear` 与旋转结束后的布局回调，并在会话页 `viewDidLoad`/`viewWillAppear` 主动排版，滚动到底与键盘滚动前校验 tableView 尺寸及行数一致

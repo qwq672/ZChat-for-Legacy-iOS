@@ -197,7 +197,10 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
     [request setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 6_1_6 like Mac OS X) AppleWebKit/536.26 (KHTML, like Gecko) Version/6.0 Mobile/10B329 Safari/8536.25" forHTTPHeaderField:@"User-Agent"];
     [request setValue:@"zh-CN,zh;q=0.9,en;q=0.5" forHTTPHeaderField:@"Accept-Language"];
     for (NSString *key in headers) {
-        [request setValue:headers[key] forHTTPHeaderField:key];
+        id value = headers[key];
+        if (key && [value isKindOfClass:[NSString class]]) {
+            [request setValue:value forHTTPHeaderField:key];
+        }
     }
     return request;
 }

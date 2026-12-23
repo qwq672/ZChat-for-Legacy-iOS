@@ -68,11 +68,14 @@
             if (!error && data.length > 0) {
                 NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
                 NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"data-id=\"([0-9]+)\"[^>]*data-icon=\"([^\"]+)\"" options:0 error:NULL];
-                NSArray *matches = [regex matchesInString:html options:0 range:NSMakeRange(0, html.length)];
+                NSArray *matches = html.length > 0 ? [regex matchesInString:html options:0 range:NSMakeRange(0, html.length)] : @[];
                 for (NSTextCheckingResult *match in matches) {
                     if (match.numberOfRanges < 3) continue;
-                    NSString *identifier = [html substringWithRange:[match rangeAtIndex:1]];
-                    NSString *icon = [self normalizedURLString:[html substringWithRange:[match rangeAtIndex:2]]];
+                    NSRange idRange = [match rangeAtIndex:1];
+                    NSRange iconRange = [match rangeAtIndex:2];
+                    if (idRange.location == NSNotFound || iconRange.location == NSNotFound) continue;
+                    NSString *identifier = [html substringWithRange:idRange];
+                    NSString *icon = [self normalizedURLString:[html substringWithRange:iconRange]];
                     if (identifier.length > 0 && icon.length > 0) loader.iconsByAppID[identifier] = icon;
                 }
                 if (matches.count > 0) {
