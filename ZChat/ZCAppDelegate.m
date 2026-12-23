@@ -50,7 +50,17 @@ static NSString * const kZCIPadSplitPendingDefaultsKey = @"zchat.boot.ipadSplitP
 }
 @end
 
-@interface ZCAppDelegate () <UISplitViewControllerDelegate>
+static const NSInteger kZCAlertTagSpecialCare = 8801;
+static const NSInteger kZCAlertTagCareExtend = 8802;
+static const NSInteger kZCAlertTagMuteNotice = 8803;
+
+@interface ZCAppDelegate () <UISplitViewControllerDelegate, UIAlertViewDelegate>
+@property (nonatomic, strong) UIAlertView *careAlertView;
+@property (nonatomic, copy) NSString *careAlertPeerID;
+@property (nonatomic, strong) UIAlertView *careExtendAlertView;
+@property (nonatomic, copy) NSString *careExtendPeerID;
+@property (nonatomic, copy) NSString *careExtendName;
+@property (nonatomic, strong) UIAlertView *muteNoticeAlertView;
 @end
 
 BOOL ZCNoticeEnabled(void) {
@@ -111,6 +121,22 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(maybeShowSiteNotice:)
                                                  name:ZCServiceContactsDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleSpecialCareAlertNotification:)
+                                                 name:ZCSpecialCareAlertNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleCareExtendPromptNotification:)
+                                                 name:ZCSpecialCareExtendPromptNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleServiceNoticeNotification:)
+                                                 name:ZCServiceNoticeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleMuteStateNotification:)
+                                                 name:ZCServiceMuteStateDidChangeNotification
                                                object:nil];
 
     ZCChatClient *client = [ZCChatClient sharedClient];
@@ -251,6 +277,118 @@ void ZCSetNoticeEnabled(BOOL enabled) {
         [[NSUserDefaults standardUserDefaults] synchronize];
         ZCShowAlert(@"公告", notice);
     });
+}
+
+- (void)handleServiceNoticeNotification:(NSNotification *)notification {
+    NSString *msg = ZCStringValue(notification.userInfo[ZCErrorMessageKey]);
+    if (msg.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (msg.length <= 12) [ZCHUD showToastWithText:msg];
+        else ZCShowAlert(@"提示", msg);
+    });
+}
+
+- (void)handleMuteStateNotification:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        if (!service.accountMuted || self.muteNoticeAlertView) return;
+        if (![self.window.rootViewController isKindOfClass:[UITabBarController class]]) return;
+        NSString *until = service.muteUntilText.length > 0 ? service.muteUntilText : @"—";
+        NSString *reason = service.muteReasonText.length > 0 ? service.muteReasonText : @"—";
+        NSString *msg = [NSString stringWithFormat:@"解除时间：%@\n原因：%@", until, reason];
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"账号已被禁言"
+                                                        message:msg
+                                                       delegate:self
+                                              cancelButtonTitle:@"我知道了"
+                                              otherButtonTitles:nil];
+        alert.tag = kZCAlertTagMuteNotice;
+        self.muteNoticeAlertView = alert;
+        [alert show];
+    });
+}
+
+- (void)handleSpecialCareAlertNotification:(NSNotification *)notification {
+    NSString *uid = ZCStringValue(notification.userInfo[@"uid"]);
+    NSString *name = ZCStringValue(notification.userInfo[@"name"]);
+    if (uid.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+            UILocalNotification *local = [[UILocalNotification alloc] init];
+            local.alertBody = [NSString stringWithFormat:@"特别关心：%@ 给你发来一条消息", name.length > 0 ? name : @"好友"];
+            local.alertAction = @"查看";
+            local.soundName = UILocalNotificationDefaultSoundName;
+            local.userInfo = @{@"peerID": uid};
+            [[UIApplication sharedApplication] presentLocalNotificationNow:local];
+            return;
+        }
+        [self showSpecialCareAlertForUID:uid name:name];
+    });
+}
+
+- (void)showSpecialCareAlertForUID:(NSString *)uid name:(NSString *)name {
+    if (self.careAlertView) return;
+    self.careAlertPeerID = uid;
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"特别关心"
+                                                    message:[NSString stringWithFormat:@"%@ 给你发来一条消息", name.length > 0 ? name : @"好友"]
+                                                   delegate:self
+                                          cancelButtonTitle:@"忽略"
+                                          otherButtonTitles:@"查看", nil];
+    alert.tag = kZCAlertTagSpecialCare;
+    self.careAlertView = alert;
+    [alert show];
+}
+
+- (void)handleCareExtendPromptNotification:(NSNotification *)notification {
+    NSString *uid = ZCStringValue(notification.userInfo[@"uid"]);
+    NSString *name = ZCStringValue(notification.userInfo[@"name"]);
+    NSInteger cost = [notification.userInfo[@"cost"] integerValue];
+    NSInteger balance = [notification.userInfo[@"balance"] integerValue];
+    if (uid.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.careExtendAlertView) return;
+        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+            [self handleSpecialCareAlertNotification:notification];
+            return;
+        }
+        self.careExtendPeerID = uid;
+        self.careExtendName = name;
+        NSString *msg = [NSString stringWithFormat:@"消耗 %ld Z积分，增加 10 次特别关心推送？\n你当前有 %ld Z积分。\n不续费的话，本条提醒不再弹出。",
+                         (long)cost, (long)balance];
+        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"特别关心次数已用完"
+                                                        message:msg
+                                                       delegate:self
+                                              cancelButtonTitle:@"不续费"
+                                              otherButtonTitles:@"续 10 次", nil];
+        alert.tag = kZCAlertTagCareExtend;
+        self.careExtendAlertView = alert;
+        [alert show];
+    });
+}
+
+- (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (alertView.tag == kZCAlertTagSpecialCare && buttonIndex != alertView.cancelButtonIndex) {
+        NSString *uid = self.careAlertPeerID;
+        if (uid.length > 0) [self openChatForPeerFromNotification:uid attempts:0];
+    } else if (alertView.tag == kZCAlertTagCareExtend && buttonIndex == 1) {
+        NSString *uid = self.careExtendPeerID;
+        NSString *name = self.careExtendName;
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        [ZCHUD showWithText:@"正在续费…"];
+        [service extendCarePushesWithCompletion:^(NSError *error) {
+            [ZCHUD hide];
+            if (error) {
+                ZCShowAlert(@"续费失败", error.localizedDescription ?: @"请稍后重试");
+                return;
+            }
+            [self showSpecialCareAlertForUID:uid name:name];
+        }];
+    }
+}
+
+- (void)alertView:(UIAlertView *)alertView didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    if (alertView == self.careAlertView) self.careAlertView = nil;
+    if (alertView == self.careExtendAlertView) self.careExtendAlertView = nil;
+    if (alertView == self.muteNoticeAlertView) self.muteNoticeAlertView = nil;
 }
 
 - (void)themeDidChange:(NSNotification *)notification {
@@ -397,7 +535,8 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [ZCHUD hide];
         NSString *message = ZCStringValue(notification.userInfo[ZCErrorMessageKey]);
-        ZCShowAlert(@"登录已过期", message.length > 0 ? message : @"登录已过期，请重新登录");
+        BOOL isBanned = [message rangeOfString:@"封禁"].location != NSNotFound;
+        ZCShowAlert(isBanned ? @"账号已被封禁" : @"登录已过期", message.length > 0 ? message : @"登录已过期，请重新登录");
     });
 }
 

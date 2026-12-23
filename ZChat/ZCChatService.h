@@ -19,6 +19,10 @@ extern NSString * const ZCServiceContactsDidChangeNotification;
 extern NSString * const ZCServiceConnectionDidChangeNotification;
 extern NSString * const ZCServiceSessionDidExpireNotification;
 extern NSString * const ZCServiceNoticeNotification;
+extern NSString * const ZCServiceMuteStateDidChangeNotification;
+// 特别关心：需要弹出提醒（userInfo: uid, name）或询问是否续费（userInfo: uid, name, cost, balance）
+extern NSString * const ZCSpecialCareAlertNotification;
+extern NSString * const ZCSpecialCareExtendPromptNotification;
 
 extern NSString * const ZCMessageKey;
 extern NSString * const ZCPeerIDKey;
@@ -53,6 +57,9 @@ typedef void (^ZCMiniAppDetailCompletion)(NSDictionary *detail, NSError *error);
 typedef void (^ZCAppDogeAppsCompletion)(NSArray *apps, NSError *error);
 // 登录设备管理：返回设备字典数组（id、label、ip、last_seen_at、created_at、is_current）
 typedef void (^ZCDevicesCompletion)(NSArray *devices, NSError *error);
+typedef void (^ZCInviteAcceptCompletion)(ZCContact *group, BOOL already, NSError *error);
+typedef void (^ZCVoiceTranscodeCompletion)(NSString *voiceURL, NSError *error);
+typedef void (^ZCMiniAppLogoCompletion)(NSString *logoURL, NSError *error);
 
 @protocol ZCChatService <NSObject>
 
@@ -77,6 +84,14 @@ typedef void (^ZCDevicesCompletion)(NSArray *devices, NSError *error);
 @property (nonatomic, assign, readonly) BOOL checkinToday;
 @property (nonatomic, assign, readonly) NSInteger checkinStreak;
 @property (nonatomic, assign, readonly) NSInteger checkinGain;
+
+// 账号禁言状态（来自 get_initial_data 的 muted/muteUntil/muteReason，或服务端拒绝写操作时的 data.muted）
+@property (nonatomic, assign, readonly) BOOL accountMuted;
+@property (nonatomic, copy, readonly) NSString *muteUntilText;
+@property (nonatomic, copy, readonly) NSString *muteReasonText;
+// 特别关心剩余推送次数与续费单价（默认 30 Z积分 +10 次，以 actionPrice.care 覆盖）
+@property (nonatomic, assign, readonly) NSInteger carePushCount;
+@property (nonatomic, assign, readonly) NSInteger careExtendCost;
 
 - (void)loginWithUsername:(NSString *)username
                  password:(NSString *)password
@@ -175,5 +190,21 @@ typedef void (^ZCDevicesCompletion)(NSArray *devices, NSError *error);
 // 发布/编辑小程序（仅单文件 HTML；kind 为 @"app" 或 @"game"；编辑时 html 传 nil 表示只改信息）
 - (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion;
 - (void)updateMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion;
+
+// 群邀请卡片入群（group_invite_accept）
+- (void)acceptGroupInviteWithGroupID:(NSString *)groupID completion:(ZCInviteAcceptCompletion)completion;
+- (void)toggleGroupAllowAllJoinWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+// 会话置顶与免打扰（toggle_pin_chat / toggle_mute_chat）
+- (void)togglePinChatWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion;
+- (void)toggleMuteChatWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion;
+// 举报消息（report_message）
+- (void)reportMessageWithID:(NSString *)messageID chatType:(NSString *)chatType reason:(NSString *)reason completion:(ZCErrorCompletion)completion;
+// 网页端 webm/ogg 语音播放失败时的转码兜底（voice_transcode）
+- (void)transcodeVoiceWithURL:(NSString *)voiceURL completion:(ZCVoiceTranscodeCompletion)completion;
+// 小程序 Logo 上传（multipart miniapp_logo，返回 data.logo）
+- (void)uploadMiniAppLogoData:(NSData *)jpegData rid:(NSString *)rid completion:(ZCMiniAppLogoCompletion)completion;
+- (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html logoData:(NSData *)logoData completion:(ZCErrorCompletion)completion;
+// 特别关心次数续费（extend_care_pushes，成功后内部更新 carePushCount / zPointsBalance）
+- (void)extendCarePushesWithCompletion:(ZCErrorCompletion)completion;
 
 @end

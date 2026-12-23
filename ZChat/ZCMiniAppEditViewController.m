@@ -2,9 +2,12 @@
 #import "ZCChatClient.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
+#import "ZCImageLoader.h"
 
-@interface ZCMiniAppEditViewController ()
+@interface ZCMiniAppEditViewController () <UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, copy) NSDictionary *appInfo;
+@property (nonatomic, strong) UIButton *logoButton;
+@property (nonatomic, strong) NSData *pendingLogoData;
 @property (nonatomic, strong) UITextField *nameField;
 @property (nonatomic, strong) UITextField *introField;
 @property (nonatomic, strong) UISegmentedControl *kindControl;
@@ -57,6 +60,16 @@
     self.kindControl.selectedSegmentIndex = 0;
     [self.view addSubview:self.kindControl];
     y += 40.0;
+
+    self.logoButton = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+    self.logoButton.frame = CGRectMake(12.0, y, width - 24.0, 34.0);
+    self.logoButton.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.logoButton.titleLabel.font = [UIFont systemFontOfSize:14.0];
+    NSString *logoTitle = ZCStringValue(self.appInfo[@"logo"]).length > 0 ? @"Logo 已上传（点击更换）" : @"设置小程序 Logo（选填）";
+    [self.logoButton setTitle:logoTitle forState:UIControlStateNormal];
+    [self.logoButton addTarget:self action:@selector(logoTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.logoButton];
+    y += 44.0;
 
     self.multiFileBanner = [[UILabel alloc] initWithFrame:CGRectMake(12.0, y, width - 24.0, 34.0)];
     self.multiFileBanner.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -224,8 +237,56 @@
                                   intro:self.introField.text
                                    kind:kind
                                    html:self.htmlTextView.text
+                                logoData:self.pendingLogoData
                              completion:done];
     }
+}
+
+- (void)logoTapped {
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) {
+        ZCShowAlert(@"无法打开", @"当前设备不支持相册选图");
+        return;
+    }
+    [self.view endEditing:YES];
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    picker.delegate = self;
+    picker.allowsEditing = YES;
+    ZCPresentModalController(self, picker, YES);
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {
+    UIImage *image = [info objectForKey:UIImagePickerControllerEditedImage];
+    if (!image) image = [info objectForKey:UIImagePickerControllerOriginalImage];
+    NSData *jpeg = image ? [ZCImageLoader jpegDataForImage:image maxPixelSize:512.0 quality:0.85] : nil;
+    NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
+    ZCDismissModalController(picker, YES, ^{
+        if (jpeg.length == 0) {
+            ZCShowAlert(@"上传失败", @"无法读取所选图片");
+            return;
+        }
+        if (rid.length == 0) {
+            self.pendingLogoData = jpeg;
+            [self.logoButton setTitle:@"Logo 已选择（发布时上传）" forState:UIControlStateNormal];
+            return;
+        }
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        if (!service) { ZCShowAlert(@"上传失败", @"当前未连接"); return; }
+        [ZCHUD showWithText:@"正在上传 Logo…"];
+        [service uploadMiniAppLogoData:jpeg rid:rid completion:^(NSString *logoURL, NSError *error) {
+            [ZCHUD hide];
+            if (error) {
+                ZCShowAlert(@"Logo 上传失败", error.localizedDescription ?: @"请稍后重试");
+                return;
+            }
+            [self.logoButton setTitle:@"Logo 已上传（点击更换）" forState:UIControlStateNormal];
+            [ZCHUD showToastWithText:@"Logo 已更新"];
+        }];
+    });
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    ZCDismissModalController(picker, YES, nil);
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {

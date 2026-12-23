@@ -190,6 +190,15 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, assign) NSInteger refreshGeneration;
 @property (nonatomic, strong) NSTimer *refreshTokenWatchdog;
 @property (nonatomic, assign) BOOL intentionalDisconnect;
+@property (nonatomic, assign, readwrite) BOOL accountMuted;
+@property (nonatomic, copy, readwrite) NSString *muteUntilText;
+@property (nonatomic, copy, readwrite) NSString *muteReasonText;
+@property (nonatomic, assign, readwrite) NSInteger carePushCount;
+@property (nonatomic, assign, readwrite) NSInteger careExtendCost;
+@property (nonatomic, strong) NSMutableDictionary *pinnedChats;
+@property (nonatomic, strong) NSMutableDictionary *mutedChats;
+@property (nonatomic, assign) BOOL syncing;
+@property (nonatomic, strong) NSMutableSet *careSeenMessageIDs;
 @end
 
 @implementation ZCRemoteService
@@ -203,6 +212,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         _seqPeerMap = [NSMutableDictionary dictionary];
         _ackTimers = [NSMutableDictionary dictionary];
         _pendingFrames = [NSMutableArray array];
+        _pinnedChats = [NSMutableDictionary dictionary];
+        _mutedChats = [NSMutableDictionary dictionary];
+        _careSeenMessageIDs = [NSMutableSet set];
+        _careExtendCost = 30;
         _reconnectDelay = 1;
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(appDidBecomeActive:)
@@ -283,6 +296,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
         if (!ok) {
             NSString *message = ZCStringValue(json[@"msg"]);
+            NSDictionary *failData = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+            if ([failData[@"muted"] boolValue]) {
+                [self applyAccountMutedFlag:YES
+                                  muteUntil:ZCStringValue(failData[@"muteUntil"] ?: failData[@"mute_until"])
+                                 muteReason:ZCStringValue(failData[@"muteReason"] ?: failData[@"mute_reason"])];
+            }
             if (ZCIsAuthErrorMessage(message)) {
                 if (notifyAuthFailure && self.loggedIn) {
                     [self notifySessionExpiredWithMessage:(message.length > 0 ? message : @"登录已过期，请重新登录")];
@@ -364,6 +383,52 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
+- (void)applyAccountMutedFlag:(BOOL)muted muteUntil:(NSString *)until muteReason:(NSString *)reason {
+    BOOL changed = (self.accountMuted != muted);
+    self.accountMuted = muted;
+    if (muted) {
+        if (until.length > 0) self.muteUntilText = until;
+        if (reason.length > 0) self.muteReasonText = reason;
+    } else {
+        self.muteUntilText = nil;
+        self.muteReasonText = nil;
+    }
+    if (changed) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceMuteStateDidChangeNotification
+                                                            object:self];
+    }
+}
+
+- (NSString *)pinMuteMapKeyForPeerID:(NSString *)peerID {
+    if (ZCIsGroupChatKey(peerID)) return peerID;
+    return [NSString stringWithFormat:@"private_%@", peerID ?: @""];
+}
+
+- (void)applyPinMuteMapsToContact:(ZCContact *)contact {
+    NSString *key = [self pinMuteMapKeyForPeerID:contact.userID];
+    id pinEntry = self.pinnedChats[key];
+    contact.pinned = pinEntry != nil && pinEntry != [NSNull null];
+    if (contact.pinned && [pinEntry isKindOfClass:[NSDictionary class]]) {
+        contact.pinnedAt = ZCStringValue(pinEntry[@"pinned_at"]);
+    } else {
+        contact.pinnedAt = nil;
+    }
+    id muteEntry = self.mutedChats[key];
+    contact.muted = muteEntry != nil && muteEntry != [NSNull null];
+}
+
+- (NSError *)sendBlockErrorForPeer:(NSString *)peerID {
+    if (self.accountMuted) {
+        NSString *detail = self.muteReasonText.length > 0 ? [NSString stringWithFormat:@"（%@）", self.muteReasonText] : @"";
+        return ZCMakeError(ZCChatServiceErrorServer, [NSString stringWithFormat:@"账号已被禁言%@，暂时无法发送消息", detail]);
+    }
+    ZCContact *contact = self.contactsByID[peerID];
+    if (ZCIsGroupChatKey(peerID) && contact.banned) {
+        return ZCMakeError(ZCChatServiceErrorServer, @"该群聊已被封禁，无法发送消息");
+    }
+    return nil;
+}
+
 - (void)notifySessionExpiredWithMessage:(NSString *)message {
     [self stopTimers];
     [self closeSocketQuietly];
@@ -408,6 +473,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 
 - (void)sortContactsAndNotify:(BOOL)notify {
     NSArray *sorted = [[self.contactsByID allValues] sortedArrayUsingComparator:^NSComparisonResult(ZCContact *a, ZCContact *b) {
+        if (a.pinned != b.pinned) {
+            return a.pinned ? NSOrderedAscending : NSOrderedDescending;
+        }
         NSTimeInterval ta = a.lastTime ? [a.lastTime timeIntervalSince1970] : 0;
         NSTimeInterval tb = b.lastTime ? [b.lastTime timeIntervalSince1970] : 0;
         if (ta > tb) {
@@ -855,6 +923,18 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (data[@"checkinGain"] != nil) {
         self.checkinGain = [data[@"checkinGain"] integerValue];
     }
+    [self applyAccountMutedFlag:[data[@"muted"] boolValue]
+                      muteUntil:ZCStringValue(data[@"muteUntil"])
+                     muteReason:ZCStringValue(data[@"muteReason"])];
+    if (data[@"carePushes"] != nil) self.carePushCount = [data[@"carePushes"] integerValue];
+    NSDictionary *actionPrice = [data[@"actionPrice"] isKindOfClass:[NSDictionary class]] ? data[@"actionPrice"] : nil;
+    if (actionPrice[@"care"] != nil && [actionPrice[@"care"] integerValue] >= 0) {
+        self.careExtendCost = [actionPrice[@"care"] integerValue];
+    }
+    self.pinnedChats = [data[@"pinnedChats"] isKindOfClass:[NSDictionary class]] ? [data[@"pinnedChats"] mutableCopy] : [NSMutableDictionary dictionary];
+    self.mutedChats = [data[@"mutedChats"] isKindOfClass:[NSDictionary class]] ? [data[@"mutedChats"] mutableCopy] : [NSMutableDictionary dictionary];
+    NSDictionary *groupAllowAllJoin = [data[@"groupAllowAllJoin"] isKindOfClass:[NSDictionary class]] ? data[@"groupAllowAllJoin"] : @{};
+    NSDictionary *groupBanned = [data[@"groupBanned"] isKindOfClass:[NSDictionary class]] ? data[@"groupBanned"] : @{};
     // 站点公告
     NSDictionary *site = [data[@"site"] isKindOfClass:[NSDictionary class]] ? data[@"site"] : nil;
     if (site) {
@@ -962,6 +1042,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         contact.role = role.length > 0 ? role : @"member";
         contact.memberCount = [groupDict[@"member_count"] integerValue];
         contact.announcement = ZCStringValue(groupDict[@"announcement"]);
+        contact.banned = [groupDict[@"banned"] boolValue] || [groupBanned[groupID] boolValue];
+        contact.allowAllJoin = [groupDict[@"allow_all_join"] boolValue] || [groupAllowAllJoin[groupID] boolValue];
 
         NSString *serverPreview = [groupLastMsgs[groupID] isKindOfClass:[NSString class]] ? groupLastMsgs[groupID] : nil;
         if (serverPreview.length > 0) {
@@ -1023,6 +1105,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 
     self.contactsByID = newContacts;
     for (ZCContact *contact in [self.contactsByID allValues]) {
+        [self applyPinMuteMapsToContact:contact];
         ZCMessage *localLast = [self.store lastMessageForPeer:contact.userID];
         if (localLast) {
             if (!contact.lastTime || [localLast.createdAt compare:contact.lastTime] != NSOrderedAscending) {
@@ -1236,6 +1319,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
     }
+    NSError *blockError = [self sendBlockErrorForPeer:peerID];
+    if (blockError) {
+        if (completion) completion(nil, blockError);
+        return;
+    }
     NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"消息内容不能为空"));
@@ -1334,6 +1422,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) {
             completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         }
+        return;
+    }
+    NSError *blockError = [self sendBlockErrorForPeer:peerID];
+    if (blockError) {
+        if (completion) completion(nil, blockError);
         return;
     }
     if (jpegData.length == 0 || localPath.length == 0) {
@@ -1466,6 +1559,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
            completion:(ZCSendCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSError *blockError = [self sendBlockErrorForPeer:peerID];
+    if (blockError) {
+        if (completion) completion(nil, blockError);
         return;
     }
     if (audioData.length == 0 || localPath.length == 0) {
@@ -1800,6 +1898,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     } else if (existing) {
         contact.announcement = existing.announcement;
     }
+    contact.banned = dict[@"banned"] != nil ? [dict[@"banned"] boolValue] : existing.banned;
+    contact.allowAllJoin = dict[@"allow_all_join"] != nil ? [dict[@"allow_all_join"] boolValue] : existing.allowAllJoin;
     return contact;
 }
 
@@ -2809,6 +2909,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 
 - (void)webSocketDidOpen:(ZCWebSocket *)webSocket {
     ZCEventTrace(@"remote_ws_open");
+    self.syncing = YES;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ZCRemoteService *strongSelf = [weakSelf object];
+        if (strongSelf) strongSelf.syncing = NO;
+    });
     self.failCount = 0;
     self.reconnectDelay = 1;
     self.lastPongAt = [NSDate date];
@@ -2854,10 +2960,25 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     } else if ([type isEqualToString:@"friend_added"] || [type isEqualToString:@"friend_removed"] ||
                [type isEqualToString:@"group_added"] || [type isEqualToString:@"group_removed"]) {
         [self fetchContactsWithCompletion:nil];
+    } else if ([type isEqualToString:@"sync_done"]) {
+        self.syncing = NO;
+    } else if ([type isEqualToString:@"group_banned"]) {
+        NSString *gid = ZCStringValue(message[@"group_id"]);
+        ZCContact *contact = self.contactsByID[ZCGroupChatKey(gid)];
+        if (contact) {
+            contact.banned = [message[@"banned"] boolValue];
+            [self notifyContactsChanged];
+        }
     } else if ([type isEqualToString:@"session_kicked"] || [type isEqualToString:@"banned"]) {
         NSString *notice = ZCStringValue(message[@"msg"]);
-        [self notifySessionExpiredWithMessage:(notice.length > 0 ? notice : @"该设备已下线，请重新登录")];
+        NSString *fallback = [type isEqualToString:@"banned"] ? @"账号已被封禁，即将退出登录" : @"该设备已下线，请重新登录";
+        [self notifySessionExpiredWithMessage:(notice.length > 0 ? notice : fallback)];
     } else if ([type isEqualToString:@"error"]) {
+        if ([message[@"muted"] boolValue]) {
+            [self applyAccountMutedFlag:YES
+                              muteUntil:ZCStringValue(message[@"mute_until"] ?: message[@"muteUntil"])
+                             muteReason:ZCStringValue(message[@"mute_reason"] ?: message[@"muteReason"])];
+        }
         NSString *notice = ZCStringValue(message[@"msg"]);
         if (notice.length > 0) {
             [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceNoticeNotification
@@ -2910,7 +3031,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     UILocalNotification *notification = [[UILocalNotification alloc] init];
     notification.alertBody = body;
     notification.alertAction = @"查看";
-    notification.soundName = UILocalNotificationDefaultSoundName;
+    notification.soundName = contact.muted ? nil : UILocalNotificationDefaultSoundName;
     notification.userInfo = @{@"peerID": peerID ?: @""};
     [[UIApplication sharedApplication] presentLocalNotificationNow:notification];
 }
@@ -2965,6 +3086,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }
     [self sortContactsAndNotify:YES];
     [self notifyMessagesChangedForPeer:peerID];
+    if (!outgoing) {
+        [self checkSpecialCareForMessage:message contact:contact];
+    }
     ZCEventTrace(@"remote_incoming_end");
 }
 
@@ -3300,7 +3424,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     }];
 }
 
-- (void)submitMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
+- (void)submitMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html logoData:(NSData *)logoData completion:(ZCErrorCompletion)completion {
     if (!self.loggedIn) {
         if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
@@ -3336,8 +3460,21 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         }
         NSDictionary *json = ZCJSONDictionaryFromData(data);
         if (!json || ![json[@"success"] boolValue]) {
+            NSDictionary *failData = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+            if ([failData[@"muted"] boolValue]) {
+                [self applyAccountMutedFlag:YES muteUntil:ZCStringValue(failData[@"muteUntil"]) muteReason:ZCStringValue(failData[@"muteReason"])];
+            }
             NSString *msg = ZCStringValue(json[@"msg"]);
             if (completion) completion(ZCMakeError(ZCChatServiceErrorServer, msg.length > 0 ? msg : @"提交失败"));
+            return;
+        }
+        NSDictionary *okData = [json[@"data"] isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
+        NSString *savedRid = ZCStringValue(okData[@"rid"]);
+        if (rid.length > 0) savedRid = rid;
+        if (logoData.length > 0 && savedRid.length > 0) {
+            [self uploadMiniAppLogoData:logoData rid:savedRid completion:^(NSString *logoURL, NSError *logoError) {
+                if (completion) completion(logoError);
+            }];
             return;
         }
         if (completion) completion(nil);
@@ -3363,11 +3500,15 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
-    [self submitMiniAppWithRID:nil name:name intro:intro kind:kind html:html completion:completion];
+    [self submitMiniAppWithRID:nil name:name intro:intro kind:kind html:html logoData:nil completion:completion];
+}
+
+- (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html logoData:(NSData *)logoData completion:(ZCErrorCompletion)completion {
+    [self submitMiniAppWithRID:nil name:name intro:intro kind:kind html:html logoData:logoData completion:completion];
 }
 
 - (void)updateMiniAppWithRID:(NSString *)rid name:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html completion:(ZCErrorCompletion)completion {
-    [self submitMiniAppWithRID:rid name:name intro:intro kind:kind html:html completion:completion];
+    [self submitMiniAppWithRID:rid name:name intro:intro kind:kind html:html logoData:nil completion:completion];
 }
 
 - (BOOL)deleteFailedMessageWithID:(NSString *)messageID peerID:(NSString *)peerID {
@@ -3442,4 +3583,251 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     [self notifyMessagesChangedForPeer:peerID];
 }
 
+
+#pragma mark - 群邀请、禁言配套、特别关心、置顶免打扰
+
+- (void)acceptGroupInviteWithGroupID:(NSString *)groupID completion:(ZCInviteAcceptCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, NO, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSInteger gid = [groupID longLongValue];
+    if (gid <= 0) {
+        if (completion) completion(nil, NO, ZCMakeError(ZCChatServiceErrorInvalidInput, @"群聊信息无效"));
+        return;
+    }
+    [self postAction:@"group_invite_accept" params:@{@"group_id": @(gid)} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, NO, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        if ([data[@"already"] boolValue]) {
+            if (completion) completion(nil, YES, nil);
+            return;
+        }
+        ZCContact *group = nil;
+        NSDictionary *groupDict = [data[@"group"] isKindOfClass:[NSDictionary class]] ? data[@"group"] : nil;
+        if (groupDict) group = [self contactFromGroupDictionary:groupDict];
+        if (group) {
+            group.isMember = YES;
+            if (group.role.length == 0) group.role = @"member";
+            self.contactsByID[group.userID] = group;
+            [self applyPinMuteMapsToContact:group];
+            [self sortContactsAndNotify:YES];
+        } else {
+            [self fetchContactsWithCompletion:nil];
+        }
+        if (completion) completion(group, NO, nil);
+    }];
+}
+
+- (void)toggleGroupAllowAllJoinWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSInteger gid = [groupID longLongValue];
+    [self postAction:@"toggle_allow_all_join" params:@{@"group_id": @(gid)} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        ZCContact *group = self.contactsByID[ZCGroupChatKey(groupID)];
+        if (group) {
+            group.allowAllJoin = [data[@"allow_all_join"] boolValue];
+            [self notifyContactsChanged];
+        }
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)togglePinChatWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    [self toggleChatFlag:@"pin" forPeerID:peerID completion:completion];
+}
+
+- (void)toggleMuteChatWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    [self toggleChatFlag:@"mute" forPeerID:peerID completion:completion];
+}
+
+- (void)toggleChatFlag:(NSString *)kind forPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSString *chatType = ZCIsGroupChatKey(peerID) ? @"group" : @"private";
+    NSString *chatIDString = ZCChatIDFromKey(peerID);
+    if (chatIDString.length == 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"会话不存在"));
+        return;
+    }
+    BOOL pin = [kind isEqualToString:@"pin"];
+    NSString *action = pin ? @"toggle_pin_chat" : @"toggle_mute_chat";
+    [self postAction:action params:@{@"chat_type": chatType, @"chat_id": @([chatIDString longLongValue])} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        NSString *mapKey = [self pinMuteMapKeyForPeerID:peerID];
+        ZCContact *contact = self.contactsByID[peerID];
+        if (pin) {
+            BOOL pinned = [data[@"pinned"] boolValue];
+            if (pinned) self.pinnedChats[mapKey] = @{@"pinned_at": ZCChatTimeString([NSDate date])};
+            else [self.pinnedChats removeObjectForKey:mapKey];
+            if (contact) {
+                contact.pinned = pinned;
+                contact.pinnedAt = pinned ? ZCChatTimeString([NSDate date]) : nil;
+            }
+        } else {
+            BOOL muted = [data[@"muted"] boolValue];
+            if (muted) self.mutedChats[mapKey] = @{@"muted_at": ZCChatTimeString([NSDate date])};
+            else [self.mutedChats removeObjectForKey:mapKey];
+            if (contact) contact.muted = muted;
+        }
+        [self sortContactsAndNotify:YES];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)reportMessageWithID:(NSString *)messageID chatType:(NSString *)chatType reason:(NSString *)reason completion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    NSInteger mid = [messageID longLongValue];
+    if (mid <= 0) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"该消息暂不能举报"));
+        return;
+    }
+    NSString *trimmedReason = [reason ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmedReason.length > 100) trimmedReason = [trimmedReason substringToIndex:100];
+    NSString *type = [chatType isEqualToString:@"group"] ? @"group" : @"private";
+    [self postAction:@"report_message" params:@{@"chat_type": type, @"msg_id": @(mid), @"reason": trimmedReason} completion:^(NSDictionary *response, NSError *error) {
+        if (completion) completion(error);
+    }];
+}
+
+- (void)transcodeVoiceWithURL:(NSString *)voiceURL completion:(ZCVoiceTranscodeCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (voiceURL.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"语音地址无效"));
+        return;
+    }
+    [self postAction:@"voice_transcode" params:@{@"url": voiceURL} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSString *newURL = ZCStringValue(data[@"url"]);
+        if (newURL.length == 0) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, @"语音格式转换失败"));
+            return;
+        }
+        if (completion) completion(newURL, nil);
+    }];
+}
+
+- (void)uploadMiniAppLogoData:(NSData *)jpegData rid:(NSString *)rid completion:(ZCMiniAppLogoCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    if (jpegData.length == 0 || rid.length == 0) {
+        if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"Logo 图片无效"));
+        return;
+    }
+    [self postMultipartAction:@"miniapp_logo"
+                       params:@{@"rid": rid}
+                    fileField:@"logo"
+                     fileName:@"logo.jpg"
+                     mimeType:@"image/jpeg"
+                     fileData:jpegData
+                   completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(nil, error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+        NSString *logo = ZCStringValue(data[@"logo"]);
+        if (completion) completion(logo, nil);
+    }];
+}
+
+- (void)extendCarePushesWithCompletion:(ZCErrorCompletion)completion {
+    if (!self.loggedIn) {
+        if (completion) completion(ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
+        return;
+    }
+    [self postAction:@"extend_care_pushes" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error) {
+            if (completion) completion(error);
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        if (data[@"carePushes"] != nil) self.carePushCount = [data[@"carePushes"] integerValue];
+        if (data[@"balance"] != nil) self.zPointsBalance = [data[@"balance"] integerValue];
+        if (completion) completion(nil);
+    }];
+}
+
+- (void)checkSpecialCareForMessage:(ZCMessage *)message contact:(ZCContact *)contact {
+    if (self.syncing || message.fromID.length == 0) return;
+    if (!ZCIsSpecialCareUserForAccount(message.fromID, self.currentUserID)) return;
+    if (message.createdAt && [[NSDate date] timeIntervalSinceDate:message.createdAt] > 120.0) return;
+    if (message.messageID.length > 0) {
+        if ([self.careSeenMessageIDs containsObject:message.messageID]) return;
+        [self.careSeenMessageIDs addObject:message.messageID];
+        if (self.careSeenMessageIDs.count > 300) [self.careSeenMessageIDs removeAllObjects];
+    }
+    NSString *name = contact.displayName.length > 0 ? contact.displayName :
+        (message.senderName.length > 0 ? message.senderName : [NSString stringWithFormat:@"用户%@", message.fromID]);
+    [self consumeCarePushThenAlertForUID:message.fromID name:name];
+}
+
+- (void)consumeCarePushThenAlertForUID:(NSString *)uid name:(NSString *)name {
+    [self postAction:@"consume_care_push" params:@{} completion:^(NSDictionary *response, NSError *error) {
+        if (error || !response) {
+            [self postSpecialCareAlertForUID:uid name:name];
+            return;
+        }
+        NSDictionary *data = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : @{};
+        if (data[@"carePushes"] != nil) self.carePushCount = [data[@"carePushes"] integerValue];
+        if (data[@"balance"] != nil) self.zPointsBalance = [data[@"balance"] integerValue];
+        if (![data[@"needExtend"] boolValue]) {
+            [self postSpecialCareAlertForUID:uid name:name];
+            return;
+        }
+        NSInteger cost = data[@"careCost"] != nil ? [data[@"careCost"] integerValue] : 0;
+        if (cost < 0 || data[@"careCost"] == nil) cost = self.careExtendCost > 0 ? self.careExtendCost : 30;
+        NSInteger balance = data[@"balance"] != nil ? [data[@"balance"] integerValue] : self.zPointsBalance;
+        if (balance < cost) {
+            NSString *tip = [NSString stringWithFormat:@"特别关心次数已用完，Z积分不足 %ld，本条提醒不再弹出", (long)cost];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter] postNotificationName:ZCServiceNoticeNotification
+                                                                    object:self
+                                                                  userInfo:@{ZCErrorMessageKey: tip}];
+            });
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:ZCSpecialCareExtendPromptNotification
+                                                                object:self
+                                                              userInfo:@{@"uid": uid, @"name": name, @"cost": @(cost), @"balance": @(balance)}];
+        });
+    }];
+}
+
+- (void)postSpecialCareAlertForUID:(NSString *)uid name:(NSString *)name {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCSpecialCareAlertNotification
+                                                            object:self
+                                                          userInfo:@{@"uid": uid ?: @"", @"name": name ?: @""}];
+    });
+}
 @end

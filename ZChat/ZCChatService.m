@@ -7,6 +7,9 @@ NSString * const ZCServiceContactsDidChangeNotification = @"ZCServiceContactsDid
 NSString * const ZCServiceConnectionDidChangeNotification = @"ZCServiceConnectionDidChange";
 NSString * const ZCServiceSessionDidExpireNotification = @"ZCServiceSessionDidExpire";
 NSString * const ZCServiceNoticeNotification = @"ZCServiceNotice";
+NSString * const ZCServiceMuteStateDidChangeNotification = @"ZCServiceMuteStateDidChange";
+NSString * const ZCSpecialCareAlertNotification = @"ZCSpecialCareAlert";
+NSString * const ZCSpecialCareExtendPromptNotification = @"ZCSpecialCareExtendPrompt";
 
 NSString * const ZCMessageKey = @"message";
 NSString * const ZCPeerIDKey = @"peerID";

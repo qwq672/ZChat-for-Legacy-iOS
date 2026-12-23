@@ -18,5 +18,10 @@
 @property (nonatomic, copy) NSString *lastMessage;
 @property (nonatomic, strong) NSDate *lastTime;
 @property (nonatomic, assign) NSInteger unreadCount;
+@property (nonatomic, assign) BOOL pinned;
+@property (nonatomic, copy) NSString *pinnedAt;
+@property (nonatomic, assign) BOOL muted;
+@property (nonatomic, assign) BOOL banned;
+@property (nonatomic, assign) BOOL allowAllJoin;
 
 @end

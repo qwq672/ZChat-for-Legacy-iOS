@@ -90,8 +90,8 @@
 - (void)configureWithContact:(ZCContact *)contact {
     BOOL isGroup = [contact.chatType isEqualToString:@"group"];
     NSString *displayName = contact.displayName.length > 0 ? contact.displayName : contact.username;
-    self.backgroundColor = ZCSurfaceColor();
-    self.contentView.backgroundColor = ZCSurfaceColor();
+    self.backgroundColor = contact.pinned ? ZCLightBackgroundColor() : ZCSurfaceColor();
+    self.contentView.backgroundColor = self.backgroundColor;
     self.nameLabel.textColor = ZCTextColor();
     self.timeLabel.textColor = ZCMutedTextColor();
     self.badgeLabel.backgroundColor = ZCWarningRedColor();
@@ -137,6 +137,10 @@
     self.onlineDot.backgroundColor = contact.online ? ZCOnlineGreenColor() : ZCSeparatorColor();
 
     self.previewLabel.text = contact.lastMessage.length > 0 ? contact.lastMessage : @"还没有消息，点击开始聊天";
+    if (contact.muted) {
+        NSString *pv = self.previewLabel.text ?: @"";
+        self.previewLabel.text = pv.length > 0 ? [@"[免打扰] " stringByAppendingString:pv] : @"[免打扰]";
+    }
     self.previewLabel.textColor = contact.lastMessage.length > 0 ? ZCMutedTextColor() : [ZCMutedTextColor() colorWithAlphaComponent:0.65];
 
     self.timeLabel.text = contact.lastTime ? ZCRelativeTimeString(contact.lastTime) : @"";
@@ -172,7 +176,10 @@
 
 @end
 
-@interface ZCContactsViewController () <UITableViewDataSource, UITableViewDelegate>
+static const NSInteger kZCContactsActionSheetPinMute = 701;
+
+@interface ZCContactsViewController () <UITableViewDataSource, UITableViewDelegate, UIActionSheetDelegate>
+@property (nonatomic, strong) ZCContact *contextContact;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *headerView;
 @property (nonatomic, strong) UILabel *statusLabel;
@@ -204,6 +211,9 @@
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
+    UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tableLongPressed:)];
+    longPress.minimumPressDuration = 0.5;
+    [self.tableView addGestureRecognizer:longPress];
 
     // 下拉回弹刷新
     self.pullHeader = [[ZCPullRefreshHeader alloc] initWithScrollView:self.tableView];
@@ -458,6 +468,42 @@
     ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
     [cell configureWithContact:contact];
     return cell;
+}
+
+- (void)tableLongPressed:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    CGPoint point = [gesture locationInView:self.tableView];
+    NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+    if (!indexPath || (NSUInteger)indexPath.row >= self.contacts.count) return;
+    ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
+    if (!contact || [self.service respondsToSelector:@selector(togglePinChatWithPeerID:completion:)] == NO) return;
+    self.contextContact = contact;
+    NSString *pinTitle = contact.pinned ? @"取消置顶" : @"置顶会话";
+    NSString *muteTitle = contact.muted ? @"关闭免打扰" : @"开启免打扰";
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:(contact.displayName.length > 0 ? contact.displayName : contact.username)
+                                                       delegate:self
+                                              cancelButtonTitle:@"取消"
+                                         destructiveButtonTitle:nil
+                                              otherButtonTitles:pinTitle, muteTitle, nil];
+    sheet.tag = kZCContactsActionSheetPinMute;
+    ZCShowActionSheet(sheet, self.view);
+}
+
+- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet.tag != kZCContactsActionSheetPinMute) return;
+    if (buttonIndex == actionSheet.cancelButtonIndex) return;
+    ZCContact *contact = self.contextContact;
+    id<ZCChatService> service = [self service];
+    if (!contact || !service) return;
+    ZCErrorCompletion done = ^(NSError *error) {
+        if (error) ZCShowAlert(@"操作失败", error.localizedDescription ?: @"请稍后重试");
+        else [self reloadContacts];
+    };
+    if (buttonIndex == 0) {
+        [service togglePinChatWithPeerID:contact.userID completion:done];
+    } else if (buttonIndex == 1) {
+        [service toggleMuteChatWithPeerID:contact.userID completion:done];
+    }
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

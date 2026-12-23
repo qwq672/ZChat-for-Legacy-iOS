@@ -19,6 +19,8 @@ static const NSInteger kZCActionSheetTagImageSource = 1;
 static const NSInteger kZCActionSheetTagMore = 2;
 static const NSInteger kZCActionSheetTagAvatarSource = 3;
 static const NSInteger kZCActionSheetTagMessage = 4;
+static const NSInteger kZCActionSheetTagGroupInvite = 5;
+static const NSInteger kZCActionSheetTagReportReason = 6;
 static const CGFloat kZCAttachmentFunctionPanelHeight = 70.0;
 static const CGFloat kZCAttachmentEmojiPanelHeight = 176.0;
 static const CGFloat kZCAttachmentVoicePanelHeight = 150.0;
@@ -117,6 +119,12 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, assign) BOOL initialLoadFinished;
 @property (nonatomic, assign) BOOL messageReloadScheduled;
 @property (nonatomic, strong) NSCache *rowHeightCache;
+@property (nonatomic, strong) NSDictionary *pendingInviteCard;
+@property (nonatomic, copy) NSString *reportMessageID;
+@property (nonatomic, strong) NSMutableSet *voiceTranscodeAttempted;
+@property (nonatomic, assign) BOOL voiceTranscodeInFlight;
+@property (nonatomic, copy) NSString *voiceSourceRawURL;
+@property (nonatomic, copy) NSString *voiceSourceMessageID;
 @end
 
 @implementation ZCChatViewController
@@ -178,6 +186,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     self.bannerLabel.textAlignment = NSTextAlignmentCenter;
     self.bannerLabel.text = @"连接已断开，正在重连…（可点右上角刷新）";
     [self.bannerView addSubview:self.bannerLabel];
+    self.voiceTranscodeAttempted = [NSMutableSet set];
     [self.view addSubview:self.bannerView];
 
     self.loadingView = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
@@ -256,6 +265,14 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(connectionDidChange:)
                                                  name:ZCServiceConnectionDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(connectionDidChange:)
+                                                 name:ZCServiceMuteStateDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(connectionDidChange:)
+                                                 name:ZCServiceContactsDidChangeNotification
                                                object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(keyboardWillShow:)
@@ -664,6 +681,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         return;
     }
     [self stopVoicePlayback];
+    self.voiceSourceRawURL = url;
+    self.voiceSourceMessageID = messageID;
 
     // 本地录音文件（自己刚发出的语音 / 离线演示）
     BOOL isRemote = [url hasPrefix:@"http://"] || [url hasPrefix:@"https://"] ||
@@ -722,6 +741,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (!player || error) {
         [self refreshVoiceStatesInVisibleCells];
         [ZCHUD showToastWithText:@"语音无法播放"];
+        [self attemptVoiceTranscodeForMessageID:messageID];
         return;
     }
     if (![self setAudioSessionCategory:AVAudioSessionCategoryPlayback options:0]) {
@@ -735,6 +755,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [[AVAudioSession sharedInstance] setActive:NO error:NULL];
         [self refreshVoiceStatesInVisibleCells];
         [ZCHUD showToastWithText:@"语音无法播放"];
+        [self attemptVoiceTranscodeForMessageID:messageID];
         return;
     }
     self.voicePlayer = player;
@@ -753,8 +774,57 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error {
     if (player != self.voicePlayer) return;
+    NSString *failedID = self.voicePlayingMessageID;
     [self stopVoicePlayback];
     [ZCHUD showToastWithText:@"语音播放失败"];
+    [self attemptVoiceTranscodeForMessageID:failedID];
+}
+
+// 官方 voice_transcode 播放兜底：网页端 webm/ogg 录音在本机 AVAudioPlayer 解码失败时转码重试一次。
+- (void)attemptVoiceTranscodeForMessageID:(NSString *)messageID {
+    if (messageID.length == 0 || self.voiceTranscodeInFlight) return;
+    if (![self.voiceSourceMessageID isEqualToString:messageID]) return;
+    NSString *raw = self.voiceSourceRawURL;
+    NSString *lower = [raw lowercaseString];
+    if (!([lower hasSuffix:@".webm"] || [lower hasSuffix:@".ogg"])) return;
+    if ([self.voiceTranscodeAttempted containsObject:messageID]) return;
+    id<ZCChatService> service = [self service];
+    if (!service || [service respondsToSelector:@selector(transcodeVoiceWithURL:completion:)] == NO) return;
+    [self.voiceTranscodeAttempted addObject:messageID];
+    self.voiceTranscodeInFlight = YES;
+    [ZCHUD showToastWithText:@"正在转换语音格式…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service transcodeVoiceWithURL:raw completion:^(NSString *voiceURL, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ZCChatViewController *strongSelf = [weakSelf object];
+            if (!strongSelf) return;
+            strongSelf.voiceTranscodeInFlight = NO;
+            if (error || voiceURL.length == 0) {
+                [ZCHUD showToastWithText:@"语音格式转换失败"];
+                return;
+            }
+            NSString *absolute = [ZCImageLoader absoluteImageURLStringForContent:voiceURL];
+            if (absolute.length == 0) return;
+            strongSelf.voiceSourceRawURL = voiceURL;
+            strongSelf.voiceLoadingMessageID = messageID;
+            [strongSelf refreshVoiceStatesInVisibleCells];
+            NSDictionary *headers = @{@"Accept": @"audio/*,*/*;q=0.8", @"Referer": @"https://zchat.appdoge.cn/"};
+            [[ZCHTTPClient sharedClient] GET:absolute headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *getError) {
+                ZCChatViewController *innerSelf = [weakSelf object];
+                if (!innerSelf) return;
+                BOOL ok = !getError && response.statusCode >= 200 && response.statusCode < 300 && data.length > 0;
+                if (ok) [innerSelf cacheVoiceData:data forAbsoluteURL:absolute];
+                if (![innerSelf.voiceLoadingMessageID isEqualToString:messageID]) return;
+                innerSelf.voiceLoadingMessageID = nil;
+                if (!ok) {
+                    [innerSelf refreshVoiceStatesInVisibleCells];
+                    [ZCHUD showToastWithText:@"转换后语音下载失败"];
+                    return;
+                }
+                [innerSelf playVoiceData:data messageID:messageID];
+            }];
+        });
+    }];
 }
 
 - (void)voiceHoldBegan {
@@ -1352,9 +1422,23 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     id<ZCChatService> service = [self service];
     NSString *mode = [ZCChatClient sharedClient].mode;
     BOOL show = NO;
-    if (service && [mode isEqualToString:ZCModeOnline] && !service.connected) {
+    NSString *bannerText = @"连接已断开，正在重连…（可点右上角刷新）";
+    BOOL groupBanned = NO;
+    for (ZCContact *contact in service.contacts) {
+        if ([contact.userID isEqualToString:self.peerID] && contact.banned) groupBanned = YES;
+    }
+    if (groupBanned) {
+        show = YES;
+        bannerText = @"该群聊已被封禁，无法发送消息";
+    } else if (service.accountMuted) {
+        show = YES;
+        bannerText = service.muteUntilText.length > 0
+            ? [NSString stringWithFormat:@"账号已被禁言 · 解除时间：%@", service.muteUntilText]
+            : @"账号已被禁言，暂时无法发送消息";
+    } else if (service && [mode isEqualToString:ZCModeOnline] && !service.connected) {
         show = YES;
     }
+    self.bannerLabel.text = bannerText;
     BOOL wasHidden = self.bannerView.hidden;
     self.bannerView.hidden = !show;
     if (show && wasHidden) {
@@ -1502,6 +1586,18 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (!service) {
         return;
     }
+    for (ZCContact *c in service.contacts) {
+        if ([c.userID isEqualToString:self.peerID] && c.banned) {
+            ZCShowAlert(@"无法发送", @"该群聊已被封禁");
+            return;
+        }
+    }
+    if (service.accountMuted) {
+        NSString *reason = service.muteReasonText.length > 0 ? [NSString stringWithFormat:@"\n原因：%@", service.muteReasonText] : @"";
+        NSString *until = service.muteUntilText.length > 0 ? service.muteUntilText : @"—";
+        ZCShowAlert(@"账号已被禁言", [NSString stringWithFormat:@"解除时间：%@%@", until, reason]);
+        return;
+    }
     NSString *text = self.textView.text;
     NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
@@ -1592,6 +1688,29 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet.tag == kZCActionSheetTagGroupInvite) {
+        NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+        NSDictionary *card = self.pendingInviteCard;
+        self.pendingInviteCard = nil;
+        if ([title isEqualToString:@"同意加入群聊"] && card) {
+            [self acceptGroupInviteCard:card];
+        }
+        return;
+    }
+    if (actionSheet.tag == kZCActionSheetTagReportReason) {
+        if (buttonIndex == actionSheet.cancelButtonIndex) return;
+        NSString *reason = [actionSheet buttonTitleAtIndex:buttonIndex] ?: @"";
+        id<ZCChatService> service = [self service];
+        NSString *mid = self.reportMessageID;
+        if (!service || mid.length == 0) return;
+        [ZCHUD showWithText:@"正在提交举报…"];
+        [service reportMessageWithID:mid chatType:(ZCIsGroupChatKey(self.peerID) ? @"group" : @"private") reason:reason completion:^(NSError *error) {
+            [ZCHUD hide];
+            if (error) ZCShowAlert(@"举报失败", error.localizedDescription ?: @"请稍后重试");
+            else [ZCHUD showToastWithText:@"举报已提交"];
+        }];
+        return;
+    }
     if (actionSheet.tag == kZCActionSheetTagMessage) {
         if (buttonIndex != actionSheet.cancelButtonIndex) {
             [self handleMessageActionWithTitle:[actionSheet buttonTitleAtIndex:buttonIndex]];
@@ -1754,6 +1873,12 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         return;
     }
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    NSDictionary *inviteCard = message.recalled ? nil : ZCGroupInviteCardDictionary(message.text);
+    if (inviteCard) {
+        [self.view endEditing:YES];
+        [self openGroupInviteCard:inviteCard];
+        return;
+    }
     NSDictionary *juboCard = message.recalled ? nil : ZCJuboCardDictionary(message.text);
     if (juboCard) {
         [self.view endEditing:YES];
@@ -2124,6 +2249,47 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.textView becomeFirstResponder];
 }
 
+- (void)openGroupInviteCard:(NSDictionary *)card {
+    NSString *gidString = [NSString stringWithFormat:@"%@", card[@"gid"] ?: @0];
+    NSString *name = ZCStringValue(card[@"name"]);
+    if (name.length == 0) name = @"群聊";
+    NSString *groupKey = ZCGroupChatKey(gidString);
+    id<ZCChatService> service = [self service];
+    for (ZCContact *contact in service.contacts) {
+        if ([contact.userID isEqualToString:groupKey] && contact.isMember) {
+            ZCShowAlert(@"已在群聊中", [NSString stringWithFormat:@"你已经在群聊「%@」中", name]);
+            return;
+        }
+    }
+    self.pendingInviteCard = card;
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:(ZCStringValue(card[@"from_name"]).length > 0 ? [NSString stringWithFormat:@"%@ 邀请你加入群聊", ZCStringValue(card[@"from_name"])] : @"邀请你加入群聊")
+                                                        delegate:self
+                                               cancelButtonTitle:@"取消"
+                                          destructiveButtonTitle:nil
+                                               otherButtonTitles:@"同意加入群聊", @"拒绝", nil];
+    sheet.tag = kZCActionSheetTagGroupInvite;
+    ZCShowActionSheet(sheet, self.view);
+}
+
+- (void)acceptGroupInviteCard:(NSDictionary *)card {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    NSString *gid = [NSString stringWithFormat:@"%@", card[@"gid"] ?: @0];
+    [ZCHUD showWithText:@"正在加入群聊…"];
+    [service acceptGroupInviteWithGroupID:gid completion:^(ZCContact *group, BOOL already, NSError *error) {
+        [ZCHUD hide];
+        if (error) {
+            ZCShowAlert(@"加入群聊失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        if (already) {
+            ZCShowAlert(@"提示", @"你已经在群里了");
+            return;
+        }
+        [ZCHUD showToastWithText:@"已加入群聊"];
+    }];
+}
+
 #pragma mark - Message actions
 
 - (void)messageCellDidLongPress:(ZCMessageCell *)cell {
@@ -2164,13 +2330,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             }
         }
     }
-    BOOL canCopy = ([message.msgType isEqualToString:@"text"] || [message.msgType isEqualToString:@"emoji"]) &&
+    BOOL isCardMessage = ZCJuboCardDictionary(message.text) != nil || ZCMiniAppCardDictionary(message.text) != nil ||
+                         ZCGroupInviteCardDictionary(message.text) != nil;
+    BOOL canCopy = !isCardMessage && ([message.msgType isEqualToString:@"text"] || [message.msgType isEqualToString:@"emoji"]) &&
                    [message.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0;
     BOOL isImage = [message.msgType isEqualToString:@"image"];
+    BOOL canReport = !outgoing && [message.messageID longLongValue] > 0;
 
     NSMutableArray *buttons = [NSMutableArray array];
     if (canCopy) [buttons addObject:@"复制"];
     if (isImage) [buttons addObject:@"保存图片"];
+    if (canReport) [buttons addObject:@"举报"];
     if (buttons.count == 0 && !canRecall) {
         return;
     }
@@ -2213,6 +2383,17 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     }
     if ([title isEqualToString:@"保存图片"]) {
         [self saveMessageImageToLibrary:message];
+        return;
+    }
+    if ([title isEqualToString:@"举报"]) {
+        self.reportMessageID = message.messageID;
+        UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"选择举报理由"
+                                                            delegate:self
+                                                   cancelButtonTitle:@"取消"
+                                              destructiveButtonTitle:nil
+                                                   otherButtonTitles:@"垃圾广告", @"诈骗或诱导分享", @"辱骂或人身攻击", @"其他违规内容", nil];
+        sheet.tag = kZCActionSheetTagReportReason;
+        ZCShowActionSheet(sheet, self.view);
         return;
     }
     if ([title isEqualToString:@"撤回"]) {

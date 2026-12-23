@@ -527,6 +527,53 @@ NSDictionary *ZCMiniAppCardDictionary(NSString *text) {
     return @{@"rid": rid, @"name": name, @"intro": intro, @"kind": kind, @"logo": logo, @"views": @(views)};
 }
 
+NSDictionary *ZCGroupInviteCardDictionary(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || [text rangeOfString:@"__zchat_group_invite"].location == NSNotFound) {
+        return nil;
+    }
+    id object = ZCJSONParseData([text dataUsingEncoding:NSUTF8StringEncoding]);
+    if (![object isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *dict = (NSDictionary *)object;
+    if ([dict[@"__zchat_group_invite"] integerValue] != 1) return nil;
+    NSInteger gid = [dict[@"gid"] integerValue];
+    if (gid <= 0) return nil;
+    NSString *name = ZCStringValue(dict[@"name"]);
+    if (name.length > 30) name = [name substringToIndex:30];
+    NSString *avatar = ZCStringValue(dict[@"avatar"]);
+    if (avatar.length > 200) avatar = [avatar substringToIndex:200];
+    NSString *fromName = ZCStringValue(dict[@"from_name"]);
+    if (fromName.length > 20) fromName = [fromName substringToIndex:20];
+    return @{
+        @"gid": @(gid),
+        @"name": name,
+        @"avatar": avatar,
+        @"members": @([dict[@"members"] integerValue]),
+        @"from": @([dict[@"from"] integerValue]),
+        @"from_name": fromName
+    };
+}
+
+static NSString *ZCSpecialCareDefaultsKey(NSString *accountID) {
+    return [NSString stringWithFormat:@"zchat.specialCare.%@", accountID.length > 0 ? accountID : @"default"];
+}
+
+BOOL ZCIsSpecialCareUserForAccount(NSString *userID, NSString *accountID) {
+    if (userID.length == 0) return NO;
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:ZCSpecialCareDefaultsKey(accountID)];
+    return [arr isKindOfClass:[NSArray class]] && [arr containsObject:userID];
+}
+
+void ZCSetSpecialCareUserForAccount(NSString *userID, NSString *accountID, BOOL enabled) {
+    if (userID.length == 0) return;
+    NSString *key = ZCSpecialCareDefaultsKey(accountID);
+    NSArray *arr = [[NSUserDefaults standardUserDefaults] arrayForKey:key];
+    NSMutableArray *list = [arr isKindOfClass:[NSArray class]] ? [arr mutableCopy] : [NSMutableArray array];
+    [list removeObject:userID];
+    if (enabled) [list addObject:userID];
+    [[NSUserDefaults standardUserDefaults] setObject:[list copy] forKey:key];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 NSString *ZCMiniAppCardJSONForApp(NSDictionary *app) {
     if (![app isKindOfClass:[NSDictionary class]]) return nil;
     NSString *rid = ZCStringValue(app[@"rid"]);
@@ -617,6 +664,10 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
     }
     if ([msgType isEqualToString:@"emoji"]) {
         return ZCLegacyEmojiDisplayText(text);
+    }
+    NSDictionary *inviteCard = ZCGroupInviteCardDictionary(text);
+    if (inviteCard) {
+        return [NSString stringWithFormat:@"[群邀请] %@", inviteCard[@"name"]];
     }
     NSDictionary *miniCard = ZCMiniAppCardDictionary(text);
     if (miniCard) {

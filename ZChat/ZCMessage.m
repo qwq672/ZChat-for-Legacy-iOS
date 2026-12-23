@@ -69,6 +69,7 @@
     if (juboCard) return [self previewText];
     NSDictionary *miniCard = ZCMiniAppCardDictionary(self.text);
     if (miniCard) return [self previewText];
+    if (ZCGroupInviteCardDictionary(self.text)) return [self previewText];
     if (ZCAppDogeAppURLString(self.text, self.msgType)) {
         return ZCAppDogeAppName(self.text, self.msgType);
     }

@@ -12,6 +12,7 @@ static const NSInteger kZCUserAlertRemark = 2;
 static const NSInteger kZCUserAlertDeleteFriend = 3;
 static const NSInteger kZCUserAlertRemoveMember = 4;
 static const NSInteger kZCUserAlertToggleAdmin = 5;
+static const NSInteger kZCUserAlertExtendCare = 6;
 
 @interface ZCFriendInfoViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, copy) NSString *userID;
@@ -215,7 +216,7 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
         if ([self isOfficial]) {
             return @[@"发送消息"];
         }
-        return @[@"发送消息", @"修改备注名"];
+        return @[@"发送消息", @"修改备注名", @"特别关心", @"特别关心剩余次数"];
     }
     return @[@"添加好友"];
 }
@@ -305,11 +306,20 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
     }
     if (indexPath.section == 0) {
         NSArray *rows = [self actionRows];
-        [cell configureWithTitle:rows[(NSUInteger)indexPath.row]
+        NSString *title = rows[(NSUInteger)indexPath.row];
+        BOOL isCareRow = [title isEqualToString:@"特别关心"];
+        BOOL isCareCountRow = [title isEqualToString:@"特别关心剩余次数"];
+        NSString *rightText = nil;
+        if (isCareRow) {
+            rightText = ZCIsSpecialCareUserForAccount(self.userID, [self service].currentUserID) ? @"已开启" : @"未开启";
+        } else if (isCareCountRow) {
+            rightText = [NSString stringWithFormat:@"%ld 次", (long)[self service].carePushCount];
+        }
+        [cell configureWithTitle:title
                         subtitle:nil
                       avatarPath:nil
                       avatarName:nil
-                       rightText:nil
+                       rightText:rightText
                       rightColor:nil
                      showChevron:YES
                      destructive:NO];
@@ -348,6 +358,10 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
             [self editRemark];
         } else if ([title isEqualToString:@"添加好友"]) {
             [self addFriend];
+        } else if ([title isEqualToString:@"特别关心"]) {
+            [self toggleSpecialCare];
+        } else if ([title isEqualToString:@"特别关心剩余次数"]) {
+            [self confirmExtendCarePushes];
         }
     } else if (indexPath.section == 1) {
         NSString *title = [self managementRows][(NSUInteger)indexPath.row];
@@ -379,6 +393,29 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
     field.text = text ?: @"";
     field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     field.autocorrectionType = UITextAutocorrectionTypeNo;
+    [alert show];
+}
+
+- (void)toggleSpecialCare {
+    id<ZCChatService> service = [self service];
+    NSString *uid = self.userID ?: @"";
+    BOOL next = !ZCIsSpecialCareUserForAccount(uid, service.currentUserID);
+    ZCSetSpecialCareUserForAccount(uid, service.currentUserID, next);
+    [self.tableView reloadData];
+    [ZCHUD showToastWithText:next ? @"已设为特别关心" : @"已取消特别关心"];
+}
+
+- (void)confirmExtendCarePushes {
+    id<ZCChatService> service = [self service];
+    NSInteger cost = service.careExtendCost > 0 ? service.careExtendCost : 30;
+    NSString *msg = [NSString stringWithFormat:@"消耗 %ld Z积分，增加 10 次特别关心推送。\n你当前有 %ld Z积分。",
+                     (long)cost, (long)service.zPointsBalance];
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"增加推送次数"
+                                                    message:msg
+                                                   delegate:self
+                                          cancelButtonTitle:@"取消"
+                                          otherButtonTitles:@"确认", nil];
+    alert.tag = kZCUserAlertExtendCare;
     [alert show];
 }
 
@@ -471,6 +508,17 @@ static const NSInteger kZCUserAlertToggleAdmin = 5;
                 return;
             }
             [self.navigationController popViewControllerAnimated:YES];
+        }];
+    } else if (alertView.tag == kZCUserAlertExtendCare) {
+        [ZCHUD showWithText:@"正在续费…"];
+        [service extendCarePushesWithCompletion:^(NSError *error) {
+            [ZCHUD hide];
+            if (error) {
+                ZCShowAlert(@"续费失败", error.localizedDescription ?: @"Z积分不足或网络异常");
+                return;
+            }
+            [self.tableView reloadData];
+            [ZCHUD showToastWithText:[NSString stringWithFormat:@"已增加 10 次，剩余 %ld 次", (long)service.carePushCount]];
         }];
     } else if (alertView.tag == kZCUserAlertToggleAdmin) {
         BOOL admin = ![self.memberRole isEqualToString:@"admin"];

@@ -33,7 +33,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL appCard = !recalled && ZCAppDogeAppURLString(message.text, message.msgType).length > 0;
     BOOL juboCard = !recalled && ZCJuboCardDictionary(message.text) != nil;
     BOOL miniCard = !recalled && ZCMiniAppCardDictionary(message.text) != nil;
-    appCard = appCard || juboCard || miniCard;
+    BOOL inviteCard = !recalled && ZCGroupInviteCardDictionary(message.text) != nil;
+    appCard = appCard || juboCard || miniCard || inviteCard;
     BOOL voice = !recalled && !image && ZCIsVoiceMessage(message.msgType, message.text);
     CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
@@ -547,10 +548,37 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL isJuboCard = juboCard != nil;
     NSDictionary *miniCard = message.recalled ? nil : ZCMiniAppCardDictionary(message.text);
     BOOL isMiniCard = miniCard != nil;
-    BOOL showCard = isAppCard || isJuboCard || isMiniCard;
+    NSDictionary *inviteCard = message.recalled ? nil : ZCGroupInviteCardDictionary(message.text);
+    BOOL isInviteCard = inviteCard != nil;
+    BOOL showCard = isAppCard || isJuboCard || isMiniCard || isInviteCard;
     BOOL isVoice = !message.recalled && !isImage && !showCard && ZCIsVoiceMessage(message.msgType, message.text);
     self.appCardView.hidden = !showCard;
-    if (isJuboCard) {
+    if (isInviteCard) {
+        NSString *invName = ZCStringValue(inviteCard[@"name"]);
+        NSString *invAvatar = ZCStringValue(inviteCard[@"avatar"]);
+        NSString *fromName = ZCStringValue(inviteCard[@"from_name"]);
+        self.appIconLabel.backgroundColor = ZCColorFromHex(0x576B95);
+        self.appIconLabel.text = ZCInitialForName(invName.length > 0 ? invName : @"群");
+        self.appNameLabel.text = invName.length > 0 ? invName : @"群聊";
+        self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+        self.appSubtitleLabel.text = fromName.length > 0 ? [NSString stringWithFormat:@"%@ 邀请你加入群聊", fromName] : @"邀请你加入群聊";
+        self.appSubtitleLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.82] : ZCMutedTextColor();
+        self.appIconImageView.image = nil;
+        self.appIconImageView.hidden = YES;
+        self.appIconLabel.hidden = NO;
+        NSString *requestKey = [NSString stringWithFormat:@"invite:%@:%@", message.messageID ?: @"", invAvatar ?: @""];
+        self.currentAppIconPath = requestKey;
+        if (invAvatar.length > 0) {
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+            [[ZCImageLoader sharedLoader] loadImageForContent:invAvatar maxPixelSize:96.0 completion:^(UIImage *image) {
+                ZCMessageCell *strongSelf = [weakSelf object];
+                if (!strongSelf || ![strongSelf.currentAppIconPath isEqualToString:requestKey] || !image) return;
+                strongSelf.appIconImageView.image = image;
+                strongSelf.appIconImageView.hidden = NO;
+                strongSelf.appIconLabel.hidden = YES;
+            }];
+        }
+    } else if (isJuboCard) {
         NSString *preview = ZCJuboExcerpt(juboCard[@"preview"], 40);
         self.appIconLabel.backgroundColor = [UIColor colorWithRed:0.95 green:0.55 blue:0.18 alpha:1.0];
         self.appIconLabel.text = @"博";

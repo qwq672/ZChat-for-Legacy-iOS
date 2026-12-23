@@ -31,6 +31,7 @@
 @property (nonatomic, assign) BOOL queuedServerMessage;
 @property (nonatomic, strong) NSMutableArray *juboPosts;
 @property (nonatomic, assign) BOOL mockCheckinToday;
+@property (nonatomic, assign) NSInteger mockCarePushCount;
 @property (nonatomic, assign) NSInteger mockCheckinStreak;
 @end
 
@@ -1239,4 +1240,66 @@ static char kZCMockJuboCommentsKey;
     return nil; // 演示模式无公告
 }
 
+
+#pragma mark - 官方同步补充功能（演示桩）
+
+- (BOOL)accountMuted { return NO; }
+- (NSString *)muteUntilText { return nil; }
+- (NSString *)muteReasonText { return nil; }
+- (NSInteger)carePushCount { return _mockCarePushCount > 0 ? _mockCarePushCount : 10; }
+- (NSInteger)careExtendCost { return 30; }
+
+- (void)acceptGroupInviteWithGroupID:(NSString *)groupID completion:(ZCInviteAcceptCompletion)completion {
+    if (completion) completion(nil, NO, ZCMakeError(ZCChatServiceErrorInvalidInput, @"离线演示模式不支持群邀请"));
+}
+
+- (void)toggleGroupAllowAllJoinWithID:(NSString *)groupID completion:(ZCErrorCompletion)completion {
+    if (completion) completion(ZCMakeError(ZCChatServiceErrorInvalidInput, @"离线演示模式不支持此操作"));
+}
+
+- (void)togglePinChatWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    [self mockToggleContactFlag:@"pinned" forPeerID:peerID];
+    if (completion) completion(nil);
+}
+
+- (void)toggleMuteChatWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion {
+    [self mockToggleContactFlag:@"muted" forPeerID:peerID];
+    if (completion) completion(nil);
+}
+
+- (void)mockToggleContactFlag:(NSString *)flag forPeerID:(NSString *)peerID {
+    for (ZCContact *contact in self.contacts) {
+        if ([contact.userID isEqualToString:peerID]) {
+            if ([flag isEqualToString:@"pinned"]) contact.pinned = !contact.pinned;
+            else contact.muted = !contact.muted;
+            break;
+        }
+    }
+    self.contacts = [[self.contacts sortedArrayUsingComparator:^NSComparisonResult(ZCContact *a, ZCContact *b) {
+        if (a.pinned != b.pinned) return a.pinned ? NSOrderedAscending : NSOrderedDescending;
+        return 0;
+    }] copy];
+    [self notifyContactsChanged];
+}
+
+- (void)reportMessageWithID:(NSString *)messageID chatType:(NSString *)chatType reason:(NSString *)reason completion:(ZCErrorCompletion)completion {
+    if (completion) completion(nil);
+}
+
+- (void)transcodeVoiceWithURL:(NSString *)voiceURL completion:(ZCVoiceTranscodeCompletion)completion {
+    if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"离线演示模式不支持语音转码"));
+}
+
+- (void)uploadMiniAppLogoData:(NSData *)jpegData rid:(NSString *)rid completion:(ZCMiniAppLogoCompletion)completion {
+    if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"离线演示模式不支持上传 Logo"));
+}
+
+- (void)publishMiniAppWithName:(NSString *)name intro:(NSString *)intro kind:(NSString *)kind html:(NSString *)html logoData:(NSData *)logoData completion:(ZCErrorCompletion)completion {
+    [self publishMiniAppWithName:name intro:intro kind:kind html:html completion:completion];
+}
+
+- (void)extendCarePushesWithCompletion:(ZCErrorCompletion)completion {
+    _mockCarePushCount = [self carePushCount] + 10;
+    if (completion) completion(nil);
+}
 @end

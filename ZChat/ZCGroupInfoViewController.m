@@ -8,6 +8,7 @@
 #import "ZCListCell.h"
 #import "ZCImageLoader.h"
 #import "ZCLegacyTextInputAlertView.h"
+#import "ZCJuboShareViewController.h"
 
 static const NSInteger kZCGroupAlertRename = 301;
 static const NSInteger kZCGroupAlertAnnouncement = 302;
@@ -259,7 +260,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     if (![self isMember]) {
         return @[@"加入群聊"];
     }
-    return @[@"进入群聊"];
+    return @[@"进入群聊", @"邀请好友加入群聊"];
 }
 
 - (NSArray *)managementRows {
@@ -272,6 +273,7 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     if ([self isAdmin]) {
         [rows addObject:@"修改群公告"];
     }
+    [rows addObject:@"允许所有人直接入群"];
     return rows;
 }
 
@@ -371,11 +373,13 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
                      showChevron:YES
                      destructive:NO];
     } else if (indexPath.section == 1) {
-        [cell configureWithTitle:[self managementRows][(NSUInteger)indexPath.row]
+        NSString *title = [self managementRows][(NSUInteger)indexPath.row];
+        BOOL isJoinRow = [title isEqualToString:@"允许所有人直接入群"];
+        [cell configureWithTitle:title
                         subtitle:nil
                       avatarPath:nil
                       avatarName:nil
-                       rightText:nil
+                       rightText:(isJoinRow ? (self.group.allowAllJoin ? @"已开启" : @"已关闭") : nil)
                       rightColor:nil
                      showChevron:YES
                      destructive:NO];
@@ -425,6 +429,8 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
         if ([title isEqualToString:@"进入群聊"]) {
             ZCChatViewController *chat = [[ZCChatViewController alloc] initWithPeerID:self.groupKey peerName:self.group.displayName];
             [self.navigationController pushViewController:chat animated:YES];
+        } else if ([title isEqualToString:@"邀请好友加入群聊"]) {
+            [self inviteFriendsTapped];
         } else {
             [self joinGroupTapped];
         }
@@ -436,6 +442,8 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             [self renameGroupTapped];
         } else if ([title isEqualToString:@"修改群公告"]) {
             [self announcementTapped];
+        } else if ([title isEqualToString:@"允许所有人直接入群"]) {
+            [self toggleAllowAllJoinTapped];
         }
     } else if (indexPath.section == 2) {
         NSInteger displayed = [self displayedMemberCount];
@@ -461,6 +469,63 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             [self confirmLeave];
         }
     }
+}
+
+- (void)inviteFriendsTapped {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    NSInteger gid = [self.groupID longLongValue];
+    if (gid <= 0) {
+        ZCShowAlert(@"无法邀请", @"群信息无效，请稍后重试");
+        return;
+    }
+    NSString *name = self.group.username ?: self.fallbackName ?: @"群聊";
+    if (name.length > 30) name = [name substringToIndex:30];
+    NSString *avatar = self.group.avatarPath ?: @"";
+    if (avatar.length > 200) avatar = [avatar substringToIndex:200];
+    NSString *fromName = service.currentUsername ?: @"";
+    if (fromName.length > 20) fromName = [fromName substringToIndex:20];
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    [fmt setDateFormat:@"yyyy-MM-dd HH:mm:ss"];
+    NSString *nowStr = [fmt stringFromDate:[NSDate date]];
+    NSDictionary *card = @{
+        @"__zchat_group_invite": @1,
+        @"gid": @(gid),
+        @"name": name,
+        @"avatar": avatar,
+        @"members": @((NSInteger)MAX((NSInteger)self.group.memberCount, (NSInteger)self.members.count)),
+        @"from": @([service.currentUserID integerValue]),
+        @"from_name": fromName,
+        @"at": nowStr ?: @""
+    };
+    NSData *data = ZCJSONSerializeObject(card);
+    NSString *json = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    if (!json) {
+        ZCShowAlert(@"无法邀请", @"群邀请卡片生成失败");
+        return;
+    }
+    ZCJuboShareViewController *picker = [[ZCJuboShareViewController alloc] initWithCardJSON:json title:@"发送群邀请"];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+    ZCApplyNavigationBarAppearance(nav.navigationBar);
+    ZCPresentModalController(self, nav, YES);
+}
+
+- (void)toggleAllowAllJoinTapped {
+    id<ZCChatService> service = [self service];
+    if (!service || self.groupID.length == 0) return;
+    [ZCHUD showWithText:@"正在设置…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service toggleGroupAllowAllJoinWithID:self.groupID completion:^(NSError *error) {
+        [ZCHUD hide];
+        ZCGroupInfoViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        if (error) {
+            ZCShowAlert(@"设置失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        [strongSelf refreshGroup];
+        [strongSelf.tableView reloadData];
+    }];
 }
 
 - (void)joinGroupTapped {
