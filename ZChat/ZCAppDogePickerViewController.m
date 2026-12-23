@@ -348,7 +348,6 @@ static NSString *ZCAppDogeUpdateShortText(NSDictionary *app) {
     self.searchBar.placeholder = @"搜索软件名称或关键词";
     self.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.searchBar.returnKeyType = UIReturnKeySearch;
     self.searchBar.delegate = self;
     [self.searchHeaderView addSubview:self.searchBar];
     self.searchHeaderLine = [[UIView alloc] initWithFrame:CGRectZero];
