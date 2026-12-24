@@ -1139,6 +1139,15 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                         forState:UIControlStateNormal];
     }
     [self updateAttachmentPanelAppearance];
+    self.textFieldBackgroundView.image = ZCQQAIOInputBackgroundImage();
+    self.sendButton.backgroundColor = [UIColor clearColor];
+    [self.sendButton setBackgroundImage:ZCQQBlueButtonBackgroundImage() forState:UIControlStateNormal];
+    self.sendButton.layer.cornerRadius = 6.0;
+    self.sendButton.layer.borderWidth = 0.0;
+    self.plusButton.backgroundColor = [UIColor clearColor];
+    self.plusButton.layer.borderWidth = 0.0;
+    self.plusButton.layer.cornerRadius = 4.0;
+    [self.plusButton setImage:[UIImage imageNamed:@"qq_aio_face"] forState:UIControlStateNormal];
     ZCQQApplySkinBackgroundToTableView(self.tableView);
     [self.tableView reloadData];
 }

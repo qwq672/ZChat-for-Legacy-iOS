@@ -17,6 +17,8 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 @property (nonatomic, strong) UIBarButtonItem *loginButton;
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIImageView *qqBgView;
+@property (nonatomic, strong) UIImageView *penguinImageView;
+@property (nonatomic, strong) UIImageView *wordmarkImageView;
 @property (nonatomic, strong) UIView *formCard;
 @property (nonatomic, strong) UIView *accountRow;
 @property (nonatomic, strong) UIView *passwordRow;
@@ -95,6 +97,15 @@ static const CGFloat kZCLoginRowHeight = 46.0;
     self.scrollView.backgroundColor = [UIColor clearColor];
     self.scrollView.alwaysBounceVertical = YES;
     [self.view addSubview:self.scrollView];
+
+    self.penguinImageView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"qq_penguin"]];
+    self.penguinImageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.penguinImageView.backgroundColor = [UIColor clearColor];
+    [self.scrollView addSubview:self.penguinImageView];
+    self.wordmarkImageView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"qq_wordmark"]];
+    self.wordmarkImageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.wordmarkImageView.backgroundColor = [UIColor clearColor];
+    [self.scrollView addSubview:self.wordmarkImageView];
 
     self.formCard = [[UIView alloc] init];
     [self.scrollView addSubview:self.formCard];
@@ -299,7 +310,9 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 
     CGFloat cardW = MIN(width - 28.0, 520.0);
     CGFloat cardX = floor((width - cardW) / 2.0);
-    CGFloat y = 24.0;
+    self.penguinImageView.frame = CGRectMake(floor((width - 108.0) / 2.0), 14.0, 108.0, 102.0);
+    self.wordmarkImageView.frame = CGRectMake(floor((width - 124.0) / 2.0), 114.0, 124.0, 46.0);
+    CGFloat y = 174.0;
     CGFloat cardH = self.onlineMode ? (kZCLoginRowHeight * 2.0) : kZCLoginRowHeight;
     self.formCard.frame = CGRectMake(cardX, y, cardW, cardH);
 

@@ -12,13 +12,13 @@
 #import "ZCDevicesViewController.h"
 #import "ZCLegacyTextInputAlertView.h"
 #import "ZCQQTheme.h"
+#import "ZCQQSkinPickerViewController.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
 static const NSInteger kZCSettingsAlertUsername = 103;
 static const NSInteger kZCSettingsActionSheetAvatar = 201;
 static const NSInteger kZCSettingsActionSheetFeedback = 202;
-static const NSInteger kZCSettingsActionSheetQQSkin = 204;
 
 static NSString *ZCInvisibleUntilString(NSDate *date, BOOL invisible) {
     if (!invisible) return @"未开启";
@@ -122,11 +122,11 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     self.chevronLabel.hidden = YES;
     self.valueLabel.hidden = YES;
     self.valueLabel.text = @"";
-    self.titleLabel.textColor = ZCTextColor();
-    self.valueLabel.textColor = ZCMutedTextColor();
-    self.chevronLabel.textColor = ZCMutedTextColor();
-    self.backgroundColor = ZCSurfaceColor();
-    self.contentView.backgroundColor = ZCSurfaceColor();
+    BOOL night = ZCQQIsNightSkin();
+    self.titleLabel.textColor = night ? [UIColor colorWithWhite:0.94 alpha:1.0] : ZCTextColor();
+    self.valueLabel.textColor = night ? [UIColor colorWithWhite:0.70 alpha:1.0] : ZCMutedTextColor();
+    self.chevronLabel.textColor = night ? [UIColor colorWithWhite:0.70 alpha:1.0] : ZCMutedTextColor();
+    ZCQQApplyCellAppearance(self);
     [self.switchView removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
 }
 
@@ -415,6 +415,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
+    ZCQQApplySkinBackgroundToTableView(self.tableView);
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     [self.tableView reloadData];
 }
@@ -475,6 +476,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     label.font = [UIFont systemFontOfSize:12.0];
     label.text = title;
     [view addSubview:label];
+    ZCQQApplyBuddyTeamHeaderToView(view, label);
     return view;
 }
 
@@ -596,16 +598,8 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row == 3) {
-            UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"选择 QQ 主题皮肤"
-                                                             delegate:self
-                                                    cancelButtonTitle:@"取消"
-                                               destructiveButtonTitle:nil
-                                                    otherButtonTitles:nil];
-            for (NSInteger i = 0; i < 4; i++) {
-                [sheet addButtonWithTitle:ZCQQSkinName(i)];
-            }
-            sheet.tag = kZCSettingsActionSheetQQSkin;
-            ZCShowActionSheet(sheet, self.view);
+            ZCQQSkinPickerViewController *picker = [[ZCQQSkinPickerViewController alloc] init];
+            [self.navigationController pushViewController:picker animated:YES];
         }
         return;
     } else if (indexPath.section == 2) {
@@ -713,13 +707,6 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     if (buttonIndex < 0 || buttonIndex >= actionSheet.numberOfButtons) return;
-    if (actionSheet.tag == kZCSettingsActionSheetQQSkin) {
-        if (buttonIndex < 4) {
-            ZCSetQQCurrentSkin(buttonIndex);
-            [self.tableView reloadData];
-        }
-        return;
-    }
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
     if (actionSheet.tag == 203) {
         NSInteger hours = 0;

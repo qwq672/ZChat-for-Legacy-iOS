@@ -1,4 +1,5 @@
 #import "ZCAddressBookViewController.h"
+#import "ZCQQTheme.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
@@ -116,6 +117,7 @@
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
+    ZCQQApplySkinBackgroundToTableView(self.tableView);
     self.searchButton.backgroundColor = ZCSurfaceColor();
     self.searchButton.layer.borderColor = ZCSeparatorColor().CGColor;
     [self.searchButton setTitleColor:ZCMutedTextColor() forState:UIControlStateNormal];
@@ -198,6 +200,7 @@
     label.font = [UIFont systemFontOfSize:12.0];
     label.text = (section == 0) ? @"好友" : @"群聊";
     [view addSubview:label];
+    ZCQQApplyBuddyTeamHeaderToView(view, label);
     return view;
 }
 

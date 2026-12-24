@@ -1,4 +1,5 @@
 #import "ZCDiscoverViewController.h"
+#import "ZCQQTheme.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
@@ -80,6 +81,7 @@
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
     self.emptyLabel.textColor = ZCMutedTextColor();
+    ZCQQApplySkinBackgroundToTableView(self.tableView);
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     [self.tableView reloadData];
 }
@@ -184,7 +186,7 @@
     cell.textLabel.text = site[@"title"];
     cell.textLabel.textColor = ZCTextColor();
     cell.textLabel.font = [UIFont systemFontOfSize:16.0];
-    cell.backgroundColor = ZCSurfaceColor();
+    ZCQQApplyCellAppearance(cell);
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -241,6 +243,7 @@
 - (void)applyTheme {
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
+    ZCQQApplySkinBackgroundToTableView(self.tableView);
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
     ZCApplyTabBarAppearance(self.tabBarController.tabBar);
     [self.tableView reloadData];

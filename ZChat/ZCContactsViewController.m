@@ -1,4 +1,5 @@
 #import "ZCContactsViewController.h"
+#import "ZCQQTheme.h"
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
@@ -278,6 +279,7 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
 - (void)applyThemeReloading:(BOOL)reload {
     self.view.backgroundColor = ZCLightBackgroundColor();
     self.tableView.separatorColor = ZCSeparatorColor();
+    ZCQQApplySkinBackgroundToTableView(self.tableView);
     [self.pullHeader applyTheme];
     self.statusLabel.textColor = ZCMutedTextColor();
     self.emptyLabel.textColor = ZCMutedTextColor();

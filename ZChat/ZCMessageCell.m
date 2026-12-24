@@ -506,7 +506,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 - (void)configureVoiceContentWithMessage:(ZCMessage *)message outgoing:(BOOL)outgoing {
     NSDictionary *info = ZCParseVoiceContent(message.text);
     NSString *url = info[@"url"];
-    UIColor *voiceColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+    UIColor *voiceColor = (outgoing || ZCQQIsNightSkin()) ? [UIColor whiteColor] : ZCTextColor();
     self.voicePlayLabel.textColor = voiceColor;
     self.voiceDurationLabel.textColor = voiceColor;
     self.voiceBarsLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : ZCMutedTextColor();
@@ -808,7 +808,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         if (message.recalled) {
             self.messageLabel.textColor = ZCMutedTextColor();
         } else {
-            self.messageLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+            self.messageLabel.textColor = (outgoing || ZCQQIsNightSkin()) ? [UIColor colorWithWhite:0.96 alpha:1.0] : ZCTextColor();
         }
     }
 

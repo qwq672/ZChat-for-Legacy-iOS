@@ -2,6 +2,7 @@
 #import "ZCUI.h"
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
+#import "ZCQQTheme.h"
 
 @interface ZCListCell ()
 @property (nonatomic, strong) UILabel *chevronLabel;
@@ -72,12 +73,14 @@
                 rightColor:(UIColor *)rightColor
                showChevron:(BOOL)showChevron
                destructive:(BOOL)destructive {
-    self.backgroundColor = ZCSurfaceColor();
-    self.contentView.backgroundColor = ZCSurfaceColor();
-    self.titleLabel.textColor = destructive ? ZCWarningRedColor() : ZCTextColor();
-    self.subtitleLabel.textColor = ZCMutedTextColor();
-    self.rightLabel.textColor = rightColor ?: ZCMutedTextColor();
-    self.chevronLabel.textColor = ZCMutedTextColor();
+    ZCQQApplyCellAppearance(self);
+    BOOL night = ZCQQIsNightSkin();
+    UIColor *primaryText = night ? [UIColor colorWithWhite:0.94 alpha:1.0] : ZCTextColor();
+    UIColor *secondaryText = night ? [UIColor colorWithWhite:0.70 alpha:1.0] : ZCMutedTextColor();
+    self.titleLabel.textColor = destructive ? ZCWarningRedColor() : primaryText;
+    self.subtitleLabel.textColor = secondaryText;
+    self.rightLabel.textColor = night ? (rightText.length > 0 && rightColor != ZCMutedTextColor() ? rightColor : secondaryText) : (rightColor ?: ZCMutedTextColor());
+    self.chevronLabel.textColor = secondaryText;
 
     self.titleLabel.text = title ?: @"";
     self.subtitleLabel.text = subtitle ?: @"";

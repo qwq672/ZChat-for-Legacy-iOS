@@ -4,10 +4,15 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
-## v261224-qq1（QQ 主题独立分支 / Pre-release）
+## v261224-qq2（QQ 主题独立分支 / Pre-release）
 - 独立安装包形态（Bundle ID `com.zchat.legacy.qq`，显示名 `ZChat QQ`，可与正式版 ZChat 并存安装），默认启用 QQ 风格外观
 - 原版切图气泡九宫格拉伸（己方蓝渐变、对方白渐变）+ 加粗字体测量同步 + 给尾巴留出的内边距；图片消息套用 QQ 原版 `image_frame` 白边相框；圆角方头像
-- 支持 QQ 原版 4 套皮肤：经典 Classic（默认，冰蓝背景）、紫色花语 Purple、怀旧纸张 OldPaper、工业时代 Industry，在「我 → QQ 皮肤」切换，聊天背景与顶栏配色联动刷新
+- 支持 5 套皮肤：QQ 原版 4 套（经典 Classic、紫色花语 Purple、怀旧纸张 OldPaper、工业时代 Industry）+ 从 QQ 1.0 官方包提取的原版「静谧深夜」（星空顶栏背景、暗色气泡、深灰分组头、暗色输入框、白字配色）
+- 新增仿原版 `ThemeSelectorViewController` 的选肤页（顶部背景大图预览 + 行高 50 的 `UIPickerView` 缩略图滚轮 + 原版蓝色按钮）；会话/好友/群聊/发现/设置列表统一套用 `cell_bg` 单元格底纹与 `buddyteam` 分组头条
+- 聊天 AIO 输入栏换用原版胶囊输入框切图、蓝色发送键与原色表情/媒体图标；登录页加入 QQ 原版透明企鹅与「QQ2010 iPhone版」字标
+
+## v261224-qq1（QQ 主题独立分支 / Pre-release）
+- 独立安装包初版，支持原版 4 套皮肤基础切换
 - 顶栏改为随皮肤联动的光泽渐变 + 银色状态栏黑字；TabBar 使用原版 QQ 图标；启动图与图标使用 QQ 2010 素材；不上 QQ 黄脸表情（避免与官方端表情协议不互通）
 - 复用 ZChat 现有消息/图片上传/协议逻辑，未注入 QQ 二进制或 Three20
 
