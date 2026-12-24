@@ -10,6 +10,7 @@
 #import "ZCContactSearchViewController.h"
 #import "ZCNewFriendsViewController.h"
 #import "ZCPullRefreshHeader.h"
+#import <objc/message.h>
 
 @interface ZCContactCell : UITableViewCell
 @property (nonatomic, strong) UILabel *avatarLabel;
@@ -508,7 +509,7 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row >= (NSInteger)self.contacts.count) {
+    if (indexPath.section != 0 || indexPath.row < 0 || indexPath.row >= (NSInteger)self.contacts.count) {
         return;
     }
     ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
@@ -518,7 +519,19 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
         UISplitViewController *split = self.splitViewController;
         NSArray *columns = split.viewControllers;
         id master = columns.count > 0 ? columns[0] : self.navigationController;
-        if ([master isKindOfClass:[UIViewController class]]) {
+        // iOS 8+ 竖屏折叠状态下分栏仅有一列，重建两列会引发折叠/布局异常；
+        // 此时直接在主导航栈 push 聊天页，保证点击会话可用且不闪退。
+        BOOL collapsed = NO;
+        if ([split respondsToSelector:@selector(isCollapsed)]) {
+            collapsed = ((BOOL (*)(id, SEL))objc_msgSend)(split, @selector(isCollapsed));
+        }
+        if (collapsed) {
+            if ([master isKindOfClass:[UINavigationController class]]) {
+                [(UINavigationController *)master pushViewController:chat animated:YES];
+            }
+            return;
+        }
+        if ([master isKindOfClass:[UINavigationController class]]) {
             // 复用右侧详情导航栈，避免反复重建 split.viewControllers 触发额外折叠/布局抖动。
             UINavigationController *detailNav = (columns.count > 1 && [columns[1] isKindOfClass:[UINavigationController class]])
                                                 ? (UINavigationController *)columns[1] : nil;
@@ -529,10 +542,10 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
                 ZCApplyNavigationBarAppearance(detailNav.navigationBar);
                 split.viewControllers = @[master, detailNav];
             }
-        } else {
+        } else if (self.navigationController) {
             [self.navigationController pushViewController:chat animated:YES];
         }
-    } else {
+    } else if (self.navigationController) {
         [self.navigationController pushViewController:chat animated:YES];
     }
 }
