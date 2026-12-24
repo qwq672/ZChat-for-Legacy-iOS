@@ -11,12 +11,14 @@
 #import "ZCTransportLogViewController.h"
 #import "ZCDevicesViewController.h"
 #import "ZCLegacyTextInputAlertView.h"
+#import "ZCQQTheme.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
 static const NSInteger kZCSettingsAlertUsername = 103;
 static const NSInteger kZCSettingsActionSheetAvatar = 201;
 static const NSInteger kZCSettingsActionSheetFeedback = 202;
+static const NSInteger kZCSettingsActionSheetQQSkin = 204;
 
 static NSString *ZCInvisibleUntilString(NSDate *date, BOOL invisible) {
     if (!invisible) return @"未开启";
@@ -445,7 +447,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 8;
-    if (section == 1) return 3;
+    if (section == 1) return 4;
     if (section == 2) return 4;
     if (section == 3) return 2;
     return 1;
@@ -539,11 +541,15 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                             switchOn:ZCNoticeEnabled()
                               target:self
                               action:@selector(noticeSwitchChanged:)];
-        } else {
+        } else if (indexPath.row == 2) {
             [cell configureWithTitle:@"后台消息提醒（Beta）"
                             switchOn:ZCMessageNotificationsEnabled()
                               target:self
                               action:@selector(messageNotificationSwitchChanged:)];
+        } else {
+            [cell configureWithTitle:@"QQ 皮肤"
+                               value:ZCQQSkinName(ZCQQCurrentSkin())
+                         showChevron:YES];
         }
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
@@ -589,6 +595,18 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
             [self.navigationController pushViewController:devices animated:YES];
         }
     } else if (indexPath.section == 1) {
+        if (indexPath.row == 3) {
+            UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"选择 QQ 主题皮肤"
+                                                             delegate:self
+                                                    cancelButtonTitle:@"取消"
+                                               destructiveButtonTitle:nil
+                                                    otherButtonTitles:nil];
+            for (NSInteger i = 0; i < 4; i++) {
+                [sheet addButtonWithTitle:ZCQQSkinName(i)];
+            }
+            sheet.tag = kZCSettingsActionSheetQQSkin;
+            ZCShowActionSheet(sheet, self.view);
+        }
         return;
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) {
@@ -695,6 +713,13 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
     if (buttonIndex < 0 || buttonIndex >= actionSheet.numberOfButtons) return;
+    if (actionSheet.tag == kZCSettingsActionSheetQQSkin) {
+        if (buttonIndex < 4) {
+            ZCSetQQCurrentSkin(buttonIndex);
+            [self.tableView reloadData];
+        }
+        return;
+    }
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
     if (actionSheet.tag == 203) {
         NSInteger hours = 0;

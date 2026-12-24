@@ -1,16 +1,13 @@
 #import "ZCUI.h"
 #import "ZCUtil.h"
+#import "ZCQQTheme.h"
 
 NSString * const ZCThemeDidChangeNotification = @"ZCThemeDidChange";
 static NSString * const kZCDarkModeDefaultsKey = @"zchat.settings.darkMode";
 
 BOOL ZCIsFlatStyle(void) {
-    static BOOL flat = NO;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        flat = [[[UIDevice currentDevice] systemVersion] floatValue] >= 7.0;
-    });
-    return flat;
+    // QQ 专版固定走拟物外观基底，不随 iOS 7+ 切到扁平。
+    return NO;
 }
 
 BOOL ZCIsDarkModeEnabled(void) {
@@ -92,7 +89,7 @@ static UIColor *ZCPatternColor(unsigned int baseHex, unsigned int lineHex) {
 }
 
 UIColor *ZCPrimaryBlueColor(void) {
-    return ZCColorFromHex(ZCIsDarkModeEnabled() ? 0x4A9BFF : 0x2E7CF6);
+    return ZCColorFromHex(0x1F86D9);
 }
 
 // 顶栏标题颜色：iOS 5/6 黑色拟物顶栏恒白字；iOS 7+ 系统顶栏浅色黑字 / 深色白字
@@ -109,12 +106,8 @@ void ZCApplyStatusBarAppearance(void) {
     if (![app respondsToSelector:@selector(setStatusBarStyle:)]) {
         return;
     }
-    UIStatusBarStyle style;
-    if (!ZCIsFlatStyle()) {
-        style = UIStatusBarStyleBlackOpaque;
-    } else {
-        style = ZCIsDarkModeEnabled() ? UIStatusBarStyleLightContent : UIStatusBarStyleDefault;
-    }
+    // QQ 2010 经典银色状态栏 + 黑色文字
+    UIStatusBarStyle style = UIStatusBarStyleDefault;
     if (app.statusBarStyle != style) {
         [app setStatusBarStyle:style];
     }
@@ -505,14 +498,14 @@ void ZCApplyNavigationBarAppearance(UINavigationBar *bar) {
         // iOS 5/6：经典黑色拟物玻璃渐变顶栏（浅色 / 深色模式统一黑顶栏，参考 QQ1.0 / 微信2.5）
         bar.translucent = NO;
         bar.barStyle = UIBarStyleBlack;
-        unsigned int baseHex = 0x2A2A2C;
+        unsigned int baseHex = ZCQQNavigationBarBaseHex();
         if ([bar respondsToSelector:@selector(setBackgroundImage:forBarMetrics:)]) {
             UIImage *background = ZCGlossyGradientImage(ZCShadedHex(baseHex, 42),
                                                          ZCShadedHex(baseHex, -28), 44.0);
             [bar setBackgroundImage:background forBarMetrics:UIBarMetricsDefault];
         }
         if ([bar respondsToSelector:@selector(setTintColor:)]) {
-            bar.tintColor = nil; // 由 UIBarStyleBlack 生成系统深色拟物按钮（白字）
+            bar.tintColor = ZCColorFromHex(ZCShadedHex(baseHex, -16));
         }
         [bar setNeedsLayout];
         [bar setNeedsDisplay];
@@ -542,12 +535,10 @@ void ZCApplyTabBarAppearance(UITabBar *tabBar) {
         tabBar.barStyle = dark ? UIBarStyleBlack : UIBarStyleDefault;
     } else {
         if ([tabBar respondsToSelector:@selector(setBackgroundImage:)]) {
-            tabBar.backgroundImage = ZCGlossyGradientImage(dark ? 0x262628 : 0x4B4B4E,
-                                                       dark ? 0x0B0B0C : 0x1A1A1C,
-                                                       49.0);
+            tabBar.backgroundImage = ZCGlossyGradientImage(0x5C6F84, 0x2B3948, 49.0);
         }
         if ([tabBar respondsToSelector:@selector(setSelectedImageTintColor:)]) {
-            tabBar.selectedImageTintColor = ZCPrimaryBlueColor();
+            tabBar.selectedImageTintColor = ZCColorFromHex(0x7AC2FF);
         }
     }
 }

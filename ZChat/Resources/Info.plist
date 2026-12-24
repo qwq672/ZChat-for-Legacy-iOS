@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>ZChat</string>
+	<string>ZChat QQ</string>
 	<key>CFBundleExecutable</key>
 	<string>ZChat</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.zchat.legacy</string>
+	<string>com.zchat.legacy.qq</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -17,11 +17,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>v261224-1</string>
+	<string>v261224-qq1</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>261224-1</string>
+	<string>261224.1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>

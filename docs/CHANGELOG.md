@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261224-qq1（QQ 主题独立分支 / Pre-release）
+- 独立安装包形态（Bundle ID `com.zchat.legacy.qq`，显示名 `ZChat QQ`，可与正式版 ZChat 并存安装），默认启用 QQ 风格外观
+- 原版切图气泡九宫格拉伸（己方蓝渐变、对方白渐变）+ 加粗字体测量同步 + 给尾巴留出的内边距；图片消息套用 QQ 原版 `image_frame` 白边相框；圆角方头像
+- 支持 QQ 原版 4 套皮肤：经典 Classic（默认，冰蓝背景）、紫色花语 Purple、怀旧纸张 OldPaper、工业时代 Industry，在「我 → QQ 皮肤」切换，聊天背景与顶栏配色联动刷新
+- 顶栏改为随皮肤联动的光泽渐变 + 银色状态栏黑字；TabBar 使用原版 QQ 图标；启动图与图标使用 QQ 2010 素材；不上 QQ 黄脸表情（避免与官方端表情协议不互通）
+- 复用 ZChat 现有消息/图片上传/协议逻辑，未注入 QQ 二进制或 Three20
+
 ## v261224-1（Pre-release）
 - 同步最新官方网页端（APP_VERSION 2.3.0）能力与接口：
   - 新增「双方确认删除聊天记录」全流程：`chat_delete_request` / `chat_delete_confirm`、聊天页更多菜单发起删除请求、`__zchat_del_chat_card` 卡片气泡展示与点击处理、WS `chat_delete_state` 实时同步状态并在对方同意后按卡片 ID 裁剪本地历史、会话列表摘要同步；本地历史批量裁剪一次异步落盘

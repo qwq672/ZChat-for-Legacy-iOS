@@ -1,5 +1,6 @@
 #import "ZCChatViewController.h"
 #import "ZCUI.h"
+#import "ZCQQTheme.h"
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
 #import "ZCSession.h"
@@ -1138,6 +1139,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                         forState:UIControlStateNormal];
     }
     [self updateAttachmentPanelAppearance];
+    ZCQQApplySkinBackgroundToTableView(self.tableView);
     [self.tableView reloadData];
 }
 

@@ -1,5 +1,6 @@
 #import "ZCLoginViewController.h"
 #import "ZCUI.h"
+#import "ZCQQTheme.h"
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
 #import "ZCSession.h"
@@ -15,6 +16,7 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIBarButtonItem *loginButton;
 @property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIImageView *qqBgView;
 @property (nonatomic, strong) UIView *formCard;
 @property (nonatomic, strong) UIView *accountRow;
 @property (nonatomic, strong) UIView *passwordRow;
@@ -220,7 +222,14 @@ static const CGFloat kZCLoginRowHeight = 46.0;
 }
 
 - (void)applyTheme {
-    self.view.backgroundColor = ZCLightBackgroundColor();
+    self.view.backgroundColor = [UIColor clearColor];
+    if (!self.qqBgView) {
+        self.qqBgView = [[UIImageView alloc] initWithFrame:self.view.bounds];
+        self.qqBgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view insertSubview:self.qqBgView atIndex:0];
+    }
+    self.qqBgView.frame = self.view.bounds;
+    self.qqBgView.image = ZCQQSkinBackgroundImage();
     ZCApplyNavigationBarAppearance(self.topBar);
     self.titleLabel.textColor = ZCNavigationBarTitleColor();
     ZCApplyCardAppearance(self.formCard);

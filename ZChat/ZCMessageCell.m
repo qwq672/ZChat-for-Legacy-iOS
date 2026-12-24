@@ -1,5 +1,6 @@
 #import "ZCMessageCell.h"
 #import "ZCUI.h"
+#import "ZCQQTheme.h"
 #import <QuartzCore/QuartzCore.h>
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
@@ -74,8 +75,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         contentFrame = CGRectMake(bubbleX + 10.0, top + 8.0, bubbleWidth - 20.0, 52.0);
     } else {
         BOOL emoji = !recalled && [message.msgType isEqualToString:@"emoji"];
-        UIFont *font = [UIFont systemFontOfSize:emoji ? 24.0 : 15.0];
-        CGFloat maxTextWidth = MAX(40.0, maxBubbleWidth - 20.0);
+        UIFont *font = emoji ? [UIFont systemFontOfSize:24.0] : [UIFont boldSystemFontOfSize:15.0];
+        CGFloat hPadding = 28.0;
+        CGFloat maxTextWidth = MAX(40.0, maxBubbleWidth - hPadding);
         NSString *text = [message displayText];
         if (text.length == 0) {
             text = @" ";
@@ -85,10 +87,10 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                                lineBreakMode:NSLineBreakByWordWrapping];
         CGFloat textWidth = MIN(maxTextWidth, MAX(1.0, ceil(textSize.width)));
         CGFloat textHeight = MAX(15.0, ceil(textSize.height));
-        bubbleWidth = textWidth + 20.0;
+        bubbleWidth = textWidth + hPadding;
         bubbleHeight = textHeight + 16.0;
         bubbleX = outgoing ? (cellWidth - bubbleLeftInset - bubbleWidth) : bubbleLeftInset;
-        contentFrame = CGRectMake(bubbleX + 10.0, top + 8.0, textWidth, textHeight);
+        contentFrame = CGRectMake(bubbleX + 14.0, top + 8.0, textWidth, textHeight);
     }
     layout.bubbleFrame = CGRectMake(bubbleX, top, bubbleWidth, bubbleHeight);
     layout.contentFrame = contentFrame;
@@ -105,9 +107,33 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 @interface ZCBubbleView : UIView
 @property (nonatomic, assign) BOOL outgoing;
 @property (nonatomic, assign) BOOL recalled;
+@property (nonatomic, assign) BOOL imageBubble;
+@property (nonatomic, strong) UIImageView *qqImageView;
 @end
 
 @implementation ZCBubbleView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _qqImageView = [[UIImageView alloc] initWithFrame:self.bounds];
+        _qqImageView.backgroundColor = [UIColor clearColor];
+        _qqImageView.userInteractionEnabled = NO;
+        _qqImageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_qqImageView];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.qqImageView.frame = self.bounds;
+}
+
+- (void)setImageBubble:(BOOL)imageBubble {
+    _imageBubble = imageBubble;
+    [self setNeedsDisplay];
+}
 
 - (void)setOutgoing:(BOOL)outgoing {
     _outgoing = outgoing;
@@ -167,6 +193,13 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 }
 
 - (void)drawRect:(CGRect)rect {
+    if (!self.recalled) {
+        // 原版 QQ 切图气泡；图片消息由外层 image_frame 相框承载，不再叠一层气泡底。
+        self.qqImageView.hidden = self.imageBubble;
+        self.qqImageView.image = ZCQQBubbleImage(self.outgoing);
+        return;
+    }
+    self.qqImageView.hidden = YES;
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.25, 0.25) cornerRadius:12.0];
     BOOL flat = ZCIsFlatStyle();
     BOOL dark = ZCIsDarkModeEnabled();
@@ -207,6 +240,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 
 @interface ZCMessageCell ()
 @property (nonatomic, strong) ZCBubbleView *bubbleView;
+@property (nonatomic, strong) UIImageView *imageFrameView;
 @property (nonatomic, strong) UILabel *avatarLabel;
 @property (nonatomic, strong) UIImageView *avatarImageView;
 @property (nonatomic, copy) NSString *currentAvatarPath;
@@ -251,14 +285,14 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         _avatarLabel.textColor = [UIColor whiteColor];
         _avatarLabel.font = [UIFont boldSystemFontOfSize:14.0];
         _avatarLabel.textAlignment = NSTextAlignmentCenter;
-        _avatarLabel.layer.cornerRadius = ZCAvatarSide / 2.0;
+        _avatarLabel.layer.cornerRadius = 5.0;
         _avatarLabel.layer.masksToBounds = YES;
         [self.contentView addSubview:_avatarLabel];
 
         _avatarImageView = [[UIImageView alloc] init];
         _avatarImageView.backgroundColor = [UIColor clearColor];
         _avatarImageView.contentMode = UIViewContentModeScaleAspectFill;
-        _avatarImageView.layer.cornerRadius = ZCAvatarSide / 2.0;
+        _avatarImageView.layer.cornerRadius = 5.0;
         _avatarImageView.layer.masksToBounds = YES;
         _avatarImageView.hidden = YES;
         [self.contentView addSubview:_avatarImageView];
@@ -287,11 +321,19 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         _messageImageView = [[UIImageView alloc] init];
         _messageImageView.backgroundColor = [UIColor colorWithWhite:0.92 alpha:1.0];
         _messageImageView.contentMode = UIViewContentModeScaleAspectFit;
-        _messageImageView.layer.cornerRadius = 9.0;
+        _messageImageView.layer.cornerRadius = 2.0;
         _messageImageView.layer.masksToBounds = YES;
         _messageImageView.userInteractionEnabled = NO;
         _messageImageView.hidden = YES;
         [self.contentView addSubview:_messageImageView];
+
+        // QQ 原版白边相框垫在图片底下（中心不透明白色，不能盖在图片上）
+        _imageFrameView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _imageFrameView.image = ZCQQImageFrameImage();
+        _imageFrameView.backgroundColor = [UIColor clearColor];
+        _imageFrameView.userInteractionEnabled = NO;
+        _imageFrameView.hidden = YES;
+        [self.contentView insertSubview:_imageFrameView belowSubview:_messageImageView];
 
         _imageSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
         _imageSpinner.hidesWhenStopped = YES;
@@ -694,6 +736,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
 
     self.messageLabel.hidden = isImage || showCard || isVoice;
     self.messageImageView.hidden = !isImage;
+    self.imageFrameView.hidden = !isImage;
+    self.bubbleView.imageBubble = isImage;
     self.voiceView.hidden = !isVoice;
     if (isImage) {
         self.messageLabel.text = @"";
@@ -760,7 +804,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
         self.imageSpinner.hidden = YES;
         self.imageHintLabel.hidden = YES;
         self.messageLabel.text = [message displayText];
-        self.messageLabel.font = [UIFont systemFontOfSize:[message.msgType isEqualToString:@"emoji"] && !message.recalled ? 24.0 : 15.0];
+        self.messageLabel.font = [message.msgType isEqualToString:@"emoji"] && !message.recalled ? [UIFont systemFontOfSize:24.0] : [UIFont boldSystemFontOfSize:15.0];
         if (message.recalled) {
             self.messageLabel.textColor = ZCMutedTextColor();
         } else {
@@ -803,6 +847,7 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     self.avatarLabel.frame = layout.avatarFrame;
     self.avatarImageView.frame = layout.avatarFrame;
     self.bubbleView.frame = layout.bubbleFrame;
+    self.imageFrameView.frame = layout.isImage ? CGRectInset(layout.contentFrame, -5.0, -5.0) : CGRectZero;
     self.senderLabel.frame = layout.senderFrame;
     self.timeLabel.frame = layout.timeFrame;
     self.appCardView.frame = layout.isAppCard ? layout.contentFrame : CGRectZero;

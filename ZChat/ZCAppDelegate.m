@@ -484,7 +484,7 @@ static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
     ZCBootTrace(@"app_showMain_begin");
     UIViewController *messagesItem = nil;
     ZCContactsViewController *contacts = [[ZCContactsViewController alloc] init];
-    UINavigationController *messagesNav = [self navigationControllerWithRoot:contacts title:@"消息" icon:@"tab_messages" tag:0];
+    UINavigationController *messagesNav = [self navigationControllerWithRoot:contacts title:@"消息" icon:@"qq_tab_chats" tag:0];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     BOOL ipadSplitPending = [defaults boolForKey:kZCIPadSplitPendingDefaultsKey];
     BOOL usedIPadSplit = NO;
@@ -501,8 +501,7 @@ static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
         [defaults synchronize];
         ZCIPadPlaceholderViewController *placeholder = [[ZCIPadPlaceholderViewController alloc] init];
         UINavigationController *detailNav = [[UINavigationController alloc] initWithRootViewController:placeholder];
-        ZCApplyNavigationBarAppearance(detailNav.navigationBar);
-        UISplitViewController *split = [[UISplitViewController alloc] init];
+        ZCApplyNavigationBarAppearance(detailNav.navigationBar);        UISplitViewController *split = [[UISplitViewController alloc] init];
         split.delegate = self;
         // iOS 8+ 自动显示模式：用 respondsToSelector + objc_msgSend 调用，
         // 避免在 iOS 7.1 SDK 中硬链接 iOS 8 新增的枚举/方法符号。
@@ -511,7 +510,7 @@ static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
         }
         split.viewControllers = @[messagesNav, detailNav];
         // 不能与 messagesNav 共享同一个 UITabBarItem 实例，否则 iOS 8 的 TabBar 可能异常。
-        UIImage *tabIcon = [UIImage imageNamed:@"tab_messages"];
+        UIImage *tabIcon = [UIImage imageNamed:@"qq_tab_chats"];
         if (ZCIsFlatStyle() && [tabIcon respondsToSelector:@selector(imageWithRenderingMode:)]) {
             tabIcon = [tabIcon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         }
@@ -526,9 +525,9 @@ static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
         }
         messagesItem = messagesNav;
     }
-    UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" icon:@"tab_contacts" tag:1];
-    UINavigationController *discoverNav = [self navigationControllerWithRoot:[[ZCDiscoverViewController alloc] init] title:@"发现" icon:@"tab_discover" tag:2];
-    UINavigationController *meNav = [self navigationControllerWithRoot:[[ZCSettingsViewController alloc] init] title:@"我" icon:@"tab_me" tag:3];
+    UINavigationController *contactsNav = [self navigationControllerWithRoot:[[ZCAddressBookViewController alloc] init] title:@"联系人" icon:@"qq_tab_buddy" tag:1];
+    UINavigationController *discoverNav = [self navigationControllerWithRoot:[[ZCDiscoverViewController alloc] init] title:@"发现" icon:@"qq_tab_more" tag:2];
+    UINavigationController *meNav = [self navigationControllerWithRoot:[[ZCSettingsViewController alloc] init] title:@"我" icon:@"qq_tab_me" tag:3];
 
     UITabBarController *tab = [[UITabBarController alloc] init];
     tab.viewControllers = @[messagesItem, contactsNav, discoverNav, meNav];
