@@ -7,6 +7,7 @@
 #import "ZCGroupInfoViewController.h"
 #import "ZCJuboViewController.h"
 #import "ZCMiniAppsViewController.h"
+#import "ZCWebPageViewController.h"
 
 @interface ZCDiscoverGroupsViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
@@ -106,7 +107,7 @@
     if (!cell) {
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
     }
-    ZCContact *group = self.groups[(NSUInteger)indexPath.row];
+    ZCContact *group = (NSUInteger)indexPath.row < self.groups.count ? self.groups[(NSUInteger)indexPath.row] : nil;
     NSString *subtitle = group.memberCount > 0 ? [NSString stringWithFormat:@"%ld 名成员", (long)group.memberCount] : @"群聊";
     [cell configureWithTitle:group.username
                     subtitle:subtitle
@@ -121,11 +122,78 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ((NSUInteger)indexPath.row >= self.groups.count) return;
     ZCContact *group = self.groups[(NSUInteger)indexPath.row];
     ZCGroupInfoViewController *info = [[ZCGroupInfoViewController alloc] initWithGroup:group];
     [self.navigationController pushViewController:info animated:YES];
 }
 
+@end
+
+@interface ZCDiscoverSitesViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) NSArray *sites;
+@end
+
+@implementation ZCDiscoverSitesViewController
+- (instancetype)init {
+    self = [super init];
+    if (self) self.hidesBottomBarWhenPushed = YES;
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    ZCConfigureViewControllerForBars(self);
+    self.title = @"发现站点";
+    self.view.backgroundColor = ZCLightBackgroundColor();
+    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
+    self.tableView.rowHeight = 50.0;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    [self.view addSubview:self.tableView];
+    self.emptyLabel = [[UILabel alloc] initWithFrame:self.view.bounds];
+    self.emptyLabel.backgroundColor = [UIColor clearColor];
+    self.emptyLabel.textColor = ZCMutedTextColor();
+    self.emptyLabel.font = [UIFont systemFontOfSize:14.0];
+    self.emptyLabel.textAlignment = NSTextAlignmentCenter;
+    self.emptyLabel.text = @"暂无网站";
+    self.emptyLabel.userInteractionEnabled = NO;
+    [self.view addSubview:self.emptyLabel];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+    NSArray *sites = [ZCChatClient sharedClient].service.discoverSites;
+    self.sites = [sites isKindOfClass:[NSArray class]] ? sites : @[];
+    self.emptyLabel.hidden = self.sites.count > 0;
+    [self.tableView reloadData];
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.sites.count; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *key = @"ZCDiscoverSiteCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:key];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:key];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    }
+    NSDictionary *site = (NSUInteger)indexPath.row < self.sites.count ? self.sites[(NSUInteger)indexPath.row] : nil;
+    cell.textLabel.text = site[@"title"];
+    cell.textLabel.textColor = ZCTextColor();
+    cell.textLabel.font = [UIFont systemFontOfSize:16.0];
+    cell.backgroundColor = ZCSurfaceColor();
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ((NSUInteger)indexPath.row >= self.sites.count) return;
+    NSDictionary *site = self.sites[(NSUInteger)indexPath.row];
+    ZCWebPageViewController *web = [[ZCWebPageViewController alloc] initWithTitle:site[@"title"] URLString:site[@"url"]];
+    [self.navigationController pushViewController:web animated:YES];
+}
 @end
 
 @interface ZCDiscoverViewController () <UITableViewDataSource, UITableViewDelegate>
@@ -142,7 +210,8 @@
     self.rows = @[
         @{@"title": @"发现群聊", @"right": @"", @"chevron": @YES, @"action": @"groups"},
         @{@"title": @"巨博", @"right": @"", @"chevron": @YES, @"action": @"jubo"},
-        @{@"title": @"小程序", @"right": @"", @"chevron": @YES, @"action": @"miniapp"}
+        @{@"title": @"小程序", @"right": @"", @"chevron": @YES, @"action": @"miniapp"},
+        @{@"title": @"发现站点", @"right": @"", @"chevron": @YES, @"action": @"sites"}
     ];
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -186,13 +255,18 @@
     if (!cell) {
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
     }
-    NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
+    NSDictionary *row = (NSUInteger)indexPath.row < self.rows.count ? self.rows[(NSUInteger)indexPath.row] : nil;
     BOOL chevron = [row[@"chevron"] boolValue];
+    NSString *right = row[@"right"];
+    if ([row[@"action"] isEqualToString:@"sites"]) {
+        NSUInteger count = [ZCChatClient sharedClient].service.discoverSites.count;
+        right = count > 0 ? [NSString stringWithFormat:@"%lu 个", (unsigned long)count] : @"";
+    }
     [cell configureWithTitle:row[@"title"]
                     subtitle:nil
                   avatarPath:nil
                   avatarName:nil
-                   rightText:row[@"right"]
+                   rightText:right
                   rightColor:ZCMutedTextColor()
                  showChevron:chevron
                  destructive:NO];
@@ -201,6 +275,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ((NSUInteger)indexPath.row >= self.rows.count) return;
     NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
     NSString *action = row[@"action"];
     if ([action isEqualToString:@"groups"]) {
@@ -212,6 +287,9 @@
     } else if ([action isEqualToString:@"miniapp"]) {
         ZCMiniAppsViewController *miniApps = [[ZCMiniAppsViewController alloc] init];
         [self.navigationController pushViewController:miniApps animated:YES];
+    } else if ([action isEqualToString:@"sites"]) {
+        ZCDiscoverSitesViewController *sites = [[ZCDiscoverSitesViewController alloc] init];
+        [self.navigationController pushViewController:sites animated:YES];
     } else {
         ZCShowAlert(@"敬请期待", [NSString stringWithFormat:@"%@功能将在后续版本支持", row[@"title"]]);
     }

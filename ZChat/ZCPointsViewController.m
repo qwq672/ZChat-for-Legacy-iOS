@@ -4,6 +4,8 @@
 #import "ZCUtil.h"
 #import "ZCLegacyTextInputAlertView.h"
 
+static const NSInteger kZCPointsGiftAlertTag = 1201;
+
 @interface ZCPointsViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UILabel *balanceLabel;
@@ -43,12 +45,21 @@
                                              selector:@selector(applyTheme)
                                                  name:ZCThemeDidChangeNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(serviceStateChanged)
+                                                 name:ZCServiceContactsDidChangeNotification
+                                               object:nil];
     [self applyTheme];
     [self loadHistory];
 }
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)serviceStateChanged {
+    [self refreshHeader];
+    [self.tableView reloadData];
 }
 
 - (void)applyTheme {
@@ -166,6 +177,41 @@
     }];
 }
 
+- (void)giftTapped {
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    if (!service || service.giftClaimed) {
+        [ZCHUD showToastWithText:@"新人礼包已领取过"];
+        return;
+    }
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:@"新人礼包"
+                                                    message:[NSString stringWithFormat:@"送你一份见面礼，领取后到账 %ld Z积分（可用于改名、隐身、建群、推荐群聊等）",(long)MAX(1, service.giftPoints)]
+                                                   delegate:self
+                                          cancelButtonTitle:@"忽略后不再弹出"
+                                          otherButtonTitles:@"领取", nil];
+    alert.tag = kZCPointsGiftAlertTag;
+    [alert show];
+}
+
+- (void)claimGift {
+    id<ZCChatService> service = [ZCChatClient sharedClient].service;
+    if (!service) return;
+    [ZCHUD showWithText:@"领取中…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service claimNewbieGiftWithCompletion:^(NSError *error) {
+        ZCPointsViewController *strongSelf = [weakSelf object];
+        [ZCHUD hide];
+        if (!strongSelf) return;
+        if (error) {
+            ZCShowAlert(@"领取失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        [strongSelf refreshHeader];
+        [strongSelf loadHistory];
+        [strongSelf.tableView reloadData];
+        [ZCHUD showToastWithText:@"新人礼包已领取"];
+    }];
+}
+
 - (void)redeemTapped {
     UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"兑换码"
                                                     message:@"输入范例：Z10-9MPGT-3V66T-373"
@@ -177,6 +223,15 @@
 }
 
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (alertView.tag == kZCPointsGiftAlertTag) {
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        if (buttonIndex == alertView.cancelButtonIndex) {
+            [service dismissNewbieGiftWithCompletion:^(NSError *error) {}];
+        } else {
+            [self claimGift];
+        }
+        return;
+    }
     if (buttonIndex == alertView.cancelButtonIndex) return;
     NSString *code = [[alertView textFieldAtIndex:0] text];
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
@@ -204,7 +259,7 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 1; // 兑换码
+    if (section == 0) return 2; // 新人礼包 + 兑换码
     return (NSInteger)self.historyItems.count;
 }
 
@@ -216,13 +271,23 @@
     if (indexPath.section == 0) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCPointsActionCell"];
         if (!cell) {
-            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCPointsActionCell"];
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"ZCPointsActionCell"];
             cell.backgroundColor = [UIColor clearColor];
         }
-        cell.textLabel.text = @"兑换码";
-        cell.textLabel.textColor = ZCTextColor();
+        if (indexPath.row == 0) {
+            id<ZCChatService> service = [ZCChatClient sharedClient].service;
+            BOOL done = service.giftClaimed > 0;
+            cell.textLabel.text = done ? @"新人礼包（已领取）" : [NSString stringWithFormat:@"领取新人礼包（%ld Z积分）", (long)MAX(1, service.giftPoints)];
+            cell.detailTextLabel.text = @"";
+            cell.textLabel.textColor = done ? ZCMutedTextColor() : ZCPrimaryBlueColor();
+            cell.accessoryType = done ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            cell.textLabel.text = @"兑换码";
+            cell.detailTextLabel.text = @"";
+            cell.textLabel.textColor = ZCTextColor();
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
         cell.textLabel.font = [UIFont systemFontOfSize:16.0];
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ZCPointsHistoryCell"];
@@ -231,8 +296,8 @@
         cell.backgroundColor = [UIColor clearColor];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
-    NSDictionary *item = [self.historyItems[(NSUInteger)indexPath.row] isKindOfClass:[NSDictionary class]]
-                             ? self.historyItems[(NSUInteger)indexPath.row] : @{};
+    id rawItem = (NSUInteger)indexPath.row < self.historyItems.count ? self.historyItems[(NSUInteger)indexPath.row] : nil;
+    NSDictionary *item = [rawItem isKindOfClass:[NSDictionary class]] ? rawItem : @{};
     NSString *reason = ZCStringValue(item[@"reason"]);
     cell.textLabel.text = reason.length > 0 ? reason : @"Z积分变动";
     cell.textLabel.textColor = ZCTextColor();
@@ -248,7 +313,8 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
-        [self redeemTapped];
+        if (indexPath.row == 0) [self giftTapped];
+        else if (indexPath.row == 1) [self redeemTapped];
     }
 }
 

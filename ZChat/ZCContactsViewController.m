@@ -465,8 +465,8 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
     if (!cell) {
         cell = [[ZCContactCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCContactCell"];
     }
-    ZCContact *contact = self.contacts[(NSUInteger)indexPath.row];
-    [cell configureWithContact:contact];
+    ZCContact *contact = (NSUInteger)indexPath.row < self.contacts.count ? self.contacts[(NSUInteger)indexPath.row] : nil;
+    if (contact) [cell configureWithContact:contact];
     return cell;
 }
 

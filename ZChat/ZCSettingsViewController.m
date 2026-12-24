@@ -318,7 +318,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     if (!cell) {
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCListCell"];
     }
-    NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
+    NSDictionary *row = (NSUInteger)indexPath.row < self.rows.count ? self.rows[(NSUInteger)indexPath.row] : nil;
     BOOL chevron = [row[@"chevron"] boolValue];
     [cell configureWithTitle:row[@"title"]
                     subtitle:row[@"subtitle"]
@@ -334,6 +334,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ((NSUInteger)indexPath.row >= self.rows.count) return;
     NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
     NSString *urlString = row[@"url"];
     if (urlString.length > 0) {

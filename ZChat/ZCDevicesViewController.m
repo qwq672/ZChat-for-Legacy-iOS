@@ -140,7 +140,7 @@ static NSString *ZCDeviceTimeString(id value) {
         return cell;
     }
 
-    NSDictionary *device = self.devices[(NSUInteger)indexPath.row];
+    NSDictionary *device = (NSUInteger)indexPath.row < self.devices.count ? self.devices[(NSUInteger)indexPath.row] : nil;
     NSString *label = ZCStringValue(device[@"label"]);
     if (label.length == 0) label = @"未命名设备";
     NSString *ip = ZCStringValue(device[@"ip"]);

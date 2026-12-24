@@ -1310,4 +1310,17 @@ static char kZCMockJuboCommentsKey;
 - (void)miniAppSharedWithRID:(NSString *)rid op:(NSString *)op key:(NSString *)key value:(NSString *)value setJSON:(NSString *)setJSON removeJSON:(NSString *)removeJSON completion:(ZCMiniAppSharedCompletion)completion {
     if (completion) completion(@{}, nil);
 }
+
+- (NSInteger)giftPending { return 0; }
+- (NSInteger)giftClaimed { return 1; }
+- (NSInteger)giftPoints { return 50; }
+- (NSArray *)discoverSites { return @[]; }
+- (BOOL)groupSearchableForGroupID:(NSString *)groupID { return YES; }
+- (BOOL)groupRecommendedForGroupID:(NSString *)groupID { return NO; }
+- (void)setGroupSearchable:(BOOL)searchable groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion { if (completion) completion(nil); }
+- (void)setGroupRecommendAction:(NSString *)op groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion { if (completion) completion(nil); }
+- (void)claimNewbieGiftWithCompletion:(ZCErrorCompletion)completion { if (completion) completion(nil); }
+- (void)dismissNewbieGiftWithCompletion:(ZCErrorCompletion)completion { if (completion) completion(nil); }
+- (void)requestChatDeleteWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion { if (completion) completion(nil); }
+- (void)respondChatDeleteWithMessageID:(NSString *)messageID accept:(BOOL)accept completion:(ZCErrorCompletion)completion { if (completion) completion(nil); }
 @end

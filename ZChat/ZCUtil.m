@@ -506,6 +506,36 @@ NSDictionary *ZCJuboCardDictionary(NSString *text) {
     };
 }
 
+NSDictionary *ZCChatDeleteCardDictionary(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || [text rangeOfString:@"__zchat_del_chat_card"].location == NSNotFound) {
+        return nil;
+    }
+    id object = ZCJSONParseData([text dataUsingEncoding:NSUTF8StringEncoding]);
+    if (![object isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *dict = (NSDictionary *)object;
+    if ([dict[@"__zchat_del_chat_card"] integerValue] != 1) return nil;
+    NSString *state = ZCStringValue(dict[@"state"]);
+    if (![state isEqualToString:@"done"] && ![state isEqualToString:@"refused"] &&
+        ![state isEqualToString:@"canceled"] && ![state isEqualToString:@"pending"]) {
+        state = @"pending";
+    }
+    return @{
+        @"state": state,
+        @"from": ZCStringValue(dict[@"from"]),
+        @"to": ZCStringValue(dict[@"to"]),
+        @"req_at": ZCStringValue(dict[@"req_at"])
+    };
+}
+
+NSString *ZCFindForbiddenWord(NSString *text) {
+    if (![text isKindOfClass:[NSString class]] || text.length == 0) return nil;
+    NSString *lower = [text lowercaseString];
+    for (NSString *word in @[@"chat.xhmc.ink", @"xhmc", @"星辉chat", @"星辉"]) {
+        if ([lower rangeOfString:[word lowercaseString]].location != NSNotFound) return word;
+    }
+    return nil;
+}
+
 NSDictionary *ZCMiniAppCardDictionary(NSString *text) {
     if (![text isKindOfClass:[NSString class]] || [text rangeOfString:@"__zchat_miniapp_card"].location == NSNotFound) {
         return nil;
@@ -664,6 +694,13 @@ NSString *ZCPreviewTextForMessage(NSString *text, NSString *msgType, BOOL recall
     }
     if ([msgType isEqualToString:@"emoji"]) {
         return ZCLegacyEmojiDisplayText(text);
+    }
+    NSDictionary *delCard = ZCChatDeleteCardDictionary(text);
+    if (delCard) {
+        NSString *state = delCard[@"state"];
+        if ([state isEqualToString:@"done"]) return @"[聊天记录已删除]";
+        if ([state isEqualToString:@"refused"]) return @"[删除聊天记录] 对方已拒绝";
+        return @"[删除聊天记录]";
     }
     NSDictionary *inviteCard = ZCGroupInviteCardDictionary(text);
     if (inviteCard) {

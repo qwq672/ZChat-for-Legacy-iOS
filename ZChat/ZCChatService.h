@@ -79,6 +79,11 @@ typedef void (^ZCMiniAppSharedCompletion)(NSDictionary *data, NSError *error);
 
 // 站点公告（来自 get_initial_data 的 site.notice，无公告时为 nil）
 @property (nonatomic, copy, readonly) NSString *siteNotice;
+// 新人礼包与发现站点（get_initial_data 的 giftPending/giftClaimed/giftPoints/discoverSites）
+@property (nonatomic, assign, readonly) NSInteger giftPending;
+@property (nonatomic, assign, readonly) NSInteger giftClaimed;
+@property (nonatomic, assign, readonly) NSInteger giftPoints;
+@property (nonatomic, strong, readonly) NSArray *discoverSites;
 
 // Z积分（来自 get_initial_data，签到/兑换后本地同步更新）
 @property (nonatomic, assign, readonly) NSInteger zPointsBalance;
@@ -210,5 +215,16 @@ typedef void (^ZCMiniAppSharedCompletion)(NSDictionary *data, NSError *error);
 // 小程序云端共享存储（miniapp_shared_get / miniapp_shared），成功返回 data 字典（键值对）
 - (void)miniAppSharedGetWithRID:(NSString *)rid completion:(ZCMiniAppSharedCompletion)completion;
 - (void)miniAppSharedWithRID:(NSString *)rid op:(NSString *)op key:(NSString *)key value:(NSString *)value setJSON:(NSString *)setJSON removeJSON:(NSString *)removeJSON completion:(ZCMiniAppSharedCompletion)completion;
+// 群可被发现与群推荐（set_group_searchable / set_group_recommend / cancel_group_recommend）
+- (BOOL)groupSearchableForGroupID:(NSString *)groupID;
+- (BOOL)groupRecommendedForGroupID:(NSString *)groupID;
+- (void)setGroupSearchable:(BOOL)searchable groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+- (void)setGroupRecommendAction:(NSString *)op groupID:(NSString *)groupID completion:(ZCErrorCompletion)completion;
+// 新人礼包（claim_newbie_gift / dismiss_newbie_gift）
+- (void)claimNewbieGiftWithCompletion:(ZCErrorCompletion)completion;
+- (void)dismissNewbieGiftWithCompletion:(ZCErrorCompletion)completion;
+// 双方确认删除私聊记录（chat_delete_request / chat_delete_confirm）
+- (void)requestChatDeleteWithPeerID:(NSString *)peerID completion:(ZCErrorCompletion)completion;
+- (void)respondChatDeleteWithMessageID:(NSString *)messageID accept:(BOOL)accept completion:(ZCErrorCompletion)completion;
 
 @end

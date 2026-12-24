@@ -1,5 +1,6 @@
 #import "ZCStore.h"
 #import "ZCJSON.h"
+#import "ZCUtil.h"
 
 @interface ZCStore ()
 @property (nonatomic, copy) NSString *filePath;
@@ -274,6 +275,42 @@
     [list removeObjectAtIndex:(NSUInteger)foundIndex];
     [self save];
     return YES;
+}
+
+- (void)applyChatDeleteCardID:(long long)cardID state:(NSString *)state forPeer:(NSString *)peerID {
+    if (cardID <= 0 || peerID.length == 0) return;
+    NSMutableArray *list = self.messagesByPeer[peerID];
+    if (!list) return;
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:list.count];
+    BOOL changed = NO;
+    BOOL done = [state isEqualToString:@"done"];
+    for (ZCMessage *message in list) {
+        long long mid = [message.messageID longLongValue];
+        if (mid == cardID) {
+            NSDictionary *card = ZCChatDeleteCardDictionary(message.text);
+            NSData *json = ZCJSONSerializeObject(@{
+                @"__zchat_del_chat_card": @1,
+                @"state": state.length > 0 ? state : @"pending",
+                @"from": card[@"from"] ?: @"",
+                @"to": card[@"to"] ?: @"",
+                @"req_at": card[@"req_at"] ?: @""
+            });
+            NSString *text = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+            if (text.length > 0) {
+                message.text = text;
+                changed = YES;
+            }
+        }
+        if (done && mid != cardID && !(mid > 0 && mid > cardID)) {
+            changed = YES;
+            continue;
+        }
+        [kept addObject:message];
+    }
+    if (changed) {
+        self.messagesByPeer[peerID] = kept;
+        [self save];
+    }
 }
 
 - (NSString *)markMessageRecalledWithID:(NSString *)messageID {

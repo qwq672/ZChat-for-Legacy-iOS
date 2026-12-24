@@ -16,6 +16,7 @@ static const NSInteger kZCGroupAlertLeave = 303;
 static const NSInteger kZCGroupAlertDisband = 304;
 static const NSInteger kZCGroupAlertJoin = 305;
 static const NSInteger kZCGroupActionSheetAvatar = 310;
+static const NSInteger kZCGroupActionSheetRecommend = 311;
 static const NSInteger kZCGroupMemberCollapseLimit = 8;
 
 @interface ZCGroupInfoViewController () <UITableViewDataSource, UITableViewDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
@@ -273,6 +274,8 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     if ([self isAdmin]) {
         [rows addObject:@"修改群公告"];
         [rows addObject:@"允许所有人直接入群"];
+        [rows addObject:@"可被搜索"];
+        [rows addObject:@"推荐群聊"];
     }
     return rows;
 }
@@ -377,11 +380,18 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
         NSArray *managementRows = [self managementRows];
         NSString *title = (NSUInteger)indexPath.row < managementRows.count ? managementRows[(NSUInteger)indexPath.row] : nil;
         BOOL isJoinRow = [title isEqualToString:@"允许所有人直接入群"];
+        NSString *rightText = isJoinRow ? (self.group.allowAllJoin ? @"已开启" : @"已关闭") : nil;
+        id<ZCChatService> service = [self service];
+        if ([title isEqualToString:@"可被搜索"]) {
+            rightText = [service groupSearchableForGroupID:self.groupID] ? @"已开启" : @"已关闭";
+        } else if ([title isEqualToString:@"推荐群聊"]) {
+            rightText = [service groupRecommendedForGroupID:self.groupID] ? @"已推荐" : @"未推荐";
+        }
         [cell configureWithTitle:title
                         subtitle:nil
                       avatarPath:nil
                       avatarName:nil
-                       rightText:(isJoinRow ? (self.group.allowAllJoin ? @"已开启" : @"已关闭") : nil)
+                       rightText:rightText
                       rightColor:nil
                      showChevron:YES
                      destructive:NO];
@@ -450,6 +460,10 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
             [self announcementTapped];
         } else if ([title isEqualToString:@"允许所有人直接入群"]) {
             [self toggleAllowAllJoinTapped];
+        } else if ([title isEqualToString:@"可被搜索"]) {
+            [self toggleGroupSearchableTapped];
+        } else if ([title isEqualToString:@"推荐群聊"]) {
+            [self recommendGroupTapped];
         }
     } else if (indexPath.section == 2) {
         NSInteger displayed = [self displayedMemberCount];
@@ -537,6 +551,66 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
     }];
 }
 
+- (void)toggleGroupSearchableTapped {
+    id<ZCChatService> service = [self service];
+    if (!service || self.groupID.length == 0) return;
+    BOOL next = ![service groupSearchableForGroupID:self.groupID];
+    [ZCHUD showWithText:@"正在设置…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service setGroupSearchable:next groupID:self.groupID completion:^(NSError *error) {
+        [ZCHUD hide];
+        ZCGroupInfoViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        if (error) {
+            ZCShowAlert(@"设置失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        [ZCHUD showToastWithText:next ? @"已开启群聊「可被搜索」" : @"已关闭群聊「可被搜索」"];
+        [strongSelf.tableView reloadData];
+    }];
+}
+
+- (void)recommendGroupTapped {
+    id<ZCChatService> service = [self service];
+    BOOL rec = [service groupRecommendedForGroupID:self.groupID];
+    NSMutableArray *titles = [NSMutableArray array];
+    if (rec) {
+        [titles addObject:@"延长推荐"];
+        [titles addObject:@"关闭推荐"];
+    } else {
+        [titles addObject:@"推荐群聊"];
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"群推荐有效期 24 小时，推荐与延长将消耗 Z 积分"
+                                                       delegate:self
+                                              cancelButtonTitle:@"取消"
+                                         destructiveButtonTitle:(rec ? @"关闭推荐" : nil)
+                                              otherButtonTitles:nil];
+    for (NSString *t in titles) {
+        if ([t isEqualToString:@"关闭推荐"]) continue;
+        [sheet addButtonWithTitle:t];
+    }
+    sheet.tag = kZCGroupActionSheetRecommend;
+    ZCShowActionSheet(sheet, self.view);
+}
+
+- (void)runGroupRecommendAction:(NSString *)op {
+    id<ZCChatService> service = [self service];
+    if (!service || self.groupID.length == 0) return;
+    [ZCHUD showWithText:@"正在提交…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service setGroupRecommendAction:op groupID:self.groupID completion:^(NSError *error) {
+        [ZCHUD hide];
+        ZCGroupInfoViewController *strongSelf = [weakSelf object];
+        if (!strongSelf) return;
+        if (error) {
+            ZCShowAlert(@"操作失败", error.localizedDescription ?: @"请检查 Z 积分余额后重试");
+            return;
+        }
+        [strongSelf.tableView reloadData];
+        [ZCHUD showToastWithText:[op isEqualToString:@"cancel"] ? @"已关闭推荐" : @"推荐设置已更新"];
+    }];
+}
+
 - (void)joinGroupTapped {
     UIAlertView *alert = [[ZCLegacyTextInputAlertView alloc] initWithTitle:@"加入群聊"
                                                     message:@"可选：填写入群理由"
@@ -612,7 +686,16 @@ static const NSInteger kZCGroupMemberCollapseLimit = 8;
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (buttonIndex < 0 || buttonIndex >= actionSheet.numberOfButtons) return;
     NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
+    if (actionSheet.tag == kZCGroupActionSheetRecommend) {
+        if ([title isEqualToString:@"推荐群聊"] || [title isEqualToString:@"延长推荐"]) {
+            [self runGroupRecommendAction:@"recommend"];
+        } else if ([title isEqualToString:@"关闭推荐"]) {
+            [self runGroupRecommendAction:@"cancel"];
+        }
+        return;
+    }
     if ([title isEqualToString:@"拍照"]) {
         [self presentImagePickerWithSourceType:UIImagePickerControllerSourceTypeCamera];
     } else if ([title isEqualToString:@"从相册选择"]) {

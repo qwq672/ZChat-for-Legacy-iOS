@@ -22,6 +22,8 @@ static const NSInteger kZCActionSheetTagAvatarSource = 3;
 static const NSInteger kZCActionSheetTagMessage = 4;
 static const NSInteger kZCActionSheetTagGroupInvite = 5;
 static const NSInteger kZCActionSheetTagReportReason = 6;
+static const NSInteger kZCActionSheetTagConfirmChatDelete = 7;
+static const NSInteger kZCActionSheetTagChatDeleteCard = 8;
 static const CGFloat kZCAttachmentFunctionPanelHeight = 70.0;
 static const CGFloat kZCAttachmentEmojiPanelHeight = 176.0;
 static const CGFloat kZCAttachmentVoicePanelHeight = 150.0;
@@ -51,6 +53,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 @interface ZCChatViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UIActionSheetDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, ZCMessageCellActionDelegate, AVAudioRecorderDelegate, AVAudioPlayerDelegate>
 @property (nonatomic, strong) ZCMessage *pendingActionMessage;
+@property (nonatomic, copy) NSString *pendingChatDeleteCardMessageID;
 @property (nonatomic, strong) UIView *memberPanel;
 @property (nonatomic, strong) UITextField *memberSearchField;
 @property (nonatomic, strong) UITableView *memberTableView;
@@ -295,6 +298,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self setupMemberPanel];
 
     [self applyTheme];
+    [self restoreDraft];
     [self layoutContent];
     [self reloadMessagesFromStore];
     [self updateConnectionBanner];
@@ -1205,6 +1209,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [self saveDraftText:self.textView.text];
+    [[NSUserDefaults standardUserDefaults] synchronize];
     [self stopVoicePlayback];
     if (self.voiceRecorder && !self.voiceStopInProgress) [self discardVoiceRecording];
     self.voiceTouchActive = NO;
@@ -1590,8 +1596,30 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 
 #pragma mark - Sending
 
+- (NSString *)draftDefaultsKey {
+    NSString *account = [self service].currentUserID ?: @"default";
+    return [NSString stringWithFormat:@"zchat.draft.%@.%@", account, self.peerID ?: @""];
+}
+
+- (void)restoreDraft {
+    NSString *draft = [[NSUserDefaults standardUserDefaults] stringForKey:[self draftDefaultsKey]];
+    if (draft.length > 0 && self.textView.text.length == 0) {
+        self.textView.text = draft;
+        self.inputPlaceholderLabel.hidden = YES;
+        [self updateSendButtonState];
+    }
+}
+
+- (void)saveDraftText:(NSString *)text {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *key = [self draftDefaultsKey];
+    if (text.length > 0) [defaults setObject:text forKey:key];
+    else [defaults removeObjectForKey:key];
+}
+
 - (void)textViewDidChange:(UITextView *)textView {
     self.inputPlaceholderLabel.hidden = textView.text.length > 0;
+    [self saveDraftText:textView.text];
     [self updateSendButtonState];
     [self layoutContent]; // 高度随内容变化
     [self detectAtMention:textView];
@@ -1619,6 +1647,12 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (trimmed.length == 0) {
         return;
     }
+    NSString *badWord = ZCFindForbiddenWord(text);
+    if (badWord.length > 0) {
+        ZCShowAlert(@"无法发送", [NSString stringWithFormat:@"内容包含「%@」，禁止发送", badWord]);
+        return;
+    }
+    [self saveDraftText:nil];
     self.textView.text = @"";
     self.inputPlaceholderLabel.hidden = NO;
     [self updateSendButtonState];
@@ -1627,6 +1661,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         if (error) {
             ZCShowAlert(@"发送失败", error.localizedDescription ?: @"消息未能发送");
             if (self.textView.text.length == 0) {
+                [self saveDraftText:text];
                 self.textView.text = text;
                 self.inputPlaceholderLabel.hidden = YES;
                 [self updateSendButtonState];
@@ -1678,7 +1713,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                             delegate:self
                                    cancelButtonTitle:@"取消"
                                   destructiveButtonTitle:nil
-                                   otherButtonTitles:@"修改我的头像", nil];
+                                   otherButtonTitles:@"修改我的头像", @"删除聊天记录", nil];
     }
     sheet.tag = kZCActionSheetTagMore;
     ZCShowActionSheet(sheet, self.view);
@@ -1704,6 +1739,22 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (buttonIndex < 0 || buttonIndex >= actionSheet.numberOfButtons) return;
+    if (actionSheet.tag == kZCActionSheetTagConfirmChatDelete) {
+        if (buttonIndex != actionSheet.cancelButtonIndex) [self sendChatDeleteRequest];
+        return;
+    }
+    if (actionSheet.tag == kZCActionSheetTagChatDeleteCard) {
+        NSString *btnTitle = [actionSheet buttonTitleAtIndex:buttonIndex];
+        NSString *cardMsgID = self.pendingChatDeleteCardMessageID;
+        self.pendingChatDeleteCardMessageID = nil;
+        if (buttonIndex != actionSheet.cancelButtonIndex && cardMsgID.length > 0) {
+            if ([btnTitle isEqualToString:@"同意删除聊天记录"] || [btnTitle isEqualToString:@"拒绝"]) {
+                [self respondChatDeleteCardWithMessageID:cardMsgID accept:[btnTitle isEqualToString:@"同意删除聊天记录"]];
+            }
+        }
+        return;
+    }
     if (actionSheet.tag == kZCActionSheetTagGroupInvite) {
         NSString *title = [actionSheet buttonTitleAtIndex:buttonIndex];
         NSDictionary *card = self.pendingInviteCard;
@@ -1748,6 +1799,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         } else if ([title isEqualToString:@"修改群头像"]) {
             self.pickerPurpose = ZCPickerPurposeGroupAvatar;
             [self showAvatarSourceSheetWithTitle:@"修改群头像"];
+        } else if ([title isEqualToString:@"删除聊天记录"]) {
+            [self confirmRequestChatDelete];
         }
         return;
     }
@@ -1889,6 +1942,12 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         return;
     }
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
+    NSDictionary *delChatCard = message.recalled ? nil : ZCChatDeleteCardDictionary(message.text);
+    if (delChatCard) {
+        [self.view endEditing:YES];
+        [self openDelChatCardForMessage:message];
+        return;
+    }
     NSDictionary *inviteCard = message.recalled ? nil : ZCGroupInviteCardDictionary(message.text);
     if (inviteCard) {
         [self.view endEditing:YES];
@@ -2097,6 +2156,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (!cell) {
         cell = [[ZCMessageCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ZCMessageCell"];
     }
+    if ((NSUInteger)indexPath.row >= self.messages.count) {
+        return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    }
     ZCMessage *message = self.messages[(NSUInteger)indexPath.row];
     id<ZCChatService> service = [self service];
     NSString *currentUserID = service.currentUserID;
@@ -2267,6 +2329,76 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [self.textView becomeFirstResponder];
 }
 
+- (void)confirmRequestChatDelete {
+    if (ZCIsGroupChatKey(self.peerID)) {
+        [ZCHUD showToastWithText:@"群聊暂不支持删除聊天记录"];
+        return;
+    }
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"删除聊天记录会将您与对方的聊天记录全部删除，需要对方同意"
+                                                       delegate:self
+                                              cancelButtonTitle:@"取消"
+                                         destructiveButtonTitle:@"发送删除请求"
+                                              otherButtonTitles:nil];
+    sheet.tag = kZCActionSheetTagConfirmChatDelete;
+    ZCShowActionSheet(sheet, self.view);
+}
+
+- (void)sendChatDeleteRequest {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    [ZCHUD showWithText:@"正在发送请求…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service requestChatDeleteWithPeerID:self.peerID completion:^(NSError *error) {
+        ZCChatViewController *strongSelf = [weakSelf object];
+        [ZCHUD hide];
+        if (error) {
+            ZCShowAlert(@"发送删除请求失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        if (strongSelf) [strongSelf reloadMessagesFromStore];
+        [ZCHUD showToastWithText:@"已发送删除请求，等待对方同意"];
+    }];
+}
+
+- (void)openDelChatCardForMessage:(ZCMessage *)message {
+    NSDictionary *card = ZCChatDeleteCardDictionary(message.text);
+    if (!card) return;
+    NSString *state = ZCStringValue(card[@"state"]);
+    if ([state isEqualToString:@"done"]) { [ZCHUD showToastWithText:@"聊天记录已删除"]; return; }
+    if ([state isEqualToString:@"refused"]) { [ZCHUD showToastWithText:@"对方拒绝了删除请求"]; return; }
+    if (![state isEqualToString:@"pending"]) { [ZCHUD showToastWithText:@"这条请求已失效"]; return; }
+    NSString *myID = ZCStringValue([self service].currentUserID);
+    if (![ZCStringValue(card[@"to"]) isEqualToString:myID]) {
+        [ZCHUD showToastWithText:@"已发送删除请求，等待对方同意"];
+        return;
+    }
+    self.pendingChatDeleteCardMessageID = message.messageID;
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:@"对方请求删除全部聊天记录"
+                                                      delegate:self
+                                             cancelButtonTitle:@"取消"
+                                        destructiveButtonTitle:@"同意删除聊天记录"
+                                             otherButtonTitles:@"拒绝", nil];
+    sheet.tag = kZCActionSheetTagChatDeleteCard;
+    ZCShowActionSheet(sheet, self.view);
+}
+
+- (void)respondChatDeleteCardWithMessageID:(NSString *)messageID accept:(BOOL)accept {
+    id<ZCChatService> service = [self service];
+    if (!service) return;
+    [ZCHUD showWithText:@"正在处理…"];
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    [service respondChatDeleteWithMessageID:messageID accept:accept completion:^(NSError *error) {
+        ZCChatViewController *strongSelf = [weakSelf object];
+        [ZCHUD hide];
+        if (error) {
+            ZCShowAlert(@"操作失败", error.localizedDescription ?: @"请稍后重试");
+            return;
+        }
+        if (strongSelf) [strongSelf reloadMessagesFromStore];
+        [ZCHUD showToastWithText:accept ? @"已同意，聊天记录将删除" : @"已拒绝该请求"];
+    }];
+}
+
 - (void)openGroupInviteCard:(NSDictionary *)card {
     NSString *gidString = [NSString stringWithFormat:@"%@", card[@"gid"] ?: @0];
     NSString *name = ZCStringValue(card[@"name"]);
@@ -2349,7 +2481,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         }
     }
     BOOL isCardMessage = ZCJuboCardDictionary(message.text) != nil || ZCMiniAppCardDictionary(message.text) != nil ||
-                         ZCGroupInviteCardDictionary(message.text) != nil;
+                         ZCGroupInviteCardDictionary(message.text) != nil || ZCChatDeleteCardDictionary(message.text) != nil;
     BOOL canCopy = !isCardMessage && ([message.msgType isEqualToString:@"text"] || [message.msgType isEqualToString:@"emoji"]) &&
                    [message.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0;
     BOOL isImage = [message.msgType isEqualToString:@"image"];

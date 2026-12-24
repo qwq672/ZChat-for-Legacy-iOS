@@ -4,6 +4,8 @@
 #import "ZCUtil.h"
 #import "ZCImageLoader.h"
 #import "ZCAppDogeIconLoader.h"
+#import "ZCChatClient.h"
+#import "ZCChatService.h"
 
 static const CGFloat ZCImageBubbleSide = 150.0;
 static const CGFloat ZCAvatarSide = 34.0;
@@ -34,7 +36,8 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL juboCard = !recalled && ZCJuboCardDictionary(message.text) != nil;
     BOOL miniCard = !recalled && ZCMiniAppCardDictionary(message.text) != nil;
     BOOL inviteCard = !recalled && ZCGroupInviteCardDictionary(message.text) != nil;
-    appCard = appCard || juboCard || miniCard || inviteCard;
+    BOOL delChatCard = !recalled && ZCChatDeleteCardDictionary(message.text) != nil;
+    appCard = appCard || juboCard || miniCard || inviteCard || delChatCard;
     BOOL voice = !recalled && !image && ZCIsVoiceMessage(message.msgType, message.text);
     CGFloat margin = ZCMessageMargin;
     CGFloat senderHeight = (isGroup && !outgoing) ? 15.0 : 0.0;
@@ -550,7 +553,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
     BOOL isMiniCard = miniCard != nil;
     NSDictionary *inviteCard = message.recalled ? nil : ZCGroupInviteCardDictionary(message.text);
     BOOL isInviteCard = inviteCard != nil;
-    BOOL showCard = isAppCard || isJuboCard || isMiniCard || isInviteCard;
+    NSDictionary *delChatCard = message.recalled ? nil : ZCChatDeleteCardDictionary(message.text);
+    BOOL isDelChatCard = delChatCard != nil;
+    BOOL showCard = isAppCard || isJuboCard || isMiniCard || isInviteCard || isDelChatCard;
     BOOL isVoice = !message.recalled && !isImage && !showCard && ZCIsVoiceMessage(message.msgType, message.text);
     self.appCardView.hidden = !showCard;
     if (isInviteCard) {
@@ -627,6 +632,26 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                 strongSelf.appIconLabel.hidden = YES;
             }];
         }
+    } else if (isDelChatCard) {
+        NSString *state = delChatCard[@"state"];
+        NSString *toID = delChatCard[@"to"];
+        id<ZCChatService> service = [ZCChatClient sharedClient].service;
+        BOOL isReceiver = [toID length] > 0 && [toID isEqualToString:service.currentUserID];
+        NSString *meta = @"等待对方确认";
+        if ([state isEqualToString:@"done"]) meta = @"双方的聊天记录已全部删除";
+        else if ([state isEqualToString:@"refused"]) meta = @"对方拒绝了删除请求";
+        else if ([state isEqualToString:@"canceled"]) meta = @"请求已取消";
+        else meta = isReceiver ? @"对方请求删除全部聊天记录 · 点击处理" : @"需对方同意后才会删除";
+        self.appIconLabel.backgroundColor = ZCWarningRedColor();
+        self.appIconLabel.text = @"删";
+        self.appNameLabel.text = @"删除聊天记录";
+        self.appNameLabel.textColor = outgoing ? [UIColor whiteColor] : ZCTextColor();
+        self.appSubtitleLabel.text = meta;
+        self.appSubtitleLabel.textColor = outgoing ? [UIColor colorWithWhite:1.0 alpha:0.82] : ZCMutedTextColor();
+        self.appIconImageView.image = nil;
+        self.appIconImageView.hidden = YES;
+        self.appIconLabel.hidden = NO;
+        self.currentAppIconPath = nil;
     } else if (isAppCard) {
         NSString *appName = ZCAppDogeAppName(message.text, message.msgType);
         self.appIconLabel.backgroundColor = ZCPrimaryBlueColor();

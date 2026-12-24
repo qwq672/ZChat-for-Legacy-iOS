@@ -4,6 +4,18 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261224-1（Pre-release）
+- 同步最新官方网页端（APP_VERSION 2.3.0）能力与接口：
+  - 新增「双方确认删除聊天记录」全流程：`chat_delete_request` / `chat_delete_confirm`、聊天页更多菜单发起删除请求、`__zchat_del_chat_card` 卡片气泡展示与点击处理、WS `chat_delete_state` 实时同步状态并在对方同意后按卡片 ID 裁剪本地历史、会话列表摘要同步；本地历史批量裁剪一次异步落盘
+  - 群管理新增「可被搜索」开关（`set_group_searchable`）与「群推荐 / 延长推荐 / 关闭推荐」（`set_group_recommend` / `cancel_group_recommend`），推荐后同步 Z 积分余额
+  - Z 积分页新增「新人礼包」领取与「忽略后不再弹出」（`claim_newbie_gift` / `dismiss_newbie_gift`）；初始数据解析礼包字段与 `groupSearchable` / `groupRec` 映射
+  - 发现页新增「发现站点」入口与站点列表（解析 `get_initial_data` 的 `discoverSites`），内置基于 `UIWebView` 的网页浏览页，支持跳转 Safari 打开
+- 修复接口参数与官方不一致导致设置失效：官方 `set_invisible`、`set_searchable` 读取 `enabled` 参数，客户端原先传 `invisible` / `searchable` 导致隐身与账号可被搜索开关在服务端不生效，现已补传 `enabled`
+- 与官方网页端同步违禁词本地预检（`chat.xhmc.ink` / `xhmc` / 星辉 等，不区分大小写）：发送文字表情、改用户名、发布/评论巨博、小程序名称与简介在提交前拦截并给出明确提示，发送前拦截不清空已输入文字
+- 体验优化：聊天输入草稿按账号+会话自动保存，离开聊天页或切后台不丢草稿，下次进入自动恢复，发送成功后自动清除；服务端下发的会话 JSON 卡片摘要本地清洗为可读预览
+- 兼容与闪退加固：移除 `NSURLConnectionDataDelegate`（iOS 5 起声明）协议硬引用以消除 iOS 4 dyld 缺协议符号风险；为聊天、通讯录、设备、积分、设置、发现群聊等列表补充 `indexPath.row` 越界保护；ActionSheet 回调统一校验按钮下标
+- 版本号更新为 v261224-1
+
 ## v261223-8（Pre-release）
 - 修复 iOS 4 dyld 启动即失败：在 `ZCARCCompat.c` 补齐 ARC 运行时缺失的 `objc_retainBlock` 符号；移除两个搜索页面对 `UISearchBarDelegate` 协议的硬引用（iOS 5 起其父协议 `UIBarPositioningDelegate` 在 iOS 4 UIKit 中不存在，会导致协议元数据引用缺失符号）
 - 修复 iOS 4 进入主界面导航栏设置闪退：`UINavigationBar.tintColor`（iOS 5 新增属性）统一加 `respondsToSelector:` 保护

@@ -19,6 +19,9 @@ BOOL ZCIsDigits(NSString *string);
 NSDictionary *ZCJuboCardDictionary(NSString *text);
 NSDictionary *ZCMiniAppCardDictionary(NSString *text);
 NSDictionary *ZCGroupInviteCardDictionary(NSString *text);
+NSDictionary *ZCChatDeleteCardDictionary(NSString *text);
+// 与官方网页端一致的违禁词预检：命中返回违禁词，否则返回 nil。
+NSString *ZCFindForbiddenWord(NSString *text);
 BOOL ZCIsSpecialCareUserForAccount(NSString *userID, NSString *accountID);
 void ZCSetSpecialCareUserForAccount(NSString *userID, NSString *accountID, BOOL enabled);
 NSString *ZCMiniAppCardJSONForApp(NSDictionary *app);

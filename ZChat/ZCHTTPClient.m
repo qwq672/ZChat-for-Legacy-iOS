@@ -40,7 +40,7 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
     return NO;
 }
 
-@interface ZCHTTPOperation : NSObject <NSURLConnectionDelegate, NSURLConnectionDataDelegate>
+@interface ZCHTTPOperation : NSObject <NSURLConnectionDelegate>
 @property (nonatomic, strong) NSURLRequest *request;
 @property (nonatomic, strong) NSURLConnection *connection;
 @property (nonatomic, strong) NSMutableData *buffer;
