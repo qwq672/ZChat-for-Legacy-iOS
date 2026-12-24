@@ -206,6 +206,10 @@ static const CGFloat kZCLoginRowHeight = 46.0;
                                                  name:UIKeyboardWillHideNotification
                                                object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardWillShow:)
+                                                 name:ZCKeyboardWillChangeFrameNotificationName
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(themeDidChange:)
                                                  name:ZCThemeDidChangeNotification
                                                object:nil];

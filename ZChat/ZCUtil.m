@@ -8,6 +8,8 @@
 
 static char kZCIPadPopoverControllerKey;
 
+NSString * const ZCKeyboardWillChangeFrameNotificationName = @"UIKeyboardWillChangeFrameNotification";
+
 void ZCPresentModalController(UIViewController *parent, UIViewController *controller, BOOL animated) {
     if (!parent || !controller) return;
     // iPad 上 UIImagePickerController 的相册来源必须以 popover 呈现，直接全屏 modal

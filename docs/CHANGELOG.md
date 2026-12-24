@@ -4,6 +4,13 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261224-2（Pre-release）
+- 复核 iPad / iOS 8~10 适配（对应反馈 uid `<tencent_CBA7AD5C7E484C61B98308FBDDD550559907@qq.com>`）：
+  - 新增统一的键盘形态变化通知名 `ZCKeyboardWillChangeFrameNotificationName`（字符串字面量，避免在 iOS 4 上硬链接 iOS 5+ 符号）；聊天页、登录页、巨博详情/发布、AppDoge 选择页与文本输入弹窗在原有显示/隐藏监听之外补监听该通知。iPad 旋转、拆分/浮动键盘时系统只发该通知，修复输入栏停留在旧键盘高度、内容被键盘遮挡的问题
+  - 「发现站点」页空状态标签补齐 `autoresizingMask`，修复 iPad 横竖屏切换后标签尺寸不跟随、提示文字偏向一侧
+  - 网页浏览页无效地址提示改到 `viewDidAppear` 再弹出，避免 iOS 8~10 在 push 转场中弹窗被系统丢弃、用户看不到提示
+- 版本号更新为 v261224-2
+
 ## v261224-1（Pre-release）
 - 同步最新官方网页端（APP_VERSION 2.3.0）能力与接口：
   - 新增「双方确认删除聊天记录」全流程：`chat_delete_request` / `chat_delete_confirm`、聊天页更多菜单发起删除请求、`__zchat_del_chat_card` 卡片气泡展示与点击处理、WS `chat_delete_state` 实时同步状态并在对方同意后按卡片 ID 裁剪本地历史、会话列表摘要同步；本地历史批量裁剪一次异步落盘

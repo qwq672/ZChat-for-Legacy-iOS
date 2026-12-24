@@ -6,6 +6,7 @@
 @property (nonatomic, copy) NSString *urlString;
 @property (nonatomic, strong) UIWebView *webView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, assign) BOOL pendingInvalidURLAlert;
 @end
 
 @implementation ZCWebPageViewController
@@ -49,9 +50,18 @@
         [self.spinner startAnimating];
         [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
     } else {
-        ZCShowAlert(@"无法打开", @"网站地址无效");
+        // iOS 8~10 在 push 转场中弹 UIAlertView 会被系统丢弃，延后到页面出现后再提示。
+        self.pendingInvalidURLAlert = YES;
     }
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.pendingInvalidURLAlert) {
+        self.pendingInvalidURLAlert = NO;
+        ZCShowAlert(@"无法打开", @"网站地址无效");
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {

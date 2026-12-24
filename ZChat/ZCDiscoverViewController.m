@@ -156,6 +156,7 @@
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
     self.emptyLabel = [[UILabel alloc] initWithFrame:self.view.bounds];
+    self.emptyLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.emptyLabel.backgroundColor = [UIColor clearColor];
     self.emptyLabel.textColor = ZCMutedTextColor();
     self.emptyLabel.font = [UIFont systemFontOfSize:14.0];

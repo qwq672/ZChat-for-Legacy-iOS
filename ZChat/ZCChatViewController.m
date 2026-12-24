@@ -286,6 +286,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
                                              selector:@selector(keyboardWillHide:)
                                                  name:UIKeyboardWillHideNotification
                                                object:nil];
+    // iPad 上旋转屏幕、拆分/浮动键盘时只发键盘形态变化通知，补监听以免输入栏停留在旧高度。
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardWillShow:)
+                                                 name:ZCKeyboardWillChangeFrameNotificationName
+                                               object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(appDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification

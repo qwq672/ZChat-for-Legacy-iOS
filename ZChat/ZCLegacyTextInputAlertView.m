@@ -1,5 +1,6 @@
 #import "ZCLegacyTextInputAlertView.h"
 #import "ZCUI.h"
+#import "ZCUtil.h"
 
 @interface ZCLegacyTextInputAlertView () <UITextFieldDelegate>
 @property (nonatomic, copy) NSString *zcTitleText;
@@ -214,6 +215,10 @@ static BOOL ZCLegacySystemSupportsTextInputAlert(void) {
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(zcKeyboardWillHide:)
                                                  name:UIKeyboardWillHideNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(zcKeyboardWillShow:)
+                                                 name:ZCKeyboardWillChangeFrameNotificationName
                                                object:nil];
     [field becomeFirstResponder];
 }
