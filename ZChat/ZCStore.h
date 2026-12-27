@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 #import "ZCMessage.h"
 
+extern NSString * const ZCStoreDidLoadNotification;
+
 @interface ZCStore : NSObject
 
 - (instancetype)initWithAccountKey:(NSString *)accountKey;

@@ -529,17 +529,11 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                     return;
                 }
                 if (image) {
-                    strongSelf.avatarImageView.alpha = 0.0;
+                    // 滚动中异步回来的头像不做逐个淡入，避免同时叠加大量 alpha 动画。
+                    strongSelf.avatarImageView.alpha = 1.0;
                     strongSelf.avatarImageView.image = image;
                     strongSelf.avatarImageView.hidden = NO;
                     strongSelf.avatarLabel.hidden = YES;
-                    [UIView animateWithDuration:0.18
-                                          delay:0.0
-                                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
-                                     animations:^{
-                                         strongSelf.avatarImageView.alpha = 1.0;
-                                     }
-                                     completion:nil];
                 }
             }];
         }
@@ -728,16 +722,9 @@ static ZCMessageLayout ZCComputeMessageLayoutForMessage(ZCMessage *message, BOOL
                     [strongSelf.imageSpinner stopAnimating];
                     strongSelf.imageSpinner.hidden = YES;
                     if (image) {
-                        strongSelf.messageImageView.alpha = 0.0;
+                        strongSelf.messageImageView.alpha = 1.0;
                         strongSelf.messageImageView.image = image;
                         strongSelf.imageHintLabel.hidden = YES;
-                        [UIView animateWithDuration:0.22
-                                              delay:0.0
-                                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
-                                         animations:^{
-                                             strongSelf.messageImageView.alpha = 1.0;
-                                         }
-                                         completion:nil];
                     } else {
                         strongSelf.imageHintLabel.text = @"图片加载失败";
                         strongSelf.imageHintLabel.hidden = NO;

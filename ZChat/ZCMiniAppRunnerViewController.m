@@ -20,6 +20,7 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
 @property (nonatomic, assign) BOOL isFav;
 @property (nonatomic, strong) NSMutableArray *sharedQueue;
 @property (nonatomic, assign) BOOL sharedBusy;
+@property (nonatomic, assign) NSInteger sharedJobGeneration;
 @property (nonatomic, copy) NSString *pendingAuthReqID;
 @property (nonatomic, assign) BOOL otherAlertVisible;
 @end
@@ -382,6 +383,8 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
     NSDictionary *job = self.sharedQueue[0];
     [self.sharedQueue removeObjectAtIndex:0];
     self.sharedBusy = YES;
+    self.sharedJobGeneration += 1;
+    NSInteger generation = self.sharedJobGeneration;
     NSString *op = job[@"op"];
     NSString *reqID = ZCStringValue(job[@"reqId"]);
     NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
@@ -390,7 +393,7 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
     void (^done)(NSDictionary *, NSError *) = ^(NSDictionary *data, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
-            if (!strongSelf) return;
+            if (!strongSelf || !strongSelf.sharedBusy || strongSelf.sharedJobGeneration != generation) return;
             strongSelf.sharedBusy = NO;
             if (reqID.length > 0) {
                 NSDictionary *result = error ?
@@ -401,6 +404,17 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
             [strongSelf processNextSharedJob];
         });
     };
+    // 共享存储串行队列原本没有看门狗：一个请求挂住会卡死后续所有读写。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
+        if (!strongSelf || !strongSelf.sharedBusy || strongSelf.sharedJobGeneration != generation) return;
+        strongSelf.sharedJobGeneration += 1;
+        strongSelf.sharedBusy = NO;
+        if (reqID.length > 0) {
+            [strongSelf replyToReqID:reqID result:@{@"success": @NO, @"msg": @"存储请求超时，请重试"}];
+        }
+        [strongSelf processNextSharedJob];
+    });
     if (!service) {
         done(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
@@ -427,10 +441,18 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
             }
         }
         if (reqToken.length > 0) {
-            NSString *safeToken = [self escapeJSStringLiteralContent:reqToken];
-            NSString *script = [NSString stringWithFormat:@"window.__zcTake ? window.__zcTake(\"%@\") : ''", safeToken];
-            NSString *raw = [webView stringByEvaluatingJavaScriptFromString:script];
-            [self handleBridgePayloadString:raw];
+            // 不在 shouldStartLoad 内同步执行 JS：先取消这次 URL 导航，下一主循环再取回消息，
+            // 避免 UIWebView 在 WebKit 导航回调中重入 JavaScript 造成卡死或桥丢包。
+            ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
+                UIWebView *currentWebView = strongSelf.webView;
+                if (!strongSelf || !currentWebView) return;
+                NSString *safeToken = [strongSelf escapeJSStringLiteralContent:reqToken];
+                NSString *script = [NSString stringWithFormat:@"window.__zcTake ? window.__zcTake(\"%@\") : ''", safeToken];
+                NSString *raw = [currentWebView stringByEvaluatingJavaScriptFromString:script];
+                [strongSelf handleBridgePayloadString:raw];
+            });
         }
         return NO;
     }

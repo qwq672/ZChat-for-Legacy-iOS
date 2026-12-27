@@ -3,6 +3,7 @@
 #import "ZCUtil.h"
 #import "ZCChatClient.h"
 #import "ZCSession.h"
+#import "ZCStore.h"
 #import "ZCMessageCell.h"
 #import "ZCImageLoader.h"
 #import "ZCHTTPClient.h"
@@ -121,6 +122,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 @property (nonatomic, assign) BOOL refreshingByUser;
 @property (nonatomic, assign) BOOL initialLoadStarted;
 @property (nonatomic, assign) BOOL initialLoadFinished;
+@property (nonatomic, assign) BOOL needsSessionOnlineSync;
 @property (nonatomic, assign) BOOL messageReloadScheduled;
 @property (nonatomic, strong) NSCache *rowHeightCache;
 @property (nonatomic, strong) NSDictionary *pendingInviteCard;
@@ -298,6 +300,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(themeDidChange:)
                                                  name:ZCThemeDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(storeDidLoad:)
+                                                 name:ZCStoreDidLoadNotification
                                                object:nil];
 
     [self setupMemberPanel];
@@ -548,6 +554,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)appDogeButtonTapped {
+    if ([self offlineSendBlocked]) return;
     [self setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
     ZCAppDogePickerViewController *picker = [[ZCAppDogePickerViewController alloc] initWithPeerID:self.peerID];
     [self.navigationController pushViewController:picker animated:YES];
@@ -843,6 +850,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)voiceHoldBegan {
+    if ([self offlineSendBlocked]) return;
     self.voiceTouchActive = YES;
     if (self.voiceRecorder) return;
     AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -964,7 +972,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             [service sendVoiceData:audioData localPath:localPath duration:finalDuration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
                 [ZCHUD hide];
                 if (error) {
-                    ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
+                    if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+                        [ZCHUD showToastWithText:@"网络未连接，语音未能发送"];
+                    } else {
+                        ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
+                    }
                 } else if (message.text.length > 0) {
                     // 上传成功后消息里的 url 已换成服务器地址，把本地录音按该 URL 写入缓存，自己回听无需重新联网下载。
                     NSString *remoteURL = [ZCParseVoiceContent(message.text) objectForKey:@"url"];
@@ -1415,7 +1427,8 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             [indexPaths addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
         }
         [self.tableView beginUpdates];
-        [self.tableView insertRowsAtIndexPaths:indexPaths withRowAnimation:UITableViewRowAnimationFade];
+        // 高频消息到达时不用行淡入，减少每行 alpha 动画叠加造成的掉帧。
+        [self.tableView insertRowsAtIndexPaths:indexPaths withRowAnimation:UITableViewRowAnimationNone];
         [self.tableView endUpdates];
     } else {
         [self.tableView reloadData];
@@ -1423,19 +1436,24 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)updateSendButtonState {
+    id<ZCChatService> service = [self service];
+    NSString *mode = [ZCChatClient sharedClient].mode;
+    BOOL sessionReady = ([mode isEqualToString:ZCModeOnline] && service) ? service.sessionOnline : YES;
     NSString *trimmed = [self.textView.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    BOOL enabled = trimmed.length > 0;
+    BOOL enabled = trimmed.length > 0 && sessionReady;
     self.sendButton.enabled = enabled;
-    CGFloat targetAlpha = enabled ? 1.0 : 0.45;
-    if (fabs(self.sendButton.alpha - targetAlpha) > 0.01) {
-        [UIView animateWithDuration:0.15
-                              delay:0.0
-                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
-                         animations:^{
-                             self.sendButton.alpha = targetAlpha;
-                         }
-                         completion:nil];
+    // 直接设置 alpha，避免每次联网状态变化都为按钮启动一个补间动画。
+    self.sendButton.alpha = enabled ? 1.0 : 0.45;
+}
+
+- (BOOL)offlineSendBlocked {
+    id<ZCChatService> service = [self service];
+    NSString *mode = [ZCChatClient sharedClient].mode;
+    if ([mode isEqualToString:ZCModeOnline] && service && !service.sessionOnline) {
+        [ZCHUD showToastWithText:@"当前处于离线缓存模式，联网后再发送"];
+        return YES;
     }
+    return NO;
 }
 
 - (void)updateConnectionBanner {
@@ -1455,6 +1473,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         bannerText = service.muteUntilText.length > 0
             ? [NSString stringWithFormat:@"账号已被禁言 · 解除时间：%@", service.muteUntilText]
             : @"账号已被禁言，暂时无法发送消息";
+    } else if (service && [mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+        show = YES;
+        bannerText = @"离线缓存 · 联网后自动同步，草稿已保留";
     } else if (service && [mode isEqualToString:ZCModeOnline] && !service.connected) {
         show = YES;
     }
@@ -1513,6 +1534,19 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (!service) {
         return;
     }
+    if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+        // 会话尚未 online：只展示本地缓存，不发起无效请求、不弹模态错误；上线后自动补同步。
+        self.needsSessionOnlineSync = YES;
+        self.refreshing = NO;
+        self.refreshingByUser = NO;
+        self.refreshButton.enabled = YES;
+        self.refreshButton.title = @"刷新";
+        [self.loadingView stopAnimating];
+        if (initial) self.initialLoadFinished = YES;
+        if (userAction) [ZCHUD showToastWithText:@"离线模式，联网后会自动同步"];
+        [self updateSendButtonState];
+        return;
+    }
     if (self.refreshing) {
         return;
     }
@@ -1534,6 +1568,13 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
         [self.loadingView stopAnimating];
         [self updateSendButtonState];
         if (error) {
+            if (!service.sessionOnline && [[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline]) {
+                self.needsSessionOnlineSync = YES;
+                if (initial) self.initialLoadFinished = YES;
+                [self updateConnectionBanner];
+                if (userAction) [ZCHUD showToastWithText:@"网络不可用，联网后会自动同步"];
+                return;
+            }
             if (userAction || (initial && self.messages.count == 0)) {
                 ZCShowAlert(@"加载失败", error.localizedDescription ?: @"无法获取消息");
                 if (initial) {
@@ -1542,6 +1583,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             }
             return;
         }
+        self.needsSessionOnlineSync = NO;
         [self scheduleMessageReloadAndScroll];
         if (initial) {
             self.initialLoadFinished = YES;
@@ -1552,6 +1594,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 }
 
 - (void)loadOlderMessages {
+    if ([self offlineSendBlocked]) {
+        [self.historyHeader endRefreshing];
+        return;
+    }
     if (self.loadingHistory) return;
     if (!self.hasMoreHistory || self.messages.count == 0) {
         [self.historyHeader endRefreshing];
@@ -1652,6 +1698,10 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     if (trimmed.length == 0) {
         return;
     }
+    if ([self offlineSendBlocked]) {
+        [self saveDraftText:text];
+        return;
+    }
     NSString *badWord = ZCFindForbiddenWord(text);
     if (badWord.length > 0) {
         ZCShowAlert(@"无法发送", [NSString stringWithFormat:@"内容包含「%@」，禁止发送", badWord]);
@@ -1681,6 +1731,7 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 #pragma mark - Image sending/viewing
 
 - (void)imageButtonTapped {
+    if ([self offlineSendBlocked]) return;
     [self.view endEditing:YES];
     self.imageFlowActive = YES;
     [self updateAttachmentPanelAppearance];
@@ -1887,7 +1938,11 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             }
             [service sendImageData:data localPath:localPath toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
                 if (error) {
-                    ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
+                    if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+                        [ZCHUD showToastWithText:@"网络未连接，图片未能发送"];
+                    } else {
+                        ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
+                    }
                     return;
                 }
                 // The service notification performs one coalesced reload and scroll.
@@ -2033,7 +2088,24 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
 - (void)connectionDidChange:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updateConnectionBanner];
+        [self updateSendButtonState];
+        id<ZCChatService> service = [self service];
+        if (service && service.sessionOnline && self.needsSessionOnlineSync && !self.refreshing) {
+            self.needsSessionOnlineSync = NO;
+            [self fetchMessagesWithUserAction:NO initial:NO];
+        }
     });
+}
+
+- (void)storeDidLoad:(NSNotification *)notification {
+    (void)notification;
+    if ([NSThread isMainThread]) {
+        [self reloadMessagesFromStore];
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self reloadMessagesFromStore];
+        });
+    }
 }
 
 #pragma mark - Keyboard

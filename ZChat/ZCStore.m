@@ -2,11 +2,17 @@
 #import "ZCJSON.h"
 #import "ZCUtil.h"
 
+NSString * const ZCStoreDidLoadNotification = @"ZCStoreDidLoadNotification";
+
 @interface ZCStore ()
 @property (nonatomic, copy) NSString *filePath;
 @property (nonatomic, strong) NSMutableDictionary *messagesByPeer;
 @property (nonatomic, strong) NSDictionary *pendingSaveRoot;
-@property (nonatomic, assign) BOOL saveScheduled;
+@property (nonatomic, assign) BOOL initialLoadFinished;
+@property (nonatomic, assign) BOOL saveRequestedBeforeLoad;
+@property (nonatomic, assign) BOOL snapshotScheduled;
+@property (nonatomic, assign) BOOL writeScheduled;
+@property (nonatomic, assign) NSTimeInterval lastSnapshotAt;
 @property (nonatomic, assign) dispatch_queue_t saveQueue;
 @end
 
@@ -34,32 +40,75 @@
 }
 
 - (void)load {
-    NSData *data = [NSData dataWithContentsOfFile:self.filePath];
-    if (data.length == 0) {
-        return;
-    }
-    id root = ZCJSONParseData(data);
-    if (![root isKindOfClass:[NSDictionary class]]) {
-        return;
-    }
-    NSDictionary *dict = (NSDictionary *)root;
-    for (NSString *peerID in dict) {
-        id rawList = dict[peerID];
-        if (![rawList isKindOfClass:[NSArray class]]) {
-            continue;
-        }
-        NSMutableArray *list = [NSMutableArray array];
-        for (id rawMessage in (NSArray *)rawList) {
-            ZCMessage *message = [ZCMessage messageWithDictionary:rawMessage];
-            if (message.pending) {
-                message.pending = NO;
-                message.failed = YES;
+    NSString *path = self.filePath;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        id root = data.length > 0 ? ZCJSONParseData(data) : nil;
+        NSDictionary *dict = [root isKindOfClass:[NSDictionary class]] ? root : @{};
+        // Build model objects and sort on the worker queue so cold start never
+        // parses a whole messages.json on the main thread.
+        NSMutableDictionary *loaded = [NSMutableDictionary dictionary];
+        for (NSString *peerID in dict) {
+            id rawList = dict[peerID];
+            if (![rawList isKindOfClass:[NSArray class]]) continue;
+            NSMutableArray *list = [NSMutableArray array];
+            for (id rawMessage in (NSArray *)rawList) {
+                if (![rawMessage isKindOfClass:[NSDictionary class]]) continue;
+                ZCMessage *message = [ZCMessage messageWithDictionary:rawMessage];
+                if (!message) continue;
+                if (message.pending) {
+                    message.pending = NO;
+                    message.failed = YES;
+                }
+                [list addObject:message];
             }
-            [list addObject:message];
+            [self sortMessages:list];
+            loaded[peerID] = list;
         }
-        [self sortMessages:list];
-        self.messagesByPeer[peerID] = list;
-    }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            // Do not let a delayed disk load overwrite messages received while it
+            // was running. Merge by server ID/clientSeq and keep newer local data.
+            for (NSString *peerID in loaded) {
+                NSArray *diskList = loaded[peerID];
+                NSMutableArray *list = self.messagesByPeer[peerID];
+                if (!list) {
+                    self.messagesByPeer[peerID] = [diskList mutableCopy];
+                    continue;
+                }
+                NSMutableSet *serverIDs = [NSMutableSet set];
+                NSMutableSet *clientSeqs = [NSMutableSet set];
+                for (ZCMessage *current in list) {
+                    if (current.messageID.length > 0 && ![current.messageID hasPrefix:@"local-"]) {
+                        [serverIDs addObject:current.messageID];
+                    }
+                    if (current.clientSeq > 0) [clientSeqs addObject:@(current.clientSeq)];
+                }
+                for (ZCMessage *message in diskList) {
+                    BOOL found = NO;
+                    if (message.messageID.length > 0 && ![message.messageID hasPrefix:@"local-"] &&
+                        [serverIDs containsObject:message.messageID]) {
+                        found = YES;
+                    } else if (message.clientSeq > 0 && [clientSeqs containsObject:@(message.clientSeq)]) {
+                        found = YES;
+                    }
+                    if (!found) {
+                        [list addObject:message];
+                        if (message.messageID.length > 0 && ![message.messageID hasPrefix:@"local-"]) {
+                            [serverIDs addObject:message.messageID];
+                        }
+                        if (message.clientSeq > 0) [clientSeqs addObject:@(message.clientSeq)];
+                    }
+                }
+                [self sortMessages:list];
+            }
+            self.initialLoadFinished = YES;
+            [[NSNotificationCenter defaultCenter] postNotificationName:ZCStoreDidLoadNotification object:self];
+            if (self.saveRequestedBeforeLoad) {
+                self.saveRequestedBeforeLoad = NO;
+                [self save];
+            }
+        });
+    });
 }
 
 - (void)sortMessages:(NSMutableArray *)list {
@@ -77,48 +126,74 @@
 }
 
 - (BOOL)save {
-    // Snapshot the mutable model on the caller's (normally main) thread, but
-    // serialize and write on one serial queue. Bursts only keep the latest
-    // snapshot instead of repeatedly writing the entire history per message.
-    NSMutableDictionary *root = [NSMutableDictionary dictionaryWithCapacity:self.messagesByPeer.count];
-    for (NSString *peerID in self.messagesByPeer) {
-        NSArray *list = self.messagesByPeer[peerID];
-        NSMutableArray *rawList = [NSMutableArray arrayWithCapacity:list.count];
-        for (ZCMessage *message in list) {
-            [rawList addObject:[message dictionaryValue]];
-        }
-        root[peerID] = rawList;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self save]; });
+        return YES;
+    }
+    // Never write a partial model over messages.json before the initial disk
+    // merge has completed; that would lose messages on fast incoming traffic.
+    if (!self.initialLoadFinished) {
+        self.saveRequestedBeforeLoad = YES;
+        return YES;
     }
     @synchronized (self) {
-        self.pendingSaveRoot = root;
-        if (self.saveScheduled) return YES;
-        self.saveScheduled = YES;
+        // Coalesce bursts on the main run loop BEFORE building any snapshot.
+        if (self.snapshotScheduled) return YES;
+        self.snapshotScheduled = YES;
     }
-    dispatch_async(self.saveQueue, ^{
-        for (;;) {
-            NSDictionary *snapshot = nil;
-            @synchronized (self) {
-                snapshot = self.pendingSaveRoot;
-                self.pendingSaveRoot = nil;
-                if (!snapshot) {
-                    self.saveScheduled = NO;
-                    break;
-                }
-            }
-            NSData *data = ZCJSONSerializeObject(snapshot);
-            if (data) {
-                if ([data respondsToSelector:@selector(writeToFile:options:error:)]) {
-                    [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
-                } else {
-                    [data writeToFile:self.filePath atomically:YES];
-                }
-            }
+    // 连续收发时最多每 1 秒构造一次全量快照，避免每个消息 tick 都在主线程遍历整库。
+    NSTimeInterval elapsed = [NSDate timeIntervalSinceReferenceDate] - self.lastSnapshotAt;
+    NSTimeInterval delay = elapsed < 1.0 ? (1.0 - elapsed) : 0.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.initialLoadFinished) {
+            self.snapshotScheduled = NO;
+            self.saveRequestedBeforeLoad = YES;
+            return;
         }
+        NSMutableDictionary *root = [NSMutableDictionary dictionaryWithCapacity:self.messagesByPeer.count];
+        for (NSString *peerID in self.messagesByPeer) {
+            NSArray *list = self.messagesByPeer[peerID];
+            NSMutableArray *rawList = [NSMutableArray arrayWithCapacity:list.count];
+            for (ZCMessage *message in list) {
+                [rawList addObject:[message dictionaryValue]];
+            }
+            root[peerID] = rawList;
+        }
+        self.lastSnapshotAt = [NSDate timeIntervalSinceReferenceDate];
+        @synchronized (self) {
+            self.snapshotScheduled = NO;
+            self.pendingSaveRoot = root;
+            if (self.writeScheduled) return;
+            self.writeScheduled = YES;
+        }
+        dispatch_async(self.saveQueue, ^{
+            for (;;) {
+                NSDictionary *snapshot = nil;
+                @synchronized (self) {
+                    snapshot = self.pendingSaveRoot;
+                    self.pendingSaveRoot = nil;
+                    if (!snapshot) {
+                        self.writeScheduled = NO;
+                        break;
+                    }
+                }
+                NSData *data = ZCJSONSerializeObject(snapshot);
+                if (data) {
+                    if ([data respondsToSelector:@selector(writeToFile:options:error:)]) {
+                        [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
+                    } else {
+                        [data writeToFile:self.filePath atomically:YES];
+                    }
+                }
+            }
+        });
     });
     return YES;
 }
 
 - (void)dealloc {
+    // If the store dies before the async merge runs, the merge block retains
+    // self until completion, so it remains safe and writes stay serialized.
 #if !OS_OBJECT_USE_OBJC
     if (_saveQueue) {
         dispatch_release(_saveQueue);

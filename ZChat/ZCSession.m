@@ -10,6 +10,7 @@ static NSString * const kOnlineUsernameKey = @"zc.online.username";
 static NSString * const kOnlineUserIDKey = @"zc.online.uid";
 static NSString * const kOnlineRememberKey = @"zc.online.remember";
 static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
+static NSString * const kOnlineCSRFTokenKey = @"zc.online.csrfToken";
 
 @implementation ZCSession
 
@@ -56,6 +57,16 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
         return YES;
     }
     return [defaults boolForKey:kOnlineRememberKey];
+}
+
+- (NSString *)onlineCSRFToken {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:kOnlineCSRFTokenKey];
+}
+
+- (void)setOnlineCSRFToken:(NSString *)token {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (token.length > 0) [defaults setObject:token forKey:kOnlineCSRFTokenKey];
+    else [defaults removeObjectForKey:kOnlineCSRFTokenKey];
 }
 
 - (void)saveOfflineUsername:(NSString *)username userID:(NSString *)userID {
@@ -152,7 +163,13 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
             if (![props isKindOfClass:[NSDictionary class]]) {
                 continue;
             }
-            NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:props];
+            NSMutableDictionary *mutableProps = [props mutableCopy];
+            id origin = mutableProps[NSHTTPCookieOriginURL];
+            if ([origin isKindOfClass:[NSString class]]) {
+                NSURL *originURL = [NSURL URLWithString:(NSString *)origin];
+                if (originURL) mutableProps[NSHTTPCookieOriginURL] = originURL;
+            }
+            NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:mutableProps];
             if (cookie) {
                 NSDate *expires = cookie.expiresDate;
                 if (expires && [expires timeIntervalSinceNow] <= 0) {
@@ -180,6 +197,7 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
         }
     }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kOnlineCookiesKey];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kOnlineCSRFTokenKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
@@ -193,6 +211,7 @@ static NSString * const kOnlineCookiesKey = @"zc.online.cookies";
     [defaults removeObjectForKey:kOnlineRememberKey];
     [defaults synchronize];
     [self clearOfficialCookies];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kOnlineCSRFTokenKey];
 }
 
 @end

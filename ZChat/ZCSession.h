@@ -13,6 +13,8 @@ extern NSString * const ZCModeOnline;
 - (NSString *)onlineUsername;
 - (NSString *)onlineUserID;
 - (BOOL)onlineRemember;
+- (NSString *)onlineCSRFToken;
+- (void)setOnlineCSRFToken:(NSString *)token;
 
 - (void)saveOfflineUsername:(NSString *)username userID:(NSString *)userID;
 - (void)saveOnlineUsername:(NSString *)username userID:(NSString *)userID remember:(BOOL)remember;

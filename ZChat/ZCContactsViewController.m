@@ -371,6 +371,10 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
     NSString *mode = [ZCChatClient sharedClient].mode;
     if ([mode isEqualToString:ZCModeOffline]) {
         self.statusLabel.text = [NSString stringWithFormat:@"离线演示 · 当前账号：%@", service.currentUsername ?: @""];
+    } else if (!service.sessionOnline) {
+        self.statusLabel.text = [NSString stringWithFormat:@"离线缓存 · 联网后自动同步 · 当前账号：%@", service.currentUsername ?: @""];
+        self.statusLabel.textColor = ZCIsDarkModeEnabled() ? ZCColorFromHex(0xFFD60A) : ZCColorFromHex(0xC77700);
+        return;
     } else if (service.connected) {
         self.statusLabel.text = [NSString stringWithFormat:@"在线 · 已连接 · 当前账号：%@", service.currentUsername ?: @""];
     } else {
@@ -408,6 +412,12 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
     if (!service) {
         return;
     }
+    if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+        [self setRefreshing:NO];
+        if (showHUD) [ZCHUD showToastWithText:@"离线模式显示本地缓存，联网后自动同步"];
+        [self reloadContacts];
+        return;
+    }
     [self setRefreshing:YES];
     if (showHUD) {
         [ZCHUD showWithText:@"正在刷新…"];
@@ -420,7 +430,11 @@ static const NSInteger kZCContactsActionSheetPinMute = 701;
         ZCEventTrace(error ? @"contacts_refresh_error" : @"contacts_refresh_done");
         if (error) {
             if (showHUD) {
-                ZCShowAlert(@"刷新失败", error.localizedDescription ?: @"无法获取最新联系人");
+                if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+                    [ZCHUD showToastWithText:@"网络不可用，联网后会自动同步"];
+                } else {
+                    ZCShowAlert(@"刷新失败", error.localizedDescription ?: @"无法获取最新联系人");
+                }
             }
             return;
         }

@@ -66,6 +66,14 @@ static char kZCMockJuboCommentsKey;
     return self.loggedIn;
 }
 
+- (BOOL)sessionOnline {
+    return self.loggedIn;
+}
+
+- (BOOL)cachedSessionAvailable {
+    return NO;
+}
+
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }

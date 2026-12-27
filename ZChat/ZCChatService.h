@@ -75,6 +75,9 @@ typedef void (^ZCMiniAppSharedCompletion)(NSDictionary *data, NSError *error);
 @property (nonatomic, copy, readonly) NSString *officialUsername;
 @property (nonatomic, copy, readonly) NSString *officialAvatar;
 @property (nonatomic, assign, readonly) BOOL connected;
+// 与 WebSocket connected 分开：HTTP 会话是否已完成 online 确认，以及是否有可浏览的离线缓存。
+@property (nonatomic, assign, readonly) BOOL sessionOnline;
+@property (nonatomic, assign, readonly) BOOL cachedSessionAvailable;
 @property (nonatomic, strong, readonly) NSArray *contacts;
 
 // 站点公告（来自 get_initial_data 的 site.notice，无公告时为 nil）

@@ -40,6 +40,30 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
     return NO;
 }
 
+// 与 ZCMbedTLSHTTPTransport.m 中的错误码保持一致（该域未导出到头文件）。
+static NSError *ZCNormalizeMbedTLSError(NSError *error) {
+    if (!error || ![error.domain isEqualToString:@"ZCMbedTLSErrorDomain"]) {
+        return error;
+    }
+    NSString *message = error.localizedDescription.length > 0 ? error.localizedDescription : @"网络请求失败";
+    switch (error.code) {
+        case -6: // 证书校验失败：单独分类，不按普通断网反复重试
+            return ZCMakeError(ZCChatServiceErrorCert, message);
+        case -9: // 响应超过大小上限
+        case -10: // 无效 URL
+            return ZCMakeError(ZCChatServiceErrorProtocol, message);
+        case -1: // 传输不可用
+        case -2: // DNS
+        case -3: // connect
+        case -4: // timeout
+        case -5: // TLS handshake（对端重置/弱网中断也常见，按网络错误重试）
+        case -7: // IO
+        case -8: // 响应头/响应体不完整，常见于弱网连接中途断开
+        default:
+            return ZCMakeError(ZCChatServiceErrorNetwork, message);
+    }
+}
+
 @interface ZCHTTPOperation : NSObject <NSURLConnectionDelegate>
 @property (nonatomic, strong) NSURLRequest *request;
 @property (nonatomic, strong) NSURLConnection *connection;
@@ -213,7 +237,9 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
         return;
     }
     if (ZCShouldUseMbedTLSPrimary() && [ZCMbedTLSHTTPTransport isAvailable]) {
-        [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:completion];
+        [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+            if (completion) completion(data, response, ZCNormalizeMbedTLSError(error));
+        }];
         return;
     }
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
@@ -237,7 +263,9 @@ static BOOL ZCIsSSLRelatedError(NSError *error) {
     [ZCTransportLog appendLine:[NSString stringWithFormat:@"系统 TLS 失败，回落 mbedTLS: %@", request.URL.absoluteString ?: @"?"]];
     [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
         if (completion) {
-            if (error && ![error.domain isEqualToString:NSURLErrorDomain]) {
+            error = ZCNormalizeMbedTLSError(error);
+            if (error && ![error.domain isEqualToString:NSURLErrorDomain] &&
+                ![error.domain isEqualToString:ZCChatServiceErrorDomain]) {
                 error = [ZCHTTPClient networkErrorFromError:error];
             }
             completion(data, response, error);

@@ -205,6 +205,23 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 @property (nonatomic, strong) NSMutableDictionary *mutedChats;
 @property (nonatomic, assign) BOOL syncing;
 @property (nonatomic, strong) NSMutableSet *careSeenMessageIDs;
+// 离线缓存与后台会话恢复（全部在主线程读写，HTTP 回调统一切回主线程）
+@property (nonatomic, assign, readwrite) BOOL cachedSessionAvailable;
+@property (nonatomic, assign) BOOL sessionRestorePending;
+@property (nonatomic, assign) BOOL sessionCookiesRestored;
+@property (nonatomic, assign) BOOL resumeLoopRunning;
+@property (nonatomic, assign) BOOL resumeAttemptInFlight;
+@property (nonatomic, assign) BOOL resumePreferFreshHTML;
+@property (nonatomic, assign) NSInteger resumeGeneration;
+@property (nonatomic, assign) NSInteger offlineSnapshotGeneration;
+@property (nonatomic, assign) NSInteger resumeAuthStrikes;
+@property (nonatomic, strong) NSDate *lastResumeAuthStrikeAt;
+@property (nonatomic, assign) NSTimeInterval resumeRetryDelay;
+@property (nonatomic, strong) NSTimer *sessionRetryTimer;
+@property (nonatomic, strong) NSMutableArray *resumeCompletions;
+@property (nonatomic, strong) NSDictionary *pendingOfflineSnapshot;
+@property (nonatomic, assign) BOOL offlineSnapshotWriteScheduled;
+@property (nonatomic, assign) NSTimeInterval lastCookieSaveAt;
 @end
 
 @implementation ZCRemoteService
@@ -227,6 +244,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
                                                  selector:@selector(appDidBecomeActive:)
                                                      name:UIApplicationDidBecomeActiveNotification
                                                    object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(storeDidLoad:)
+                                                     name:ZCStoreDidLoadNotification
+                                                   object:nil];
     }
     return self;
 }
@@ -245,6 +266,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     return self.socket != nil && self.socket.isOpen;
 }
 
+- (BOOL)sessionOnline {
+    return self.loggedIn && !self.sessionRestorePending;
+}
+
 #pragma mark - Helpers
 
 - (NSDictionary *)actionHeaders {
@@ -257,11 +282,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)postAction:(NSString *)action params:(NSDictionary *)params completion:(ZCActionCompletion)completion {
-    [self postAction:action params:params notifyAuthFailure:YES completion:completion];
+    // 普通业务请求默认不直接销毁会话：单次 Auth 文案只回调业务错误，同时触发后台会话恢复。
+    [self postAction:action params:params notifyAuthFailure:NO completion:completion];
 }
 
-// notifyAuthFailure=NO 用于 token 刷新等探测性请求：偶发认证提示不直接把用户踢下线，
-// 由调用方二次确认会话状态后再决定是否过期，避免弱网下「总是掉登录」。
+// notifyAuthFailure=NO 时偶发认证提示只回调给业务层，并交给后台会话恢复二次确认。
 - (void)postAction:(NSString *)action
             params:(NSDictionary *)params
  notifyAuthFailure:(BOOL)notifyAuthFailure
@@ -311,6 +336,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             if (ZCIsAuthErrorMessage(message)) {
                 if (notifyAuthFailure && self.loggedIn) {
                     [self notifySessionExpiredWithMessage:(message.length > 0 ? message : @"登录已过期，请重新登录")];
+                } else if (self.loggedIn && !self.sessionRestorePending) {
+                    [self startSessionReauthenticationWithMessage:message];
                 }
                 if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
                 return;
@@ -320,6 +347,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             }
             return;
         }
+        if (self.loggedIn) [self saveCookiesIfNeeded];
         if (completion) {
             completion(json, nil);
         }
@@ -328,7 +356,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 
 // get_initial_data 是幂等的，弱网下按 1s / 2s / 4s 退避重试，避免一次抖动就登录失败或掉线。
 - (void)loadInitialDataWithAttempts:(NSInteger)attemptsLeft completion:(ZCActionCompletion)completion {
-    [self postAction:@"get_initial_data" params:@{} notifyAuthFailure:YES completion:^(NSDictionary *response, NSError *error) {
+    [self postAction:@"get_initial_data" params:@{} notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
         if (error && ZCIsTransientError(error) && attemptsLeft > 0) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((attemptsLeft == 3 ? 1.0 : (attemptsLeft == 2 ? 2.0 : 4.0)) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 [self loadInitialDataWithAttempts:attemptsLeft - 1 completion:completion];
@@ -378,7 +406,9 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (!ok) {
             NSString *message = ZCStringValue(json[@"msg"]);
             if (ZCIsAuthErrorMessage(message)) {
-                if (self.loggedIn) [self notifySessionExpiredWithMessage:message.length > 0 ? message : @"登录已过期，请重新登录"];
+                if (self.loggedIn && !self.sessionRestorePending) {
+                    [self startSessionReauthenticationWithMessage:message];
+                }
                 if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
                 return;
             }
@@ -436,6 +466,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)notifySessionExpiredWithMessage:(NSString *)message {
+    [self cancelSessionRestore];
     [self stopTimers];
     [self closeSocketQuietly];
     self.loggedIn = NO;
@@ -618,6 +649,7 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorInvalidInput, @"请输入账号和密码"));
         return;
     }
+    [self cancelSessionRestore];
     ZCEventTrace(@"remote_login_begin");
     [[ZCSession sharedSession] clearOfficialCookies];
 
@@ -710,56 +742,378 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         [[ZCSession sharedSession] saveOfficialCookies];
         [self startPolling];
         [self connectWebSocket];
+        [[ZCSession sharedSession] setOnlineCSRFToken:self.csrfToken];
+        self.lastCookieSaveAt = [NSDate timeIntervalSinceReferenceDate];
+        [self notifyConnectionChanged];
         if (completion) {
             completion(@{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""}, nil);
         }
     }];
 }
 
-- (void)resumeWithCompletion:(ZCLoginCompletion)completion {
+#pragma mark - Offline snapshot & background session recovery
+
+- (void)restoreOfficialCookiesIfNeeded {
+    if (self.sessionCookiesRestored) return;
+    self.sessionCookiesRestored = YES;
+    [[ZCSession sharedSession] restoreOfficialCookies];
+}
+
+- (NSString *)offlineSnapshotDirectory {
+    NSArray *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *docDir = documents.count > 0 ? documents[0] : NSTemporaryDirectory();
+    return [[docDir stringByAppendingPathComponent:@"ZChat"] stringByAppendingPathComponent:@"OfflineInitial"];
+}
+
+- (NSString *)offlineSnapshotPathForAccount:(NSString *)account {
+    if (account.length == 0) return nil;
+    return [[[self offlineSnapshotDirectory] stringByAppendingPathComponent:ZCStableHashHex(account)] stringByAppendingPathExtension:@"json"];
+}
+
+- (NSDictionary *)offlineSnapshotDictionaryFromInitialData:(NSDictionary *)data {
+    if (![data isKindOfClass:[NSDictionary class]]) return nil;
+    NSMutableDictionary *clean = [NSMutableDictionary dictionaryWithCapacity:data.count];
+    for (id key in data) {
+        NSString *keyString = ZCStringValue(key);
+        if ([keyString isEqualToString:@"wsUrl"] || [keyString isEqualToString:@"wsToken"] ||
+            [keyString rangeOfString:@"csrf" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [keyString rangeOfString:@"token" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [keyString isEqualToString:@"password"]) {
+            continue;
+        }
+        id value = data[key];
+        if (value && value != [NSNull null]) clean[key] = value;
+    }
+    return clean.count > 0 ? [clean copy] : nil;
+}
+
+// 只在后台队列序列化与原子写盘；连续多次更新只保留最新一份快照。
+- (void)scheduleSaveOfflineSnapshotWithData:(NSDictionary *)data {
+    NSDictionary *snapshot = [self offlineSnapshotDictionaryFromInitialData:data];
+    if (!snapshot) return;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self scheduleSaveOfflineSnapshotWithData:data]; });
+        return;
+    }
+    @synchronized (self) {
+        self.pendingOfflineSnapshot = snapshot;
+        if (self.offlineSnapshotWriteScheduled) return;
+        self.offlineSnapshotWriteScheduled = YES;
+    }
+    NSString *account = self.currentUserID.length > 0 ? self.currentUserID : self.currentUsername;
+    NSString *dir = [self offlineSnapshotDirectory];
+    NSString *path = [self offlineSnapshotPathForAccount:account];
+    if (path.length == 0) {
+        self.pendingOfflineSnapshot = nil;
+        self.offlineSnapshotWriteScheduled = NO;
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        for (;;) {
+            NSDictionary *next = nil;
+            @synchronized (self) {
+                next = self.pendingOfflineSnapshot;
+                self.pendingOfflineSnapshot = nil;
+                if (!next) {
+                    self.offlineSnapshotWriteScheduled = NO;
+                    break;
+                }
+            }
+            NSData *encoded = ZCJSONSerializeObject(next);
+            if (encoded.length > 0) {
+                [encoded writeToFile:path atomically:YES];
+            }
+        }
+    });
+}
+
+- (void)storeDidLoad:(NSNotification *)notification {
+    if (notification.object != self.store) return;
+    void (^apply)(void) = ^{
+        for (ZCContact *contact in [self.contactsByID allValues]) {
+            [self refreshContactPreview:contact];
+        }
+        [self sortContactsAndNotify:YES];
+    };
+    if ([NSThread isMainThread]) apply(); else dispatch_async(dispatch_get_main_queue(), apply);
+}
+
+- (void)prepareOfflineSessionForColdStart {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self prepareOfflineSessionForColdStart]; });
+        return;
+    }
     ZCSession *session = [ZCSession sharedSession];
-    [session restoreOfficialCookies];
+    [self restoreOfficialCookiesIfNeeded];
+    NSString *uid = [session onlineUserID];
+    NSString *username = [session onlineUsername];
+    if (uid.length > 0) self.currentUserID = uid;
+    if (username.length > 0) self.currentUsername = username;
+    if (self.csrfToken.length == 0) self.csrfToken = [session onlineCSRFToken];
+    self.sessionRestorePending = YES;
+    self.cachedSessionAvailable = YES;
+    self.offlineSnapshotGeneration += 1;
+    NSInteger snapshotGeneration = self.offlineSnapshotGeneration;
+    if (uid.length > 0 && (!self.store || ![self.storeAccountKey isEqualToString:uid])) {
+        self.store = [[ZCStore alloc] initWithAccountKey:uid];
+        self.storeAccountKey = uid;
+    }
+    NSString *account = uid.length > 0 ? uid : username;
+    NSString *path = [self offlineSnapshotPathForAccount:account];
+    [self notifyConnectionChanged];
+    if (path.length == 0) return;
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        NSDictionary *snapshot = data.length > 0 ? ZCJSONDictionaryFromData(data) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ZCRemoteService *strongSelf = [weakSelf object];
+            if (!strongSelf || strongSelf.loggedIn || snapshotGeneration != strongSelf.offlineSnapshotGeneration) return;
+            if (![snapshot isKindOfClass:[NSDictionary class]]) return;
+            [strongSelf applyInitialData:snapshot persistSnapshot:NO];
+            strongSelf.cachedSessionAvailable = YES;
+            [strongSelf notifyConnectionChanged];
+        });
+    });
+}
+
+- (void)cancelSessionRestore {
+    self.resumeGeneration += 1;
+    self.offlineSnapshotGeneration += 1;
+    self.sessionRestorePending = NO;
+    self.resumeLoopRunning = NO;
+    self.resumeAttemptInFlight = NO;
+    self.resumeAuthStrikes = 0;
+    [self.sessionRetryTimer invalidate];
+    self.sessionRetryTimer = nil;
+    [self.resumeCompletions removeAllObjects];
+}
+
+- (void)saveCookiesIfNeeded {
+    if (!self.loggedIn) return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (self.lastCookieSaveAt > 0 && now - self.lastCookieSaveAt < 45.0) return;
+    self.lastCookieSaveAt = now;
+    [[ZCSession sharedSession] saveOfficialCookies];
+    [[ZCSession sharedSession] setOnlineCSRFToken:self.csrfToken];
+}
+
+- (void)resumeWithCompletion:(ZCLoginCompletion)completion {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self resumeWithCompletion:completion]; });
+        return;
+    }
+    ZCSession *session = [ZCSession sharedSession];
+    [self restoreOfficialCookiesIfNeeded];
     if (![session hasSavedOnlineCookies]) {
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"登录已过期，请重新登录"));
         return;
     }
+    [self startSessionResumeLoopWithCompletion:completion preferFreshHTML:NO];
+}
+
+// 在线状态收到单次 Auth 响应时，保留缓存页面并静默重建会话，不弹窗、不清 Cookie。
+- (void)startSessionReauthenticationWithMessage:(NSString *)message {
+    void (^begin)(void) = ^{
+        if (self.sessionRestorePending) return;
+        ZCSession *session = [ZCSession sharedSession];
+        // remember=NO 的会话仍可能保留在内存 Cookie 中，允许在线期间自助恢复；
+        // 冷启动恢复则由 resumeWithCompletion 检查持久 Cookie。
+        if (![session hasSavedOnlineCookies]) {
+            NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+            BOOL hasLiveCookie = NO;
+            for (NSHTTPCookie *cookie in [storage cookies]) {
+                if ([cookie.domain.lowercaseString rangeOfString:@"appdoge.cn"].location != NSNotFound &&
+                    (!cookie.expiresDate || [cookie.expiresDate timeIntervalSinceNow] > 0)) {
+                    hasLiveCookie = YES;
+                    break;
+                }
+            }
+            if (!hasLiveCookie) return;
+        }
+        [self startSessionResumeLoopWithCompletion:nil preferFreshHTML:YES];
+    };
+    if ([NSThread isMainThread]) begin(); else dispatch_async(dispatch_get_main_queue(), begin);
+}
+
+- (void)startSessionResumeLoopWithCompletion:(ZCLoginCompletion)completion preferFreshHTML:(BOOL)preferFreshHTML {
+    NSAssert([NSThread isMainThread], @"session resume must run on main thread");
+    if (!self.resumeCompletions) self.resumeCompletions = [NSMutableArray array];
+    if (completion) [self.resumeCompletions addObject:[completion copy]];
+    self.sessionRestorePending = YES;
+    if (self.resumeLoopRunning) return;
+
+    [self stopTimers];
+    [self closeSocketQuietly];
+    self.resumeLoopRunning = YES;
+    self.loggedIn = NO;
+    self.resumeAttemptInFlight = NO;
+    self.resumeAuthStrikes = 0;
+    self.lastResumeAuthStrikeAt = nil;
+    self.resumeRetryDelay = 1.0;
+    self.resumePreferFreshHTML = (preferFreshHTML || self.csrfToken.length == 0);
+    self.resumeGeneration += 1;
+    NSInteger generation = self.resumeGeneration;
+    [self notifyConnectionChanged];
+    [self startResumeAttemptForGeneration:generation];
+}
+
+- (void)startResumeAttemptForGeneration:(NSInteger)generation {
+    if (generation != self.resumeGeneration || !self.sessionRestorePending || !self.resumeLoopRunning) return;
+    [self.sessionRetryTimer invalidate];
+    self.sessionRetryTimer = nil;
+    self.resumeAttemptInFlight = YES;
+    if (self.csrfToken.length > 0 && !self.resumePreferFreshHTML) {
+        [self postAction:@"get_initial_data" params:@{} notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
+            if (generation != self.resumeGeneration || !self.sessionRestorePending) return;
+            self.resumeAttemptInFlight = NO;
+            if (!error) {
+                [self finishResumeSuccessWithResponse:response generation:generation];
+                return;
+            }
+            if (error.code == ZCChatServiceErrorAuth) {
+                self.resumePreferFreshHTML = YES;
+                [self performFreshCSRFForGeneration:generation];
+            } else if (error.code == ZCChatServiceErrorProtocol) {
+                self.resumePreferFreshHTML = YES;
+                [self scheduleSessionRetryForGeneration:generation];
+            } else {
+                [self scheduleSessionRetryForGeneration:generation];
+            }
+        }];
+        return;
+    }
+    [self performFreshCSRFForGeneration:generation];
+}
+
+- (void)performFreshCSRFForGeneration:(NSInteger)generation {
+    if (generation != self.resumeGeneration || !self.sessionRestorePending || !self.resumeLoopRunning) return;
+    self.resumeAttemptInFlight = YES;
     NSDictionary *headers = @{@"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"};
-    [self fetchHTMLWithAttempts:2 URL:kZChatBaseURL headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+    [[ZCHTTPClient sharedClient] GET:kZChatBaseURL headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (generation != self.resumeGeneration || !self.sessionRestorePending) return;
+        self.resumeAttemptInFlight = NO;
         if (error) {
-            if (completion) completion(nil, error);
+            [self scheduleSessionRetryForGeneration:generation];
             return;
         }
         NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         NSString *token = ZCExtractCSRFToken(html);
-        if (token.length > 0) {
-            self.csrfToken = token;
+        if (token.length == 0) {
+            // 可能是网关/验证页或网络异常页：不当作会话失效，退避后重试。
+            [self scheduleSessionRetryForGeneration:generation];
+            return;
         }
-        // 会话是否有效以 get_initial_data 的结果为准：即使页面改版后未能识别
-        // CSRF 变量，只要 Cookie 仍有效就应恢复登录，而不是直接判定为过期。
-        [self loadInitialDataWithAttempts:3 completion:^(NSDictionary *actionResponse, NSError *actionError) {
-            if (actionError) {
-                if (completion) completion(nil, actionError);
+        self.csrfToken = token;
+        // 刚拿到的新鲜 CSRF 下一轮可直接用于快速 POST，不必反复下载 HTML。
+        self.resumePreferFreshHTML = NO;
+        self.resumeAttemptInFlight = YES;
+        [self postAction:@"get_initial_data" params:@{} notifyAuthFailure:NO completion:^(NSDictionary *actionResponse, NSError *actionError) {
+            if (generation != self.resumeGeneration || !self.sessionRestorePending) return;
+            self.resumeAttemptInFlight = NO;
+            if (!actionError) {
+                [self finishResumeSuccessWithResponse:actionResponse generation:generation];
                 return;
             }
-            NSDictionary *initial = actionResponse[@"data"];
-            if (![initial isKindOfClass:[NSDictionary class]]) {
-                if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorProtocol, @"服务器返回数据异常"));
-                return;
-            }
-            [self applyInitialData:initial];
-            self.loggedIn = YES;
-            [session saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:[session onlineRemember]];
-            [session saveOfficialCookies];
-            [self startPolling];
-            [self connectWebSocket];
-            if (completion) {
-                completion(@{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""}, nil);
+            if (actionError.code == ZCChatServiceErrorAuth) {
+                NSDate *now = [NSDate date];
+                if (self.lastResumeAuthStrikeAt && [now timeIntervalSinceDate:self.lastResumeAuthStrikeAt] > 120.0) {
+                    self.resumeAuthStrikes = 0;
+                }
+                self.lastResumeAuthStrikeAt = now;
+                self.resumeAuthStrikes += 1;
+                if (self.resumeAuthStrikes >= 2) {
+                    [self finishResumeWithConfirmedAuthError:actionError];
+                    return;
+                }
+                self.resumePreferFreshHTML = YES;
+                [self scheduleSessionRetryForGeneration:generation];
+            } else {
+                if (actionError.code == ZCChatServiceErrorProtocol) self.resumePreferFreshHTML = YES;
+                [self scheduleSessionRetryForGeneration:generation];
             }
         }];
     }];
 }
 
+- (void)scheduleSessionRetryForGeneration:(NSInteger)generation {
+    if ([NSThread isMainThread] == NO) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self scheduleSessionRetryForGeneration:generation]; });
+        return;
+    }
+    if (generation != self.resumeGeneration || !self.sessionRestorePending || !self.resumeLoopRunning) return;
+    if (self.sessionRetryTimer) return;
+    NSTimeInterval delay = self.resumeRetryDelay > 0 ? self.resumeRetryDelay : 1.0;
+    delay = MIN(MAX(delay, 1.0), 20.0);
+    self.resumeRetryDelay = MIN(delay * 2.0, 20.0);
+    self.sessionRetryTimer = [NSTimer timerWithTimeInterval:delay
+                                                     target:self
+                                                   selector:@selector(sessionRetryTimerFired:)
+                                                   userInfo:@{@"generation": @(generation)}
+                                                    repeats:NO];
+    ZCAddTimerToMainRunLoop(self.sessionRetryTimer);
+}
+
+- (void)sessionRetryTimerFired:(NSTimer *)timer {
+    self.sessionRetryTimer = nil;
+    NSInteger generation = [timer.userInfo[@"generation"] integerValue];
+    if (generation != self.resumeGeneration || !self.sessionRestorePending || !self.resumeLoopRunning) return;
+    [self startResumeAttemptForGeneration:generation];
+}
+
+- (void)finishResumeSuccessWithResponse:(NSDictionary *)response generation:(NSInteger)generation {
+    if (generation != self.resumeGeneration || !self.sessionRestorePending) return;
+    NSDictionary *initial = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
+    if (!initial) {
+        [self scheduleSessionRetryForGeneration:generation];
+        return;
+    }
+    self.resumeLoopRunning = NO;
+    self.sessionRestorePending = NO;
+    self.resumeAttemptInFlight = NO;
+    [self.sessionRetryTimer invalidate];
+    self.sessionRetryTimer = nil;
+    [self applyInitialData:initial];
+    self.loggedIn = YES;
+    self.cachedSessionAvailable = YES;
+    ZCSession *session = [ZCSession sharedSession];
+    [session saveOnlineUsername:self.currentUsername userID:self.currentUserID remember:[session onlineRemember]];
+    [session saveOfficialCookies];
+    [session setOnlineCSRFToken:self.csrfToken];
+    self.lastCookieSaveAt = [NSDate timeIntervalSinceReferenceDate];
+    [self startPolling];
+    [self connectWebSocket];
+    [self notifyConnectionChanged];
+    NSArray *completions = [self.resumeCompletions copy];
+    [self.resumeCompletions removeAllObjects];
+    NSDictionary *userInfo = @{@"uid": self.currentUserID ?: @"", @"username": self.currentUsername ?: @""};
+    for (id item in completions) {
+        void (^block)(NSDictionary *, NSError *) = item;
+        block(userInfo, nil);
+    }
+}
+
+- (void)finishResumeWithConfirmedAuthError:(NSError *)error {
+    self.resumeLoopRunning = NO;
+    self.sessionRestorePending = NO;
+    self.resumeAttemptInFlight = NO;
+    [self.sessionRetryTimer invalidate];
+    self.sessionRetryTimer = nil;
+    NSArray *completions = [self.resumeCompletions copy];
+    [self.resumeCompletions removeAllObjects];
+    NSError *authError = error ?: ZCMakeError(ZCChatServiceErrorAuth, @"登录已过期，请重新登录");
+    for (id item in completions) {
+        void (^block)(NSDictionary *, NSError *) = item;
+        block(nil, authError);
+    }
+    // 两次全新页面 CSRF + get_initial_data 均被服务端明确判定未登录，才确认会话真正失效。
+    [self notifySessionExpiredWithMessage:authError.localizedDescription ?: @"登录已过期，请重新登录"];
+}
+
 - (void)logoutWithCompletion:(ZCErrorCompletion)completion {
+    [self cancelSessionRestore];
+    self.cachedSessionAvailable = NO;
     if (self.loggedIn && self.csrfToken.length > 0) {
         [self postAction:@"logout" params:@{} completion:nil];
     }
@@ -868,6 +1222,10 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 #pragma mark - Initial data & contacts
 
 - (void)applyInitialData:(NSDictionary *)data {
+    [self applyInitialData:data persistSnapshot:YES];
+}
+
+- (void)applyInitialData:(NSDictionary *)data persistSnapshot:(BOOL)persistSnapshot {
     ZCEventTrace(@"remote_applyInitialData_begin");
     if (![data isKindOfClass:[NSDictionary class]]) {
         ZCEventTrace(@"remote_applyInitialData_invalid");
@@ -1145,6 +1503,11 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (self.loggedIn && self.socket == nil) {
         [self connectWebSocket];
     }
+    if (persistSnapshot) {
+        // 在线权威数据已应用，旧的离线快照读取任务不得再覆盖回来。
+        self.offlineSnapshotGeneration += 1;
+        [self scheduleSaveOfflineSnapshotWithData:data];
+    }
     ZCEventTrace(@"remote_applyInitialData_end");
 }
 
@@ -1203,8 +1566,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (error) {
             if (error.code == ZCChatServiceErrorAuth && self.loggedIn) {
                 [self confirmSessionStillValidWithCompletion:^(BOOL valid) {
-                    if (!valid && self.loggedIn) {
-                        [self notifySessionExpiredWithMessage:error.localizedDescription];
+                    if (!valid && self.loggedIn && !self.sessionRestorePending) {
+                        [self startSessionReauthenticationWithMessage:error.localizedDescription];
                     }
                 }];
             }
@@ -1827,8 +2190,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (!ok) {
             NSString *message = ZCStringValue(json[@"msg"]);
             if (ZCIsAuthErrorMessage(message)) {
-                if (strongSelf.loggedIn) {
-                    [strongSelf notifySessionExpiredWithMessage:(message.length > 0 ? message : @"登录已过期，请重新登录")];
+                if (strongSelf.loggedIn && !strongSelf.sessionRestorePending) {
+                    [strongSelf startSessionReauthenticationWithMessage:message];
                 }
                 if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, message.length > 0 ? message : @"登录已过期，请重新登录"));
                 return;
@@ -2714,6 +3077,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     self.reconnectTimer = nil;
     [self.refreshTokenWatchdog invalidate];
     self.refreshTokenWatchdog = nil;
+    [self.sessionRetryTimer invalidate];
+    self.sessionRetryTimer = nil;
     // 会话停止/切换时让在途的 token 刷新回调失效，避免把旧会话的 wsToken 应用到新会话。
     self.refreshGeneration += 1;
     self.refreshingToken = NO;
@@ -2734,6 +3099,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
 }
 
 - (void)appDidBecomeActive:(NSNotification *)notification {
+    if (self.sessionRestorePending && !self.resumeAttemptInFlight) {
+        [self.sessionRetryTimer invalidate];
+        self.sessionRetryTimer = nil;
+        [self startResumeAttemptForGeneration:self.resumeGeneration];
+        return;
+    }
     if (!self.loggedIn) {
         return;
     }
@@ -2885,8 +3256,8 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (error) {
             if (error.code == ZCChatServiceErrorAuth && self.loggedIn) {
                 [self confirmSessionStillValidWithCompletion:^(BOOL valid) {
-                    if (!valid && self.loggedIn) {
-                        [self notifySessionExpiredWithMessage:error.localizedDescription];
+                    if (!valid && self.loggedIn && !self.sessionRestorePending) {
+                        [self startSessionReauthenticationWithMessage:error.localizedDescription];
                     }
                 }];
             }
@@ -3833,14 +4204,25 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorAuth, @"未登录"));
         return;
     }
-    [self postAction:@"miniapp_shared_get" params:@{@"rid": rid ?: @""} completion:^(NSDictionary *response, NSError *error) {
+    [self postAction:@"miniapp_shared_get" params:@{@"rid": rid ?: @""} notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
         if (error) {
             if (completion) completion(nil, error);
             return;
         }
         NSDictionary *outer = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
-        NSDictionary *store = [outer[@"data"] isKindOfClass:[NSDictionary class]] ? outer[@"data"] : @{};
-        if (completion) completion(store, nil);
+        if (outer[@"success"] != nil && ![outer[@"success"] boolValue]) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, ZCStringValue(outer[@"msg"]).length > 0 ? ZCStringValue(outer[@"msg"]) : @"共享数据读取失败"));
+            return;
+        }
+        // 兼容 response.data.data（代理包装）与 response.data 直接为键值表两种返回结构。
+        NSDictionary *store = [outer[@"data"] isKindOfClass:[NSDictionary class]] ? outer[@"data"] : nil;
+        if (!store && outer) {
+            NSMutableDictionary *flat = [outer mutableCopy];
+            [flat removeObjectForKey:@"success"];
+            [flat removeObjectForKey:@"msg"];
+            store = flat;
+        }
+        if (completion) completion(store ?: @{}, nil);
     }];
 }
 
@@ -3859,14 +4241,24 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         params[@"set"] = setJSON ?: @"{}";
         params[@"remove"] = removeJSON ?: @"[]";
     }
-    [self postAction:@"miniapp_shared" params:params completion:^(NSDictionary *response, NSError *error) {
+    [self postAction:@"miniapp_shared" params:params notifyAuthFailure:NO completion:^(NSDictionary *response, NSError *error) {
         if (error) {
             if (completion) completion(nil, error);
             return;
         }
         NSDictionary *outer = [response[@"data"] isKindOfClass:[NSDictionary class]] ? response[@"data"] : nil;
-        NSDictionary *store = [outer[@"data"] isKindOfClass:[NSDictionary class]] ? outer[@"data"] : @{};
-        if (completion) completion(store, nil);
+        if (outer[@"success"] != nil && ![outer[@"success"] boolValue]) {
+            if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, ZCStringValue(outer[@"msg"]).length > 0 ? ZCStringValue(outer[@"msg"]) : @"共享数据保存失败"));
+            return;
+        }
+        NSDictionary *store = [outer[@"data"] isKindOfClass:[NSDictionary class]] ? outer[@"data"] : nil;
+        if (!store && outer) {
+            NSMutableDictionary *flat = [outer mutableCopy];
+            [flat removeObjectForKey:@"success"];
+            [flat removeObjectForKey:@"msg"];
+            store = flat;
+        }
+        if (completion) completion(store ?: @{}, nil);
     }];
 }
 

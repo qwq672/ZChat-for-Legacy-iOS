@@ -143,22 +143,18 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     BOOL hasSession = [client hasSavedSession];
     ZCBootTrace(hasSession ? @"app_hasSavedSession_yes" : @"app_hasSavedSession_no");
     if (hasSession) {
-        UIViewController *splash = [[UIViewController alloc] init];
-        splash.view.backgroundColor = [UIColor whiteColor];
-        self.window.rootViewController = splash;
-        [self.window makeKeyAndVisible];
-        [ZCHUD showWithText:@"正在恢复登录…"];
+        // 有缓存会话时直接尝试无动画秒开主界面（在线模式离线快照同步就绪前也可先进主界面框架），
+        // 不再在启动页放「正在恢复登录…」HUD 阻塞进入。
         [client restoreSessionWithCompletion:^(NSError *error) {
-            [ZCHUD hide];
-            if ([ZCChatClient sharedClient].service == nil) {
-                [self showLoginInterfaceAnimated:YES];
-            }
-            // 登录过期属于正常情况：静默回退到登录页即可，不再弹出吓人的「自动登录失败」。
-            // 真正的网络 / 服务器异常才提示明确原因，并保留已保存 Cookie 供下次重试。
-            if (error && error.code != ZCChatServiceErrorAuth && [ZCChatClient sharedClient].service == nil) {
-                ZCShowAlert(@"自动登录失败", ZCLoginErrorMessageForError(error));
+            (void)error;
+            if ([ZCChatClient sharedClient].service != nil) {
+                [self showMainInterfaceAnimated:NO];
+                [self registerKeepAliveForOnlineService];
+            } else {
+                [self showLoginInterfaceAnimated:NO];
             }
         }];
+        [self.window makeKeyAndVisible];
     } else {
         [self showLoginInterfaceAnimated:NO];
         [self.window makeKeyAndVisible];
@@ -550,7 +546,8 @@ static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
     dispatch_async(dispatch_get_main_queue(), ^{
         ZCBootTrace(@"app_accountDidChange");
         if ([ZCChatClient sharedClient].service != nil) {
-            [self showMainInterfaceAnimated:YES];
+            BOOL wasTab = [self.window.rootViewController isKindOfClass:[UITabBarController class]];
+            [self showMainInterfaceAnimated:!wasTab];
             [self registerKeepAliveForOnlineService];
         } else {
             [self showLoginInterfaceAnimated:YES];

@@ -82,18 +82,19 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
         }
         ZCEventTrace(@"client_restore_online_begin");
         ZCRemoteService *service = [[ZCRemoteService alloc] init];
+        // 先把本地身份/离线快照放进同一个 service 并进入主界面；联网恢复在后台进行，
+        // 不让断网或慢网阻塞冷启动，也不再弹「自动登录失败」打断浏览。
+        [service prepareOfflineSessionForColdStart];
+        [self setActiveService:service mode:ZCModeOnline];
+        [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
+        if (completion) completion(nil);
+        ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
         [service resumeWithCompletion:^(NSDictionary *userInfo, NSError *error) {
-            ZCEventTrace(@"client_restore_online_done");
-            if (error) {
-                if (error.code == ZCChatServiceErrorAuth) {
-                    [session clearSession];
-                }
-                if (completion) completion(error);
-                return;
-            }
-            [self setActiveService:service mode:ZCModeOnline];
-            [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
-            if (completion) completion(nil);
+            ZCEventTrace(error ? @"client_restore_online_error" : @"client_restore_online_done");
+            ZCChatClient *strongSelf = [weakSelf object];
+            (void)strongSelf;
+            // 连续两次全新 CSRF 均确认 Auth 时，service 会发 sessionDidExpire 通知，
+            // 由 handleServiceSessionExpired: 统一清理并回登录页；网络错误会继续后台重试。
         }];
         return;
     }
@@ -105,6 +106,7 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
                        remember:(BOOL)remember
                      completion:(ZCErrorCompletion)completion {
     ZCEventTrace(@"client_login_online_begin");
+    [self discardExistingServiceForManualLogin];
     ZCRemoteService *service = [[ZCRemoteService alloc] init];
     [service loginWithUsername:username password:password remember:remember completion:^(NSDictionary *userInfo, NSError *error) {
         ZCEventTrace(@"client_login_online_done");
@@ -120,6 +122,7 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
 
 - (void)loginOfflineWithUsername:(NSString *)username completion:(ZCErrorCompletion)completion {
     ZCEventTrace(@"client_login_offline_begin");
+    [self discardExistingServiceForManualLogin];
     ZCMockService *service = [[ZCMockService alloc] init];
     [service loginWithUsername:username password:@"" remember:YES completion:^(NSDictionary *userInfo, NSError *error) {
         ZCEventTrace(@"client_login_offline_done");
@@ -134,6 +137,17 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
         [[NSNotificationCenter defaultCenter] postNotificationName:ZCChatClientDidChangeAccountNotification object:self];
         if (completion) completion(nil);
     }];
+}
+
+// 手动登录前停掉旧 service 的后台恢复与 Cookie 写入，防止新旧会话并发互踩。
+- (void)discardExistingServiceForManualLogin {
+    id<ZCChatService> old = self.service;
+    if (!old) return;
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:ZCServiceSessionDidExpireNotification object:old];
+    [old logoutWithCompletion:nil];
+    [[ZCSession sharedSession] clearSession];
+    self.service = nil;
+    self.mode = nil;
 }
 
 - (void)logoutWithCompletion:(ZCErrorCompletion)completion {
@@ -154,6 +168,7 @@ NSString * const ZCChatClientSessionExpiredNotification = @"ZCChatClientSessionE
 }
 
 - (void)handleServiceSessionExpired:(NSNotification *)notification {
+    if (notification.object && notification.object != self.service) return;
     NSString *message = ZCStringValue(notification.userInfo[ZCErrorMessageKey]);
     id<ZCChatService> old = self.service;
     if (old) {

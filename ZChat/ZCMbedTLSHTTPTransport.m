@@ -1,5 +1,6 @@
 #import "ZCMbedTLSHTTPTransport.h"
 #import "ZCTransportLog.h"
+#import <UIKit/UIKit.h>
 
 #include <errno.h>
 #include <fcntl.h>
