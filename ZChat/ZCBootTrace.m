@@ -57,6 +57,8 @@ static void ZCBootTraceOpenIfNeeded(void) {
 
 void ZCBootTraceSetup(void) {
     ZCBootTraceOpenIfNeeded();
+    // 老系统上部分 CFStream/socket 写入关闭连接时可能产生 SIGPIPE，默认动作会直接终止进程。
+    signal(SIGPIPE, SIG_IGN);
     NSSetUncaughtExceptionHandler(&ZCBootTraceUncaughtExceptionHandler);
     signal(SIGABRT, ZCBootTraceSignalHandler);
     signal(SIGSEGV, ZCBootTraceSignalHandler);

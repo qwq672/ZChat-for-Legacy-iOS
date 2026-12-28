@@ -84,10 +84,12 @@ void ZCSetNoticeEnabled(BOOL enabled) {
     if (![application respondsToSelector:@selector(setKeepAliveTimeout:handler:)]) return;
     ZCBootTrace(@"app_keepalive_register_begin");
     [application setKeepAliveTimeout:600.0 handler:^{
-        ZCChatClient *client = [ZCChatClient sharedClient];
-        if (client.service && !client.service.connected) {
-            [client.service refreshOnlineStatusWithCompletion:nil];
-        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ZCChatClient *client = [ZCChatClient sharedClient];
+            if (client.service && !client.service.connected) {
+                [client.service refreshOnlineStatusWithCompletion:nil];
+            }
+        });
     }];
     // iOS 8+ 本地通知需显式申请授权；用 NSClassFromString + objc_msgSend，避免在 iOS 7 以下硬链接新类符号导致 dyld 崩溃。
     Class settingsClass = NSClassFromString(@"UIUserNotificationSettings");

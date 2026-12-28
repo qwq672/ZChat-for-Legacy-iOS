@@ -679,7 +679,9 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     NSString *path = [self voiceCachePathForURLString:absoluteURL];
     if (path.length > 0) {
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-            [data writeToFile:path atomically:YES];
+            @autoreleasepool {
+                [data writeToFile:path atomically:YES];
+            }
         });
     }
 }
@@ -958,35 +960,37 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     [ZCHUD showWithText:@"正在发送语音…"];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSData *audioData = [NSData dataWithContentsOfFile:localPath];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ZCChatViewController *strongSelf = [weakSelf object];
-            if (!strongSelf) return;
-            strongSelf.voiceHoldButton.enabled = YES;
-            if (audioData.length == 0) {
-                [ZCHUD hide];
-                strongSelf.voiceStatusLabel.text = @"语音读取失败，请重试";
-                return;
-            }
-            [strongSelf setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
-            [service sendVoiceData:audioData localPath:localPath duration:finalDuration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
-                [ZCHUD hide];
-                if (error) {
-                    if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
-                        [ZCHUD showToastWithText:@"网络未连接，语音未能发送"];
-                    } else {
-                        ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
-                    }
-                } else if (message.text.length > 0) {
-                    // 上传成功后消息里的 url 已换成服务器地址，把本地录音按该 URL 写入缓存，自己回听无需重新联网下载。
-                    NSString *remoteURL = [ZCParseVoiceContent(message.text) objectForKey:@"url"];
-                    NSString *abs = [ZCImageLoader absoluteImageURLStringForContent:remoteURL];
-                    if (abs.length > 0) {
-                        [strongSelf cacheVoiceData:audioData forAbsoluteURL:abs];
-                    }
+        @autoreleasepool {
+            NSData *audioData = [NSData dataWithContentsOfFile:localPath];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCChatViewController *strongSelf = [weakSelf object];
+                if (!strongSelf) return;
+                strongSelf.voiceHoldButton.enabled = YES;
+                if (audioData.length == 0) {
+                    [ZCHUD hide];
+                    strongSelf.voiceStatusLabel.text = @"语音读取失败，请重试";
+                    return;
                 }
-            }];
-        });
+                [strongSelf setAttachmentPanelVisible:NO emojiVisible:NO animated:NO];
+                [service sendVoiceData:audioData localPath:localPath duration:finalDuration toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
+                    [ZCHUD hide];
+                    if (error) {
+                        if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+                            [ZCHUD showToastWithText:@"网络未连接，语音未能发送"];
+                        } else {
+                            ZCShowAlert(@"语音发送失败", error.localizedDescription ?: @"语音未能发送");
+                        }
+                    } else if (message.text.length > 0) {
+                        // 上传成功后消息里的 url 已换成服务器地址，把本地录音按该 URL 写入缓存，自己回听无需重新联网下载。
+                        NSString *remoteURL = [ZCParseVoiceContent(message.text) objectForKey:@"url"];
+                        NSString *abs = [ZCImageLoader absoluteImageURLStringForContent:remoteURL];
+                        if (abs.length > 0) {
+                            [strongSelf cacheVoiceData:audioData forAbsoluteURL:abs];
+                        }
+                    }
+                }];
+            });
+        }
     });
 }
 
@@ -1917,37 +1921,39 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
     NSString *peerID = self.peerID;
     [ZCHUD showWithText:@"正在处理图片…"];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        // Keep the original size/quality policy, but do not run ImageIO and
-        // JPEG compression on the main thread of a single-core device.
-        NSData *data = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
-        NSString *localPath = data.length > 0 && data.length <= 20 * 1024 * 1024
-            ? [ZCImageLoader saveUploadImageData:data] : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [ZCHUD hide];
-            if (data.length == 0) {
-                ZCShowAlert(@"发送失败", @"无法读取所选图片");
-                return;
-            }
-            if (data.length > 20 * 1024 * 1024) {
-                ZCShowAlert(@"发送失败", @"图片过大，请换一张较小的图片");
-                return;
-            }
-            if (localPath.length == 0) {
-                ZCShowAlert(@"发送失败", @"无法保存图片");
-                return;
-            }
-            [service sendImageData:data localPath:localPath toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
-                if (error) {
-                    if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
-                        [ZCHUD showToastWithText:@"网络未连接，图片未能发送"];
-                    } else {
-                        ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
-                    }
+        @autoreleasepool {
+            // Keep the original size/quality policy, but do not run ImageIO and
+            // JPEG compression on the main thread of a single-core device.
+            NSData *data = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
+            NSString *localPath = data.length > 0 && data.length <= 20 * 1024 * 1024
+                ? [ZCImageLoader saveUploadImageData:data] : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [ZCHUD hide];
+                if (data.length == 0) {
+                    ZCShowAlert(@"发送失败", @"无法读取所选图片");
                     return;
                 }
-                // The service notification performs one coalesced reload and scroll.
-            }];
-        });
+                if (data.length > 20 * 1024 * 1024) {
+                    ZCShowAlert(@"发送失败", @"图片过大，请换一张较小的图片");
+                    return;
+                }
+                if (localPath.length == 0) {
+                    ZCShowAlert(@"发送失败", @"无法保存图片");
+                    return;
+                }
+                [service sendImageData:data localPath:localPath toPeer:peerID completion:^(ZCMessage *message, NSError *error) {
+                    if (error) {
+                        if ([[ZCChatClient sharedClient].mode isEqualToString:ZCModeOnline] && !service.sessionOnline) {
+                            [ZCHUD showToastWithText:@"网络未连接，图片未能发送"];
+                        } else {
+                            ZCShowAlert(@"发送失败", error.localizedDescription ?: @"图片未能发送");
+                        }
+                        return;
+                    }
+                    // The service notification performs one coalesced reload and scroll.
+                }];
+            });
+        }
     });
 }
 
@@ -2649,17 +2655,15 @@ typedef NS_ENUM(NSInteger, ZCPickerPurpose) {
             ZCShowAlert(@"保存失败", @"图片加载失败，请稍后重试");
             return;
         }
-        UIImageWriteToSavedPhotosAlbum(image, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+        ZCSaveImageToAlbum(image, ^(NSError *error) {
+            if (error) {
+                [ZCHUD hide];
+                ZCShowAlert(@"保存失败", error.localizedDescription ?: @"请稍后重试");
+            } else {
+                [ZCHUD showToastWithText:@"已保存到相册"];
+            }
+        });
     }];
-}
-
-- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
-    if (error) {
-        [ZCHUD hide];
-        ZCShowAlert(@"保存失败", error.localizedDescription ?: @"请稍后重试");
-    } else {
-        [ZCHUD showToastWithText:@"已保存到相册"];
-    }
 }
 
 @end

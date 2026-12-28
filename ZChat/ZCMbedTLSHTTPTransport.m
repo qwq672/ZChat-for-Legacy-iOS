@@ -423,22 +423,24 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
          [accept hasPrefix:@"image/"] || [accept hasPrefix:@"audio/"]);
     NSOperationQueue *targetQueue = isDownload ? self.downloadQueue : self.operationQueue;
     [targetQueue addOperationWithBlock:^{
-        NSDate *start = [NSDate date];
-        NSMutableString *debug = [NSMutableString string];
-        NSData *data = nil;
-        NSHTTPURLResponse *response = nil;
-        NSError *error = nil;
-        [self performRequestInternal:capturedRequest
-                          redirects:ZCMbedTLSMaxRedirects
-                               data:&data
-                           response:&response
-                              error:&error
-                              debug:debug];
-        NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:start];
-        [self logRequest:capturedRequest response:response data:data error:error elapsed:elapsed debug:debug];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            completion(data, response, error);
-        });
+        @autoreleasepool {
+            NSDate *start = [NSDate date];
+            NSMutableString *debug = [NSMutableString string];
+            NSData *data = nil;
+            NSHTTPURLResponse *response = nil;
+            NSError *error = nil;
+            [self performRequestInternal:capturedRequest
+                              redirects:ZCMbedTLSMaxRedirects
+                                   data:&data
+                               response:&response
+                                  error:&error
+                                  debug:debug];
+            NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:start];
+            [self logRequest:capturedRequest response:response data:data error:error elapsed:elapsed debug:debug];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                completion(data, response, error);
+            });
+        }
     }];
 }
 

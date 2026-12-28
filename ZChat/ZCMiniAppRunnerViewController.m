@@ -119,6 +119,7 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
 
 - (void)dealloc {
     self.webView.delegate = nil;
+    [self.webView stopLoading];
 }
 
 #pragma mark - 加载

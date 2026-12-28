@@ -400,13 +400,17 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
     [self applyTheme];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        unsigned long long bytes = [[ZCImageLoader sharedLoader] cacheSizeOnDisk];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ZCSettingsViewController *strongSelf = [weakSelf object];
-            if (!strongSelf) return;
-            strongSelf.cachedImageBytes = bytes;
-            [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:2]] withRowAnimation:UITableViewRowAnimationNone];
-        });
+        @autoreleasepool {
+            unsigned long long bytes = [[ZCImageLoader sharedLoader] cacheSizeOnDisk];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCSettingsViewController *strongSelf = [weakSelf object];
+                if (!strongSelf) return;
+                strongSelf.cachedImageBytes = bytes;
+                if ([strongSelf tableView:strongSelf.tableView numberOfRowsInSection:2] > 1) {
+                    [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:2]] withRowAnimation:UITableViewRowAnimationNone];
+                }
+            });
+        }
     });
 }
 

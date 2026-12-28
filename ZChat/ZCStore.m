@@ -42,72 +42,74 @@ NSString * const ZCStoreDidLoadNotification = @"ZCStoreDidLoadNotification";
 - (void)load {
     NSString *path = self.filePath;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSData *data = [NSData dataWithContentsOfFile:path];
-        id root = data.length > 0 ? ZCJSONParseData(data) : nil;
-        NSDictionary *dict = [root isKindOfClass:[NSDictionary class]] ? root : @{};
-        // Build model objects and sort on the worker queue so cold start never
-        // parses a whole messages.json on the main thread.
-        NSMutableDictionary *loaded = [NSMutableDictionary dictionary];
-        for (NSString *peerID in dict) {
-            id rawList = dict[peerID];
-            if (![rawList isKindOfClass:[NSArray class]]) continue;
-            NSMutableArray *list = [NSMutableArray array];
-            for (id rawMessage in (NSArray *)rawList) {
-                if (![rawMessage isKindOfClass:[NSDictionary class]]) continue;
-                ZCMessage *message = [ZCMessage messageWithDictionary:rawMessage];
-                if (!message) continue;
-                if (message.pending) {
-                    message.pending = NO;
-                    message.failed = YES;
-                }
-                [list addObject:message];
-            }
-            [self sortMessages:list];
-            loaded[peerID] = list;
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            // Do not let a delayed disk load overwrite messages received while it
-            // was running. Merge by server ID/clientSeq and keep newer local data.
-            for (NSString *peerID in loaded) {
-                NSArray *diskList = loaded[peerID];
-                NSMutableArray *list = self.messagesByPeer[peerID];
-                if (!list) {
-                    self.messagesByPeer[peerID] = [diskList mutableCopy];
-                    continue;
-                }
-                NSMutableSet *serverIDs = [NSMutableSet set];
-                NSMutableSet *clientSeqs = [NSMutableSet set];
-                for (ZCMessage *current in list) {
-                    if (current.messageID.length > 0 && ![current.messageID hasPrefix:@"local-"]) {
-                        [serverIDs addObject:current.messageID];
+        @autoreleasepool {
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            id root = data.length > 0 ? ZCJSONParseData(data) : nil;
+            NSDictionary *dict = [root isKindOfClass:[NSDictionary class]] ? root : @{};
+            // Build model objects and sort on the worker queue so cold start never
+            // parses a whole messages.json on the main thread.
+            NSMutableDictionary *loaded = [NSMutableDictionary dictionary];
+            for (NSString *peerID in dict) {
+                id rawList = dict[peerID];
+                if (![rawList isKindOfClass:[NSArray class]]) continue;
+                NSMutableArray *list = [NSMutableArray array];
+                for (id rawMessage in (NSArray *)rawList) {
+                    if (![rawMessage isKindOfClass:[NSDictionary class]]) continue;
+                    ZCMessage *message = [ZCMessage messageWithDictionary:rawMessage];
+                    if (!message) continue;
+                    if (message.pending) {
+                        message.pending = NO;
+                        message.failed = YES;
                     }
-                    if (current.clientSeq > 0) [clientSeqs addObject:@(current.clientSeq)];
-                }
-                for (ZCMessage *message in diskList) {
-                    BOOL found = NO;
-                    if (message.messageID.length > 0 && ![message.messageID hasPrefix:@"local-"] &&
-                        [serverIDs containsObject:message.messageID]) {
-                        found = YES;
-                    } else if (message.clientSeq > 0 && [clientSeqs containsObject:@(message.clientSeq)]) {
-                        found = YES;
-                    }
-                    if (!found) {
-                        [list addObject:message];
-                        if (message.messageID.length > 0 && ![message.messageID hasPrefix:@"local-"]) {
-                            [serverIDs addObject:message.messageID];
-                        }
-                        if (message.clientSeq > 0) [clientSeqs addObject:@(message.clientSeq)];
-                    }
+                    [list addObject:message];
                 }
                 [self sortMessages:list];
+                loaded[peerID] = list;
             }
-            self.initialLoadFinished = YES;
-            [[NSNotificationCenter defaultCenter] postNotificationName:ZCStoreDidLoadNotification object:self];
-            if (self.saveRequestedBeforeLoad) {
-                self.saveRequestedBeforeLoad = NO;
-                [self save];
-            }
-        });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                // Do not let a delayed disk load overwrite messages received while it
+                // was running. Merge by server ID/clientSeq and keep newer local data.
+                for (NSString *peerID in loaded) {
+                    NSArray *diskList = loaded[peerID];
+                    NSMutableArray *list = self.messagesByPeer[peerID];
+                    if (!list) {
+                        self.messagesByPeer[peerID] = [diskList mutableCopy];
+                        continue;
+                    }
+                    NSMutableSet *serverIDs = [NSMutableSet set];
+                    NSMutableSet *clientSeqs = [NSMutableSet set];
+                    for (ZCMessage *current in list) {
+                        if (current.messageID.length > 0 && ![current.messageID hasPrefix:@"local-"]) {
+                            [serverIDs addObject:current.messageID];
+                        }
+                        if (current.clientSeq > 0) [clientSeqs addObject:@(current.clientSeq)];
+                    }
+                    for (ZCMessage *message in diskList) {
+                        BOOL found = NO;
+                        if (message.messageID.length > 0 && ![message.messageID hasPrefix:@"local-"] &&
+                            [serverIDs containsObject:message.messageID]) {
+                            found = YES;
+                        } else if (message.clientSeq > 0 && [clientSeqs containsObject:@(message.clientSeq)]) {
+                            found = YES;
+                        }
+                        if (!found) {
+                            [list addObject:message];
+                            if (message.messageID.length > 0 && ![message.messageID hasPrefix:@"local-"]) {
+                                [serverIDs addObject:message.messageID];
+                            }
+                            if (message.clientSeq > 0) [clientSeqs addObject:@(message.clientSeq)];
+                        }
+                    }
+                    [self sortMessages:list];
+                }
+                self.initialLoadFinished = YES;
+                [[NSNotificationCenter defaultCenter] postNotificationName:ZCStoreDidLoadNotification object:self];
+                if (self.saveRequestedBeforeLoad) {
+                    self.saveRequestedBeforeLoad = NO;
+                    [self save];
+                }
+            });
+        }
     });
 }
 
@@ -168,23 +170,29 @@ NSString * const ZCStoreDidLoadNotification = @"ZCStoreDidLoadNotification";
         }
         dispatch_async(self.saveQueue, ^{
             for (;;) {
-                NSDictionary *snapshot = nil;
-                @synchronized (self) {
-                    snapshot = self.pendingSaveRoot;
-                    self.pendingSaveRoot = nil;
-                    if (!snapshot) {
-                        self.writeScheduled = NO;
-                        break;
+                BOOL stop = NO;
+                @autoreleasepool {
+                    NSDictionary *snapshot = nil;
+                    @synchronized (self) {
+                        snapshot = self.pendingSaveRoot;
+                        self.pendingSaveRoot = nil;
+                        if (!snapshot) {
+                            self.writeScheduled = NO;
+                            stop = YES;
+                        }
+                    }
+                    if (!stop) {
+                        NSData *data = ZCJSONSerializeObject(snapshot);
+                        if (data) {
+                            if ([data respondsToSelector:@selector(writeToFile:options:error:)]) {
+                                [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
+                            } else {
+                                [data writeToFile:self.filePath atomically:YES];
+                            }
+                        }
                     }
                 }
-                NSData *data = ZCJSONSerializeObject(snapshot);
-                if (data) {
-                    if ([data respondsToSelector:@selector(writeToFile:options:error:)]) {
-                        [data writeToFile:self.filePath options:NSDataWritingAtomic error:NULL];
-                    } else {
-                        [data writeToFile:self.filePath atomically:YES];
-                    }
-                }
+                if (stop) break;
             }
         });
     });

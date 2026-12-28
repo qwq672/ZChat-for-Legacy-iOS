@@ -809,21 +809,29 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
         return;
     }
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        @autoreleasepool {
+            [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        }
         for (;;) {
-            NSDictionary *next = nil;
-            @synchronized (self) {
-                next = self.pendingOfflineSnapshot;
-                self.pendingOfflineSnapshot = nil;
-                if (!next) {
-                    self.offlineSnapshotWriteScheduled = NO;
-                    break;
+            BOOL stop = NO;
+            @autoreleasepool {
+                NSDictionary *next = nil;
+                @synchronized (self) {
+                    next = self.pendingOfflineSnapshot;
+                    self.pendingOfflineSnapshot = nil;
+                    if (!next) {
+                        self.offlineSnapshotWriteScheduled = NO;
+                        stop = YES;
+                    }
+                }
+                if (!stop) {
+                    NSData *encoded = ZCJSONSerializeObject(next);
+                    if (encoded.length > 0) {
+                        [encoded writeToFile:path atomically:YES];
+                    }
                 }
             }
-            NSData *encoded = ZCJSONSerializeObject(next);
-            if (encoded.length > 0) {
-                [encoded writeToFile:path atomically:YES];
-            }
+            if (stop) break;
         }
     });
 }
@@ -865,16 +873,18 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
     if (path.length == 0) return;
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSData *data = [NSData dataWithContentsOfFile:path];
-        NSDictionary *snapshot = data.length > 0 ? ZCJSONDictionaryFromData(data) : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ZCRemoteService *strongSelf = [weakSelf object];
-            if (!strongSelf || strongSelf.loggedIn || snapshotGeneration != strongSelf.offlineSnapshotGeneration) return;
-            if (![snapshot isKindOfClass:[NSDictionary class]]) return;
-            [strongSelf applyInitialData:snapshot persistSnapshot:NO];
-            strongSelf.cachedSessionAvailable = YES;
-            [strongSelf notifyConnectionChanged];
-        });
+        @autoreleasepool {
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            NSDictionary *snapshot = data.length > 0 ? ZCJSONDictionaryFromData(data) : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCRemoteService *strongSelf = [weakSelf object];
+                if (!strongSelf || strongSelf.loggedIn || snapshotGeneration != strongSelf.offlineSnapshotGeneration) return;
+                if (![snapshot isKindOfClass:[NSDictionary class]]) return;
+                [strongSelf applyInitialData:snapshot persistSnapshot:NO];
+                strongSelf.cachedSessionAvailable = YES;
+                [strongSelf notifyConnectionChanged];
+            });
+        }
     });
 }
 
@@ -2063,8 +2073,12 @@ typedef void (^ZCActionCompletion)(NSDictionary *response, NSError *error);
             if (completion) completion(nil, ZCMakeError(ZCChatServiceErrorServer, message.length > 0 ? message : @"AppDoge 软件列表加载失败"));
             return;
         }
-        NSArray *apps = [json[@"apps"] isKindOfClass:[NSArray class]] ? json[@"apps"] : @[];
-        if (completion) completion(apps, nil);
+        NSArray *rawApps = [json[@"apps"] isKindOfClass:[NSArray class]] ? json[@"apps"] : @[];
+        NSMutableArray *apps = [NSMutableArray arrayWithCapacity:rawApps.count];
+        for (id rawApp in rawApps) {
+            if ([rawApp isKindOfClass:[NSDictionary class]]) [apps addObject:rawApp];
+        }
+        if (completion) completion([apps copy], nil);
     }];
 }
 

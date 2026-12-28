@@ -197,28 +197,30 @@
     [ZCHUD showWithText:@"上传图片…"];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSData *jpeg = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ZCJuboComposeViewController *strongSelf = [weakSelf object];
-            if (!strongSelf) return;
-            if (jpeg.length == 0) {
-                [strongSelf resetFailedUpload];
-                ZCShowAlert(@"上传失败", @"无法读取所选图片");
-                return;
-            }
-            [service uploadJuboImageData:jpeg completion:^(NSString *imageURL, NSError *error) {
-                ZCJuboComposeViewController *innerSelf = [weakSelf object];
-                if (!innerSelf) return;
-                if (error || imageURL.length == 0) {
-                    [innerSelf resetFailedUpload];
-                    ZCShowAlert(@"上传失败", error.localizedDescription ?: @"图片上传失败");
+        @autoreleasepool {
+            NSData *jpeg = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCJuboComposeViewController *strongSelf = [weakSelf object];
+                if (!strongSelf) return;
+                if (jpeg.length == 0) {
+                    [strongSelf resetFailedUpload];
+                    ZCShowAlert(@"上传失败", @"无法读取所选图片");
                     return;
                 }
-                innerSelf.uploadingImage = NO;
-                innerSelf.uploadedImageURL = imageURL;
-                [ZCHUD showToastWithText:@"图片已上传"];
-            }];
-        });
+                [service uploadJuboImageData:jpeg completion:^(NSString *imageURL, NSError *error) {
+                    ZCJuboComposeViewController *innerSelf = [weakSelf object];
+                    if (!innerSelf) return;
+                    if (error || imageURL.length == 0) {
+                        [innerSelf resetFailedUpload];
+                        ZCShowAlert(@"上传失败", error.localizedDescription ?: @"图片上传失败");
+                        return;
+                    }
+                    innerSelf.uploadingImage = NO;
+                    innerSelf.uploadedImageURL = imageURL;
+                    [ZCHUD showToastWithText:@"图片已上传"];
+                }];
+            });
+        }
     });
 }
 

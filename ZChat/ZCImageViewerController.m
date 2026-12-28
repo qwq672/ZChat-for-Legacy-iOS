@@ -134,15 +134,13 @@
         [ZCHUD showToastWithText:@"图片还没加载好"];
         return;
     }
-    UIImageWriteToSavedPhotosAlbum(image, self, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
-}
-
-- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
-    if (error) {
-        ZCShowAlert(@"保存失败", error.localizedDescription ?: @"请稍后重试");
-    } else {
-        [ZCHUD showToastWithText:@"已保存到相册"];
-    }
+    ZCSaveImageToAlbum(image, ^(NSError *error) {
+        if (error) {
+            ZCShowAlert(@"保存失败", error.localizedDescription ?: @"请稍后重试");
+        } else {
+            [ZCHUD showToastWithText:@"已保存到相册"];
+        }
+    });
 }
 
 - (void)closeTapped {

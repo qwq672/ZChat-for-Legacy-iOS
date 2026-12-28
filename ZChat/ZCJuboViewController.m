@@ -736,8 +736,10 @@ static ZCJuboCellLayout ZCJuboComputeLayout(ZCJuboPost *post, CGFloat width, BOO
         cell = [[ZCJuboCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
     }
     cell.delegate = self;
-    ZCJuboPost *post = [self.posts objectAtIndex:(NSUInteger)indexPath.row];
-    [cell configureWithPost:post cellWidth:tableView.bounds.size.width];
+    if ((NSUInteger)indexPath.row < self.posts.count) {
+        ZCJuboPost *post = [self.posts objectAtIndex:(NSUInteger)indexPath.row];
+        [cell configureWithPost:post cellWidth:tableView.bounds.size.width];
+    }
     return cell;
 }
 

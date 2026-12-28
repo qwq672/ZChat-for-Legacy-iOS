@@ -175,22 +175,26 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 
     if ([ZCImageLoader isDataURLString:trimmed]) {
         [self.decodeQueue addOperationWithBlock:^{
-            UIImage *image = nil;
-            NSRange comma = [trimmed rangeOfString:@"base64,"];
-            if (comma.location != NSNotFound) {
-                NSString *base64 = [trimmed substringFromIndex:NSMaxRange(comma)];
-                NSData *data = ZCBase64Decode(base64);
-                image = ZCDecodeThumbnail(data, maxPixelSize);
+            @autoreleasepool {
+                UIImage *image = nil;
+                NSRange comma = [trimmed rangeOfString:@"base64,"];
+                if (comma.location != NSNotFound) {
+                    NSString *base64 = [trimmed substringFromIndex:NSMaxRange(comma)];
+                    NSData *data = ZCBase64Decode(base64);
+                    image = ZCDecodeThumbnail(data, maxPixelSize);
+                }
+                [self finishKey:key image:image];
             }
-            [self finishKey:key image:image];
         }];
         return;
     }
     if ([self isLocalFilePath:trimmed]) {
         [self.decodeQueue addOperationWithBlock:^{
-            NSData *data = [NSData dataWithContentsOfFile:trimmed];
-            UIImage *image = ZCDecodeThumbnail(data, maxPixelSize);
-            [self finishKey:key image:image];
+            @autoreleasepool {
+                NSData *data = [NSData dataWithContentsOfFile:trimmed];
+                UIImage *image = ZCDecodeThumbnail(data, maxPixelSize);
+                [self finishKey:key image:image];
+            }
         }];
         return;
     }
@@ -198,17 +202,19 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     // Remote image: both the cache read and decode are off the main thread.
     // A failed/corrupt cache entry falls back to the network exactly once.
     [self.decodeQueue addOperationWithBlock:^{
-        NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
-        if (diskData.length > 0) {
-            UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
-            if (image) {
-                [self finishKey:key image:image];
-                return;
+        @autoreleasepool {
+            NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
+            if (diskData.length > 0) {
+                UIImage *image = ZCDecodeThumbnail(diskData, maxPixelSize);
+                if (image) {
+                    [self finishKey:key image:image];
+                    return;
+                }
             }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
+            });
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self loadRemoteContent:trimmed key:key maxPixelSize:maxPixelSize];
-        });
     }];
 }
 
@@ -273,11 +279,13 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
 - (void)cacheAndDecodeData:(NSData *)data key:(NSString *)key maxPixelSize:(CGFloat)maxPixelSize {
     NSData *copied = [data copy];
     [self.decodeQueue addOperationWithBlock:^{
-        UIImage *image = ZCDecodeThumbnail(copied, maxPixelSize);
-        if (image) {
-            [copied writeToFile:[self diskPathForKey:key] atomically:YES];
+        @autoreleasepool {
+            UIImage *image = ZCDecodeThumbnail(copied, maxPixelSize);
+            if (image) {
+                [copied writeToFile:[self diskPathForKey:key] atomically:YES];
+            }
+            [self finishKey:key image:image];
         }
-        [self finishKey:key image:image];
     }];
 }
 
@@ -387,11 +395,13 @@ static UIImage *ZCDecodeThumbnail(NSData *data, CGFloat maxPixelSize) {
     [self.memoryCache removeAllObjects];
     // 文件删除放到解码串行队列：不在主线程逐文件删除造成卡顿，同时与进行中的缓存写入串行化避免边删边写竞争。
     [self.decodeQueue addOperationWithBlock:^{
-        NSFileManager *fileManager = [NSFileManager defaultManager];
-        NSArray *files = [fileManager contentsOfDirectoryAtPath:self.cacheDirectory error:NULL];
-        for (NSString *file in files) {
-            NSString *path = [self.cacheDirectory stringByAppendingPathComponent:file];
-            [fileManager removeItemAtPath:path error:NULL];
+        @autoreleasepool {
+            NSFileManager *fileManager = [NSFileManager defaultManager];
+            NSArray *files = [fileManager contentsOfDirectoryAtPath:self.cacheDirectory error:NULL];
+            for (NSString *file in files) {
+                NSString *path = [self.cacheDirectory stringByAppendingPathComponent:file];
+                [fileManager removeItemAtPath:path error:NULL];
+            }
         }
     }];
 }

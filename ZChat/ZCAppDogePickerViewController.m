@@ -569,7 +569,8 @@ static NSString *ZCAppDogeUpdateShortText(NSDictionary *app) {
         self.selectedIndexPath.row >= (NSInteger)self.apps.count) {
         return nil;
     }
-    return self.apps[(NSUInteger)self.selectedIndexPath.row];
+    id rawApp = self.apps[(NSUInteger)self.selectedIndexPath.row];
+    return [rawApp isKindOfClass:[NSDictionary class]] ? (NSDictionary *)rawApp : nil;
 }
 
 - (void)updateSelectionUI {
@@ -671,11 +672,17 @@ static NSString *ZCAppDogeUpdateShortText(NSDictionary *app) {
             ZCAppDogePickerViewController *strongSelf = [weakSelf object];
             if (!strongSelf || gen != strongSelf.loadGeneration) return;
             [strongSelf setLoadingState:NO];
-            strongSelf.apps = [apps isKindOfClass:[NSArray class]] ? apps : @[];
+            NSArray *rawApps = [apps isKindOfClass:[NSArray class]] ? apps : @[];
+            NSMutableArray *safeApps = [NSMutableArray arrayWithCapacity:rawApps.count];
+            for (id rawApp in rawApps) {
+                if ([rawApp isKindOfClass:[NSDictionary class]]) [safeApps addObject:rawApp];
+            }
+            strongSelf.apps = [safeApps copy];
             strongSelf.selectedIndexPath = nil;
             if (previousAppID && !error) {
                 for (NSUInteger i = 0; i < strongSelf.apps.count; i++) {
-                    id aid = [strongSelf.apps[i] objectForKey:@"id"];
+                    NSDictionary *appItem = strongSelf.apps[i];
+                    id aid = [appItem isKindOfClass:[NSDictionary class]] ? appItem[@"id"] : nil;
                     if ([aid isEqual:previousAppID]) {
                         strongSelf.selectedIndexPath = [NSIndexPath indexPathForRow:(NSInteger)i inSection:0];
                         break;
@@ -783,9 +790,12 @@ static NSString *ZCAppDogeUpdateShortText(NSDictionary *app) {
         cell = [[ZCAppDogeAppCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseID];
     }
     if ((NSUInteger)indexPath.row < self.apps.count) {
-        NSDictionary *app = self.apps[(NSUInteger)indexPath.row];
-        BOOL selected = [indexPath isEqual:self.selectedIndexPath];
-        [cell configureWithApp:app selected:selected];
+        id rawApp = self.apps[(NSUInteger)indexPath.row];
+        if ([rawApp isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *app = (NSDictionary *)rawApp;
+            BOOL selected = [indexPath isEqual:self.selectedIndexPath];
+            [cell configureWithApp:app selected:selected];
+        }
     }
     return cell;
 }

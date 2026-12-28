@@ -69,6 +69,11 @@
     ZCApplyNavigationBarAppearance(self.navigationController.navigationBar);
 }
 
+- (void)dealloc {
+    self.webView.delegate = nil;
+    [self.webView stopLoading];
+}
+
 - (void)openInSafari {
     NSURL *url = [NSURL URLWithString:self.urlString];
     if (url && [[UIApplication sharedApplication] canOpenURL:url]) {

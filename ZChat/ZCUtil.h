@@ -48,6 +48,8 @@ void ZCPresentModalController(UIViewController *parent, UIViewController *contro
 void ZCDismissModalController(UIViewController *controller, BOOL animated, void (^completion)(void));
 // iPad 上 UIActionSheet 需要 popover 锚点，否则在 iOS 8~10 横屏/分栏下可能崩溃或错位。
 void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView);
+// 保存图片到相册：内部持有回调对象直到系统回调，避免页面提前释放导致 delegate 悬空闪退。
+void ZCSaveImageToAlbum(UIImage *image, void (^completion)(NSError *error));
 
 // 键盘形态变化通知名（iOS 5+ 才有系统常量）。用字符串字面量声明，避免在 iOS 4 上硬链接缺失符号；
 // iPad 旋转、拆分/浮动键盘只发该通知，不补监听会导致输入栏停留在旧键盘高度。

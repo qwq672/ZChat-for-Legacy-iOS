@@ -159,7 +159,9 @@
     self.displayApps = [out copy];
     if (self.displayApps.count == 0 && !self.loading) {
         NSArray *tips = @[@"还没有小程序", @"还没有小游戏", @"你还没有发布小程序", @"还没有收藏：长按小程序或点右上角「更多」收藏"];
-        self.emptyLabel.text = tips[(NSUInteger)self.selectedTab];
+        NSInteger tipIndex = self.selectedTab;
+        if (tipIndex < 0 || (NSUInteger)tipIndex >= tips.count) tipIndex = 0;
+        self.emptyLabel.text = tips[(NSUInteger)tipIndex];
         self.emptyLabel.hidden = NO;
     } else {
         self.emptyLabel.hidden = YES;
@@ -207,7 +209,9 @@
     if (!cell) {
         cell = [[ZCListCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ZCMiniAppCell"];
     }
+    if ((NSUInteger)indexPath.row >= self.displayApps.count) return cell;
     NSDictionary *app = (NSDictionary *)[self.displayApps objectAtIndex:(NSUInteger)indexPath.row];
+    if (![app isKindOfClass:[NSDictionary class]]) return cell;
     NSString *rid = ZCStringValue(app[@"rid"]);
     BOOL isFav = [self isRIDFav:rid];
     NSString *name = ZCStringValue(app[@"name"]);

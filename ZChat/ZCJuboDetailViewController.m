@@ -842,32 +842,34 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     [ZCHUD showWithText:@"上传图片…"];
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSData *jpeg = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ZCJuboDetailViewController *strongSelf = [weakSelf object];
-            if (!strongSelf) return;
-            if (jpeg.length == 0) {
-                strongSelf.commentImageUploading = NO;
-                [ZCHUD hide];
-                [strongSelf.imageButton setTitle:@"图片" forState:UIControlStateNormal];
-                ZCShowAlert(@"上传失败", @"无法读取图片");
-                return;
-            }
-            [service uploadJuboImageData:jpeg completion:^(NSString *imageURL, NSError *error) {
-                ZCJuboDetailViewController *innerSelf = [weakSelf object];
-                if (!innerSelf) return;
-                innerSelf.commentImageUploading = NO;
-                [ZCHUD hide];
-                if (error || imageURL.length == 0) {
-                    [innerSelf.imageButton setTitle:@"图片" forState:UIControlStateNormal];
-                    ZCShowAlert(@"上传失败", error.localizedDescription ?: @"图片上传失败");
+        @autoreleasepool {
+            NSData *jpeg = [ZCImageLoader jpegDataForImage:image maxPixelSize:1280.0 quality:0.78];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ZCJuboDetailViewController *strongSelf = [weakSelf object];
+                if (!strongSelf) return;
+                if (jpeg.length == 0) {
+                    strongSelf.commentImageUploading = NO;
+                    [ZCHUD hide];
+                    [strongSelf.imageButton setTitle:@"图片" forState:UIControlStateNormal];
+                    ZCShowAlert(@"上传失败", @"无法读取图片");
                     return;
                 }
-                innerSelf.commentImageURL = imageURL;
-                [innerSelf.imageButton setTitle:@"已选图" forState:UIControlStateNormal];
-                [innerSelf updateCommentImageStrip];
-            }];
-        });
+                [service uploadJuboImageData:jpeg completion:^(NSString *imageURL, NSError *error) {
+                    ZCJuboDetailViewController *innerSelf = [weakSelf object];
+                    if (!innerSelf) return;
+                    innerSelf.commentImageUploading = NO;
+                    [ZCHUD hide];
+                    if (error || imageURL.length == 0) {
+                        [innerSelf.imageButton setTitle:@"图片" forState:UIControlStateNormal];
+                        ZCShowAlert(@"上传失败", error.localizedDescription ?: @"图片上传失败");
+                        return;
+                    }
+                    innerSelf.commentImageURL = imageURL;
+                    [innerSelf.imageButton setTitle:@"已选图" forState:UIControlStateNormal];
+                    [innerSelf updateCommentImageStrip];
+                }];
+            });
+        }
     });
 }
 
@@ -878,7 +880,12 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 #pragma mark - Keyboard
 
 - (void)keyboardWillShow:(NSNotification *)notification {
-    CGRect frame = [self.view convertRect:[notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
+    NSValue *frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
+    CGRect keyboardFrame = CGRectZero;
+    if ([frameValue isKindOfClass:[NSValue class]]) {
+        [frameValue getValue:&keyboardFrame];
+    }
+    CGRect frame = [self.view convertRect:keyboardFrame fromView:nil];
     CGFloat overlap = MAX(0.0, CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(frame));
     NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
     self.keyboardHeight = overlap;
@@ -905,8 +912,10 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if ((NSUInteger)indexPath.row >= self.comments.count) return 50.0;
+    id comment = [self.comments objectAtIndex:(NSUInteger)indexPath.row];
+    if (![comment isKindOfClass:[NSDictionary class]]) return 50.0;
     CGFloat width = tableView.bounds.size.width > 0 ? tableView.bounds.size.width : 320.0;
-    return [ZCJuboCommentCell heightForComment:[self.comments objectAtIndex:(NSUInteger)indexPath.row] width:width];
+    return [ZCJuboCommentCell heightForComment:comment width:width];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -914,7 +923,8 @@ static void ZCJuboFillThumb(UIView *container, UIImageView *imageView, NSString 
     ZCJuboCommentCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
     if (!cell) cell = [[ZCJuboCommentCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
     if ((NSUInteger)indexPath.row < self.comments.count) {
-        [cell configureWithComment:[self.comments objectAtIndex:(NSUInteger)indexPath.row]];
+        id comment = [self.comments objectAtIndex:(NSUInteger)indexPath.row];
+        if ([comment isKindOfClass:[NSDictionary class]]) [cell configureWithComment:comment];
     }
     if (!ZCIsFlatStyle()) ZCApplySkeuoCellAppearance(cell);
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];

@@ -119,6 +119,49 @@ void ZCShowActionSheet(UIActionSheet *sheet, UIView *anchorView) {
     }
 }
 
+@interface ZCPhotoAlbumSaver : NSObject
+@property (nonatomic, copy) void (^completion)(NSError *error);
+@end
+
+static NSMutableSet *ZCPhotoAlbumSavers(void) {
+    static NSMutableSet *set = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        set = [NSMutableSet set];
+    });
+    return set;
+}
+
+@implementation ZCPhotoAlbumSaver
+
+- (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
+    (void)image;
+    (void)contextInfo;
+    ZCPhotoAlbumSaver *keepAlive = self;
+    (void)keepAlive;
+    void (^block)(NSError *) = self.completion;
+    self.completion = nil;
+    if (block) block(error);
+    @synchronized ([ZCPhotoAlbumSaver class]) {
+        [ZCPhotoAlbumSavers() removeObject:self];
+    }
+}
+
+@end
+
+void ZCSaveImageToAlbum(UIImage *image, void (^completion)(NSError *error)) {
+    if (!image) {
+        if (completion) completion([NSError errorWithDomain:@"ZChatPhoto" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"图片不可用"}]);
+        return;
+    }
+    ZCPhotoAlbumSaver *saver = [[ZCPhotoAlbumSaver alloc] init];
+    saver.completion = completion;
+    @synchronized ([ZCPhotoAlbumSaver class]) {
+        [ZCPhotoAlbumSavers() addObject:saver];
+    }
+    UIImageWriteToSavedPhotosAlbum(image, saver, @selector(image:didFinishSavingWithError:contextInfo:), NULL);
+}
+
 NSString *ZCBase64Encode(NSData *data) {
     static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const unsigned char *bytes = (const unsigned char *)data.bytes;
