@@ -444,23 +444,9 @@ static BOOL ZCTabBarContainsSplit(UIViewController *controller) {
         });
         return;
     }
-    // iOS 8~10 上在 window 转场动画中安装或卸载含 UISplitViewController 的 TabBar，
-    // 可能与分栏首次布局/释放冲突导致「看见启动图后闪退」，此时直接替换 root 更稳。
-    BOOL hasEmbeddedSplit = ZCTabBarContainsSplit(controller) ||
-                            ZCTabBarContainsSplit(self.window.rootViewController);
-    BOOL canAnimate = animated && !hasEmbeddedSplit && self.window.rootViewController != nil && self.window.isKeyWindow;
-    if (!canAnimate) {
-        self.window.rootViewController = controller;
-        return;
-    }
-    // 登录页 ↔ 主界面切换用交叉淡入，避免硬切突兀
-    [UIView transitionWithView:self.window
-                      duration:0.26
-                       options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-                    animations:^{
-                        self.window.rootViewController = controller;
-                    }
-                    completion:nil];
+    // 老系统在 window 转场动画中替换根控制器（尤其带 UISplitViewController / 弹窗 / 导航栈时）
+    // 容易触发 UIKit 内部异常；直接替换 root 更稳，也避免会话过期时切回登录页闪退。
+    self.window.rootViewController = controller;
 }
 
 - (void)showLoginInterfaceAnimated:(BOOL)animated {

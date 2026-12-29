@@ -576,20 +576,75 @@ void ZCConfigureViewControllerForBars(UIViewController *viewController) {
     }
 }
 
-void ZCShowAlert(NSString *title, NSString *message) {
-    void (^showBlock)(void) = ^{
-        UIAlertView *alert = [[UIAlertView alloc] initWithTitle:title
-                                                        message:message
-                                                       delegate:nil
-                                              cancelButtonTitle:@"好"
-                                              otherButtonTitles:nil];
-        [alert show];
-    };
-    if ([NSThread isMainThread]) {
-        showBlock();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), showBlock);
+// 老 iOS 上在弹窗收起动画期间立刻 show 新的 UIAlertView 容易触发 UIKit 内部异常闪退。
+// 这里统一排队，前一个完全 dismiss 后再弹下一个。
+@interface ZCAlertQueue : NSObject <UIAlertViewDelegate>
+@property (nonatomic, strong) UIAlertView *currentAlert;
+@property (nonatomic, strong) NSMutableArray *pendingAlerts;
+@end
+
+@implementation ZCAlertQueue
+
++ (instancetype)sharedQueue {
+    static ZCAlertQueue *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[ZCAlertQueue alloc] init];
+        instance.pendingAlerts = [NSMutableArray array];
+    });
+    return instance;
+}
+
+- (void)enqueueTitle:(NSString *)title message:(NSString *)message {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self enqueueTitle:title message:message];
+        });
+        return;
     }
+    NSDictionary *item = @{@"title": title ?: @"", @"message": message ?: @""};
+    if (self.currentAlert) {
+        if ([self.currentAlert.title isEqualToString:item[@"title"]] &&
+            [self.currentAlert.message isEqualToString:item[@"message"]]) {
+            return;
+        }
+        if (self.pendingAlerts.count >= 4) {
+            [self.pendingAlerts removeObjectAtIndex:0];
+        }
+        [self.pendingAlerts addObject:item];
+        return;
+    }
+    [self showAlertItem:item];
+}
+
+- (void)showAlertItem:(NSDictionary *)item {
+    UIAlertView *alert = [[UIAlertView alloc] initWithTitle:item[@"title"]
+                                                    message:item[@"message"]
+                                                   delegate:self
+                                          cancelButtonTitle:@"好"
+                                          otherButtonTitles:nil];
+    self.currentAlert = alert;
+    [alert show];
+}
+
+- (void)alertView:(UIAlertView *)alertView didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    if (alertView != self.currentAlert) {
+        return;
+    }
+    self.currentAlert = nil;
+    if (self.pendingAlerts.count > 0) {
+        NSDictionary *next = self.pendingAlerts[0];
+        [self.pendingAlerts removeObjectAtIndex:0];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self showAlertItem:next];
+        });
+    }
+}
+
+@end
+
+void ZCShowAlert(NSString *title, NSString *message) {
+    [[ZCAlertQueue sharedQueue] enqueueTitle:title message:message];
 }
 
 NSString *ZCInitialForName(NSString *name) {

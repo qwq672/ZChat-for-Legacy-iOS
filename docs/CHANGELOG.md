@@ -4,6 +4,18 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261229-1（Pre-release）
+- 修复后台挂起约 10 分钟后返回出现「安全校验失败，请刷新页面重试」并刷新/进群聊闪退的问题：
+  - 识别 CSRF 失效提示，静默重新拉取站点页面 CSRF token 并自动重试原请求一次；仅重试仍失败时才进入会话恢复
+  - 回到前台且 CSRF 超过 60 秒未更新时先静默刷新 token，再刷新在线状态与重连 WebSocket
+  - 恢复登录时检测 `GET /` 是否被 302 到 ZeroID 登录页，避免误把登录页 CSRF 当站点 token 导致无限重试；确认 Cookie 失效后直接清理会话回登录页
+  - 小程序提交/头像上传等路径同样识别 CSRF 失效并触发会话恢复
+- 稳定性加固：
+  - `ZCShowAlert` 改为队列串行展示，避免老系统在弹窗收起动画期间立刻 show 新弹窗导致 UIKit 闪退
+  - 根控制器切换改为直接替换，避免旧系统 window 转场动画中卸载 TabBar/导航栈闪退
+  - 设置页缓存大小回调改为整表 `reloadData`，避免后台返回/转场期间 `reloadRowsAtIndexPaths` 异常
+- 版本号更新为 `v261229-1`
+
 ## v261228-1（Pre-release）
 - 修复 iOS 4/5 随机闪退（无卡死）：为所有 GCD 后台队列与 NSOperationQueue 任务补齐 `@autoreleasepool`（历史库加载/JSON 落盘、离线快照读写、mbedTLS 网络解析、图片解码与压缩、缓存统计、录音/图片发送后台处理等），避免旧系统后台线程无自动释放池导致内存持续增长直至被系统终止
 - 全局忽略 `SIGPIPE`，避免老系统下 CFStream/socket 写入已关闭连接时被信号直接终止进程；保活回调统一切回主线程执行

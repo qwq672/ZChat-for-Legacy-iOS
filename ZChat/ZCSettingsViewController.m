@@ -406,8 +406,8 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
                 ZCSettingsViewController *strongSelf = [weakSelf object];
                 if (!strongSelf) return;
                 strongSelf.cachedImageBytes = bytes;
-                if ([strongSelf tableView:strongSelf.tableView numberOfRowsInSection:2] > 1) {
-                    [strongSelf.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:2]] withRowAnimation:UITableViewRowAnimationNone];
+                if (strongSelf.view.window) {
+                    [strongSelf.tableView reloadData];
                 }
             });
         }
