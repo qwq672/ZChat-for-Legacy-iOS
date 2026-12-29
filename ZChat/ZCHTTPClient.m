@@ -8,12 +8,163 @@
 
 // 老设备（如 256MB RAM 的 iPhone 3GS / iPod touch 4）防单次响应无限缓冲导致 OOM 闪退。
 static const NSUInteger kZCHTTPMaxBufferedBytes = 32 * 1024 * 1024;
+// 请求体超过该阈值视为大请求，在“仅大文件/图片上传使用 MbedTLS”模式下改走 MbedTLS。
+static const NSUInteger kZCHTTPLargeUploadBodyThreshold = 32 * 1024;
+static NSString * const kZCSSLModeDefaultsKey = @"zchat.network.sslMode";
+
+NSString * const ZCSSLModeDidChangeNotification = @"ZCNetworkSSLSettingsDidChange";
+
+ZCSSLMode ZCGetSSLMode(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:kZCSSLModeDefaultsKey] == nil) {
+        return ZCSSLModeLargeUploadMbedTLS;
+    }
+    NSInteger value = [defaults integerForKey:kZCSSLModeDefaultsKey];
+    if (value < ZCSSLModeSystemNative || value > ZCSSLModeLargeUploadMbedTLS) {
+        return ZCSSLModeLargeUploadMbedTLS;
+    }
+    return (ZCSSLMode)value;
+}
+
+void ZCSetSSLMode(ZCSSLMode mode) {
+    if (mode < ZCSSLModeSystemNative || mode > ZCSSLModeLargeUploadMbedTLS) {
+        mode = ZCSSLModeLargeUploadMbedTLS;
+    }
+    if (ZCGetSSLMode() == mode && [[NSUserDefaults standardUserDefaults] objectForKey:kZCSSLModeDefaultsKey] != nil) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setInteger:(NSInteger)mode forKey:kZCSSLModeDefaultsKey];
+    [defaults synchronize];
+    [[NSNotificationCenter defaultCenter] postNotificationName:ZCSSLModeDidChangeNotification object:nil];
+}
+
+NSString *ZCSSLModeTitle(ZCSSLMode mode) {
+    switch (mode) {
+        case ZCSSLModeSystemNative:
+            return @"使用系统原生";
+        case ZCSSLModeMbedTLS:
+            return @"使用 MbedTLS";
+        case ZCSSLModeAuto:
+            return @"自动";
+        case ZCSSLModeLargeUploadMbedTLS:
+            return @"仅大文件/图片上传使用 MbedTLS";
+    }
+    return @"自动";
+}
+
+NSString *ZCSSLModeShortTitle(ZCSSLMode mode) {
+    switch (mode) {
+        case ZCSSLModeSystemNative:
+            return @"系统原生";
+        case ZCSSLModeMbedTLS:
+            return @"MbedTLS";
+        case ZCSSLModeAuto:
+            return @"自动";
+        case ZCSSLModeLargeUploadMbedTLS:
+            return @"大文件 MbedTLS";
+    }
+    return @"自动";
+}
 
 // iOS 7 以下系统 TLS 栈（SecureTransport）过旧：直接用 mbedTLS 传输。
 // iOS 7+ 默认走系统栈，但一旦遇到 SSL/TLS 相关错误则自动回落 mbedTLS
 // （mbedTLS 使用内置的最新根证书，不受系统根证书过期影响）。
 static BOOL ZCShouldUseMbedTLSPrimary(void) {
     return [[[UIDevice currentDevice] systemVersion] compare:@"7.0" options:NSNumericSearch] == NSOrderedAscending;
+}
+
+static BOOL ZCRequestUsesHTTPS(NSURLRequest *request) {
+    return [[[request.URL scheme] lowercaseString] isEqualToString:@"https"];
+}
+
+static NSString *ZCHTTPActionFromRequest(NSURLRequest *request) {
+    NSData *body = request.HTTPBody;
+    if (body.length == 0 || body.length > 256 * 1024) {
+        return nil;
+    }
+    NSString *bodyString = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+    if (bodyString.length == 0) {
+        return nil;
+    }
+    NSRange actionRange = [bodyString rangeOfString:@"action="];
+    if (actionRange.location != NSNotFound) {
+        NSUInteger start = NSMaxRange(actionRange);
+        NSRange amp = [bodyString rangeOfString:@"&" options:0 range:NSMakeRange(start, bodyString.length - start)];
+        NSUInteger end = amp.location == NSNotFound ? bodyString.length : amp.location;
+        return [bodyString substringWithRange:NSMakeRange(start, end - start)];
+    }
+    NSRange nameRange = [bodyString rangeOfString:@"name=\"action\""];
+    if (nameRange.location == NSNotFound) {
+        return nil;
+    }
+    NSRange valueStart = [bodyString rangeOfString:@"\r\n\r\n"
+                                          options:0
+                                            range:NSMakeRange(NSMaxRange(nameRange), bodyString.length - NSMaxRange(nameRange))];
+    if (valueStart.location == NSNotFound) {
+        return nil;
+    }
+    NSUInteger start = NSMaxRange(valueStart);
+    NSRange endRange = [bodyString rangeOfString:@"\r\n" options:0 range:NSMakeRange(start, bodyString.length - start)];
+    if (endRange.location == NSNotFound) {
+        return nil;
+    }
+    return [bodyString substringWithRange:NSMakeRange(start, endRange.location - start)];
+}
+
+static BOOL ZCActionNeedsLargeUploadTransport(NSString *action) {
+    static NSSet *actions = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        actions = [NSSet setWithObjects:
+            @"upload_private_image", @"upload_group_image",
+            @"upload_private_voice", @"upload_group_voice",
+            @"upload_avatar", @"upload_group_avatar",
+            @"jubo_post", @"jubo_upload_image",
+            @"miniapp_detail", @"miniapp_publish", @"miniapp_update", @"miniapp_logo",
+            nil];
+    });
+    return action.length > 0 && [actions containsObject:action];
+}
+
+static BOOL ZCRequestLooksLikeLargeUpload(NSURLRequest *request) {
+    if (!request.URL) {
+        return NO;
+    }
+    NSString *path = [request.URL.path lowercaseString] ?: @"";
+    if ([path rangeOfString:@"miniapp.php"].location != NSNotFound ||
+        [path rangeOfString:@"/miniapp/"].location != NSNotFound) {
+        return YES;
+    }
+    NSString *method = request.HTTPMethod.length > 0 ? [request.HTTPMethod uppercaseString] : @"GET";
+    if ([method isEqualToString:@"GET"] || [method isEqualToString:@"HEAD"]) {
+        return NO;
+    }
+    NSData *body = request.HTTPBody;
+    if (body.length >= kZCHTTPLargeUploadBodyThreshold) {
+        return YES;
+    }
+    NSString *contentType = [[request valueForHTTPHeaderField:@"Content-Type"] lowercaseString] ?: @"";
+    if ([contentType rangeOfString:@"multipart/form-data"].location != NSNotFound) {
+        return YES;
+    }
+    NSString *action = ZCHTTPActionFromRequest(request);
+    return ZCActionNeedsLargeUploadTransport(action);
+}
+
+static BOOL ZCMbedTLSAllowedForRequest(NSURLRequest *request) {
+    return request != nil && [ZCMbedTLSHTTPTransport isAvailable] && ZCRequestUsesHTTPS(request);
+}
+
+static BOOL ZCShouldAllowMbedTLSFallback(NSURLRequest *request) {
+    if (!ZCMbedTLSAllowedForRequest(request)) {
+        return NO;
+    }
+    ZCSSLMode mode = ZCGetSSLMode();
+    if (mode == ZCSSLModeSystemNative || mode == ZCSSLModeMbedTLS) {
+        return NO;
+    }
+    return YES;
 }
 
 static BOOL ZCIsSSLRelatedError(NSError *error) {
@@ -90,7 +241,13 @@ static NSError *ZCNormalizeMbedTLSError(NSError *error) {
 
 - (void)start {
     NSMutableURLRequest *mutableRequest = [self.request mutableCopy];
-    [mutableRequest setTimeoutInterval:45.0];
+    NSUInteger bodyLength = self.request.HTTPBody.length;
+    NSString *contentType = [[self.request valueForHTTPHeaderField:@"Content-Type"] lowercaseString] ?: @"";
+    BOOL largeUpload = bodyLength >= kZCHTTPLargeUploadBodyThreshold ||
+                       [contentType rangeOfString:@"multipart/form-data"].location != NSNotFound;
+    // 系统原生 NSURLConnection 的 timeoutInterval 是整次请求总超时；大文件上传在旧设备/弱网下
+    // 45 秒很容易不够，放宽到 180 秒，避免大请求被总超时直接掐断。
+    [mutableRequest setTimeoutInterval:(largeUpload ? 180.0 : 45.0)];
     [mutableRequest setCachePolicy:NSURLRequestReloadIgnoringLocalCacheData];
     self.request = mutableRequest;
     self.connection = [[NSURLConnection alloc] initWithRequest:mutableRequest delegate:self startImmediately:NO];
@@ -229,6 +386,24 @@ static NSError *ZCNormalizeMbedTLSError(NSError *error) {
     return request;
 }
 
++ (BOOL)shouldUseMbedTLSForRequest:(NSURLRequest *)request {
+    if (!ZCMbedTLSAllowedForRequest(request)) {
+        return NO;
+    }
+    ZCSSLMode mode = ZCGetSSLMode();
+    switch (mode) {
+        case ZCSSLModeSystemNative:
+            return NO;
+        case ZCSSLModeMbedTLS:
+            return YES;
+        case ZCSSLModeAuto:
+            return ZCShouldUseMbedTLSPrimary();
+        case ZCSSLModeLargeUploadMbedTLS:
+            return ZCRequestLooksLikeLargeUpload(request);
+    }
+    return NO;
+}
+
 - (void)enqueueRequest:(NSURLRequest *)request completion:(ZCHTTPCompletion)completion {
     if (!request) {
         if (completion) {
@@ -236,15 +411,16 @@ static NSError *ZCNormalizeMbedTLSError(NSError *error) {
         }
         return;
     }
-    if (ZCShouldUseMbedTLSPrimary() && [ZCMbedTLSHTTPTransport isAvailable]) {
+    if ([ZCHTTPClient shouldUseMbedTLSForRequest:request]) {
         [[ZCMbedTLSHTTPTransport sharedTransport] performRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
             if (completion) completion(data, response, ZCNormalizeMbedTLSError(error));
         }];
         return;
     }
+    BOOL allowFallback = ZCShouldAllowMbedTLSFallback(request);
     ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
     ZCHTTPCompletion wrappedCompletion = ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        if (error && ZCIsSSLRelatedError(error) && [ZCMbedTLSHTTPTransport isAvailable]) {
+        if (error && allowFallback && ZCIsSSLRelatedError(error)) {
             [[weakSelf object] retryWithMbedTLS:request completion:completion];
             return;
         }

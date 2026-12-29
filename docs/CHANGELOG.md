@@ -4,6 +4,24 @@
 - Pre-release：`vYYMMDD-N`
 - 正式版：`vYYMMDD`
 
+## v261229-2（Pre-release）
+- 新增「设置 → 通用 → 网络设置」SSL 传输方式选择：
+  - 使用系统原生
+  - 使用 MbedTLS
+  - 自动（iOS 7 以下优先 MbedTLS，iOS 7+ 原生异常时回落）
+  - 仅大文件/图片上传使用 MbedTLS（默认）
+- 大文件/图片上传模式下，以下请求默认走 MbedTLS，其余普通请求走系统原生（SSL 异常仍可回落）：
+  - 图片消息上传（`upload_private_image` / `upload_group_image`）
+  - 发巨博（`jubo_post` / `jubo_upload_image`）
+  - 打开小程序（`miniapp.php` 页面由客户端拉取后注入 iframe）及小程序编辑（`miniapp_detail` / `miniapp_publish` / `miniapp_update` / `miniapp_logo`）
+  - 所有 multipart 上传及请求体 ≥ 32KB 的其他大请求
+- 网络相关加固：
+  - 系统原生通道大请求超时由 45 秒放宽到 180 秒，避免旧设备/弱网大文件上传被总超时掐断
+  - MbedTLS 仅用于 HTTPS；非 HTTPS 或 MbedTLS 不可用时自动回退系统原生
+  - 「使用系统原生」模式不再静默回落 MbedTLS；「使用 MbedTLS」模式强制走 MbedTLS
+  - 小程序编辑页多文件提示移除过时的「原生 TLS 问题」说明
+- 版本号更新为 `v261229-2`
+
 ## v261229-1（Pre-release）
 - 修复后台挂起约 10 分钟后返回出现「安全校验失败，请刷新页面重试」并刷新/进群聊闪退的问题：
   - 识别 CSRF 失效提示，静默重新拉取站点页面 CSRF token 并自动重试原请求一次；仅重试仍失败时才进入会话恢复

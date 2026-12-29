@@ -5,6 +5,7 @@
 #import "ZCLegacyTextInputAlertView.h"
 #import "ZCJuboShareViewController.h"
 #import "ZCJSON.h"
+#import "ZCHTTPClient.h"
 
 static NSInteger const ZCRunnerAlertTagReport = 9601;
 static NSInteger const ZCRunnerAlertTagDelete = 9602;
@@ -17,6 +18,8 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
 @property (nonatomic, strong) UIWebView *webView;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, assign) BOOL loadedOnce;
+@property (nonatomic, assign) BOOL fetchedViaMbedTLS;
+@property (nonatomic, assign) BOOL loadingApp;
 @property (nonatomic, assign) BOOL isFav;
 @property (nonatomic, strong) NSMutableArray *sharedQueue;
 @property (nonatomic, assign) BOOL sharedBusy;
@@ -125,6 +128,9 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
 #pragma mark - 加载
 
 - (void)loadApp {
+    if (self.loadingApp) {
+        return;
+    }
     NSString *rid = ZCStringValue(self.appInfo[@"rid"]);
     id<ZCChatService> service = [ZCChatClient sharedClient].service;
     if (!service || rid.length == 0) {
@@ -135,9 +141,20 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
     // 小程序内的 window.zchat 桥依赖 window.parent !== window 的 postMessage 通道。
     [self.spinner startAnimating];
     [service touchMiniAppWithRID:rid];
-    self.loadedOnce = YES;
     NSString *escapedRID = [rid stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding] ?: @"";
-    NSString *frameURL = [NSString stringWithFormat:@"https://zchat.appdoge.cn/miniapp.php?rid=%@", escapedRID];
+    NSString *frameURLString = [NSString stringWithFormat:@"https://zchat.appdoge.cn/miniapp.php?rid=%@", escapedRID];
+    NSURL *frameURL = [NSURL URLWithString:frameURLString];
+    NSURLRequest *probe = frameURL ? [NSURLRequest requestWithURL:frameURL] : nil;
+    if (probe && [ZCHTTPClient shouldUseMbedTLSForRequest:probe]) {
+        // 小程序页面请求体/响应体较大：策略要求 MbedTLS 时由客户端拉取 HTML，
+        // 再注入宿主页 iframe，避免 UIWebView 直接走系统 TLS。
+        self.fetchedViaMbedTLS = YES;
+        self.loadingApp = YES;
+        [self loadAppFrameViaTransport:frameURLString];
+        return;
+    }
+    self.fetchedViaMbedTLS = NO;
+    self.loadedOnce = YES;
     NSString *html = [NSString stringWithFormat:
         @"<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no\">"
@@ -154,8 +171,86 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
         "if(typeof ev.data!=='string')return;seq+=1;var id='m'+seq;boxes[id]=ev.data;q.push(id);drain();}"
         "if(window.addEventListener)window.addEventListener('message',onMsg,false);"
         "else if(window.attachEvent)window.attachEvent('onmessage',onMsg);})();"
-        "</script></body></html>", frameURL];
+        "</script></body></html>", frameURLString];
     [self.webView loadHTMLString:html baseURL:[NSURL URLWithString:@"https://zchat.appdoge.cn/"]];
+}
+
+- (void)loadAppFrameViaTransport:(NSString *)urlString {
+    ZCWeakReference *weakSelf = [ZCWeakReference referenceWithObject:self];
+    NSDictionary *headers = @{@"Accept": @"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"};
+    [[ZCHTTPClient sharedClient] GET:urlString headers:headers completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        void (^finish)(void) = ^{
+            ZCMiniAppRunnerViewController *strongSelf = [weakSelf object];
+            if (!strongSelf) return;
+            strongSelf.loadingApp = NO;
+            if (error || data.length == 0 || (response && response.statusCode >= 400)) {
+                [strongSelf.spinner stopAnimating];
+                strongSelf.loadedOnce = NO;
+                ZCShowAlert(@"打开失败", error.localizedDescription ?: @"小程序页面加载失败");
+                return;
+            }
+            NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (html.length == 0) {
+                html = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+            }
+            if (html.length == 0) {
+                [strongSelf.spinner stopAnimating];
+                strongSelf.loadedOnce = NO;
+                ZCShowAlert(@"打开失败", @"小程序页面内容无效");
+                return;
+            }
+            strongSelf.loadedOnce = YES;
+            NSString *outer = [strongSelf outerHostHTMLWithFetchedHTML:html];
+            [strongSelf.webView loadHTMLString:outer baseURL:[NSURL URLWithString:@"https://zchat.appdoge.cn/"]];
+        };
+        if ([NSThread isMainThread]) finish(); else dispatch_async(dispatch_get_main_queue(), finish);
+    }];
+}
+
+- (NSString *)htmlByInjectingBaseURL:(NSString *)html {
+    NSString *baseTag = @"<base href=\"https://zchat.appdoge.cn/\">";
+    if ([html rangeOfString:@"<base" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        return html;
+    }
+    NSRange headRange = [html rangeOfString:@"<head" options:NSCaseInsensitiveSearch];
+    if (headRange.location != NSNotFound) {
+        NSRange gt = [html rangeOfString:@">" options:0 range:NSMakeRange(headRange.location, html.length - headRange.location)];
+        if (gt.location != NSNotFound) {
+            NSUInteger insertIndex = NSMaxRange(gt);
+            return [NSString stringWithFormat:@"%@%@%@",
+                    [html substringToIndex:insertIndex], baseTag, [html substringFromIndex:insertIndex]];
+        }
+    }
+    return [baseTag stringByAppendingString:html];
+}
+
+- (NSString *)outerHostHTMLWithFetchedHTML:(NSString *)html {
+    NSString *withBase = [self htmlByInjectingBaseURL:html ?: @""];
+    NSData *data = [withBase dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *encoded = ZCBase64Encode(data ?: [NSData data]);
+    NSString *template =
+        @"<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no\">"
+        "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#fff;overflow:hidden;}"
+        "#zcmini{position:fixed;left:0;top:0;width:100%;height:100%;border:0;display:block;background:#fff;}</style>"
+        "</head><body><iframe id=\"zcmini\"></iframe><script>"
+        "(function(){var q=[],sending=false,timer=null,boxes={},seq=0;"
+        "function drain(){if(sending||!q.length)return;sending=true;var id=q.shift();"
+        "window.location.href='zchatbridge://msg?id='+encodeURIComponent(id);"
+        "timer=setTimeout(function(){sending=false;drain();},1500);}"
+        "window.__zcTake=function(id){var r=boxes[id];delete boxes[id];if(timer){clearTimeout(timer);timer=null;}sending=false;setTimeout(drain,0);return r||'';};"
+        "window.__zcReply=function(s){var f=document.getElementById('zcmini');if(f&&f.contentWindow){try{f.contentWindow.postMessage(s,'*');}catch(e){}}};"
+        "function onMsg(ev){var f=document.getElementById('zcmini');if(!f||ev.source!==f.contentWindow)return;"
+        "if(typeof ev.data!=='string')return;seq+=1;var id='m'+seq;boxes[id]=ev.data;q.push(id);drain();}"
+        "if(window.addEventListener)window.addEventListener('message',onMsg,false);"
+        "else if(window.attachEvent)window.attachEvent('onmessage',onMsg);"
+        "var f=document.getElementById('zcmini');"
+        "var bin=atob('__ZC_FETCHED_B64__');"
+        "var html=decodeURIComponent(escape(bin));"
+        "var d=f.contentDocument||f.contentWindow.document;"
+        "d.open();d.write(html);d.close();})();"
+        "</script></body></html>";
+    return [template stringByReplacingOccurrencesOfString:@"__ZC_FETCHED_B64__" withString:encoded ?: @""];
 }
 
 #pragma mark - 更多
@@ -187,7 +282,7 @@ static NSString * const ZCRunnerBridgeScheme = @"zchatbridge";
     } else if ([title isEqualToString:@"分享给朋友"]) {
         [self shareCurrentApp];
     } else if ([title isEqualToString:@"刷新"]) {
-        if (self.loadedOnce) {
+        if (self.loadedOnce && !self.fetchedViaMbedTLS) {
             [self.webView reload];
         } else {
             [self loadApp];

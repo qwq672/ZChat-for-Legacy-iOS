@@ -519,10 +519,15 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
         return;
     }
 
-    NSData *requestData = [self buildRequestData:request url:url host:host port:port keepAlive:reusable];
-    [debug appendFormat:@"req=%luB ", (unsigned long)requestData.length];
+    NSData *headerData = [self buildRequestHeaderData:request url:url host:host port:port keepAlive:reusable];
+    NSData *bodyData = request.HTTPBody;
+    [debug appendFormat:@"req=%luB ", (unsigned long)(headerData.length + bodyData.length)];
     NSError *ioError = nil;
-    BOOL sent = [self tlsWriteAll:session data:requestData error:&ioError];
+    BOOL sent = [self tlsWriteAll:session data:headerData error:&ioError];
+    if (sent && bodyData.length > 0) {
+        // 分段写 header 与 body，避免为一次大上传再复制一份完整的“头+请求体”内存。
+        sent = [self tlsWriteAll:session data:bodyData error:&ioError];
+    }
     BOOL messageComplete = NO;
     BOOL peerClosed = NO;
     NSData *rawResponse = nil;
@@ -722,7 +727,7 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
     return YES;
 }
 
-- (NSData *)buildRequestData:(NSURLRequest *)request url:(NSURL *)url host:(NSString *)host port:(NSUInteger)port keepAlive:(BOOL)keepAlive {
+- (NSData *)buildRequestHeaderData:(NSURLRequest *)request url:(NSURL *)url host:(NSString *)host port:(NSUInteger)port keepAlive:(BOOL)keepAlive {
     NSMutableString *head = [NSMutableString string];
     NSString *method = request.HTTPMethod.length > 0 ? request.HTTPMethod : @"GET";
     NSString *path = url.path.length > 0 ? url.path : @"/";
@@ -778,16 +783,13 @@ static NSString *ZCConnectionKey(NSString *host, NSUInteger port) {
     }
 
     NSData *body = request.HTTPBody;
-    if (body.length > 0 && ![headers objectForKey:@"Content-Length"]) {
+    NSString *existingContentLength = [self headerValue:@"Content-Length" inHeaders:headers];
+    if (body.length > 0 && existingContentLength.length == 0) {
         [head appendFormat:@"Content-Length: %lu\r\n", (unsigned long)body.length];
     }
     [head appendString:@"\r\n"];
 
-    NSMutableData *data = [NSMutableData dataWithData:[head dataUsingEncoding:NSUTF8StringEncoding]];
-    if (body.length > 0) {
-        [data appendData:body];
-    }
-    return data;
+    return [head dataUsingEncoding:NSUTF8StringEncoding];
 }
 
 - (BOOL)tlsWriteAll:(ZCMbedTLSConnection *)session data:(NSData *)data error:(NSError **)error {

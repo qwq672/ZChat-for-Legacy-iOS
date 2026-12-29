@@ -11,6 +11,8 @@
 #import "ZCTransportLogViewController.h"
 #import "ZCDevicesViewController.h"
 #import "ZCLegacyTextInputAlertView.h"
+#import "ZCNetworkSettingsViewController.h"
+#import "ZCHTTPClient.h"
 
 static const NSInteger kZCSettingsAlertLogout = 101;
 static const NSInteger kZCSettingsAlertClearCache = 102;
@@ -450,7 +452,7 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 8;
     if (section == 1) return 3;
-    if (section == 2) return 4;
+    if (section == 2) return 5;
     if (section == 3) return 2;
     return 1;
 }
@@ -557,6 +559,8 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         } else if (indexPath.row == 1) {
             [cell configureWithTitle:@"清空缓存" value:ZCFormatByteSize(self.cachedImageBytes) showChevron:YES];
         } else if (indexPath.row == 2) {
+            [cell configureWithTitle:@"网络设置" value:ZCSSLModeShortTitle(ZCGetSSLMode()) showChevron:YES];
+        } else if (indexPath.row == 3) {
             [cell configureWithTitle:@"网络诊断" value:@"mbedTLS" showChevron:YES];
         } else {
             NSString *version = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"1.0";
@@ -601,6 +605,9 @@ static NSString *ZCFormatByteSize(unsigned long long bytes) {
         } else if (indexPath.row == 1) {
             [self clearCacheTapped];
         } else if (indexPath.row == 2) {
+            ZCNetworkSettingsViewController *network = [[ZCNetworkSettingsViewController alloc] init];
+            [self.navigationController pushViewController:network animated:YES];
+        } else if (indexPath.row == 3) {
             ZCTransportLogViewController *logView = [[ZCTransportLogViewController alloc] init];
             [self.navigationController pushViewController:logView animated:YES];
         } else {

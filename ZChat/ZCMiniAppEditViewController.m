@@ -78,7 +78,7 @@
     self.multiFileBanner.font = [UIFont systemFontOfSize:12.0];
     self.multiFileBanner.textAlignment = NSTextAlignmentCenter;
     self.multiFileBanner.numberOfLines = 2;
-    self.multiFileBanner.text = @"多文件请前往网页端编辑（原生 TLS 问题）\n此处仅支持查看";
+    self.multiFileBanner.text = @"多文件请前往网页端编辑\n此处仅支持查看";
     self.multiFileBanner.layer.cornerRadius = 6.0;
     self.multiFileBanner.layer.masksToBounds = YES;
     self.multiFileBanner.hidden = YES;
